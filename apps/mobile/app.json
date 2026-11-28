@@ -2,7 +2,7 @@
   "expo": {
     "name": "لَبّيك",
     "slug": "labbayk",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "orientation": "portrait",
     "icon": "./assets/images/labbayk-app-icon.png",
     "scheme": "labbayk",

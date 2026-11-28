@@ -52,6 +52,8 @@ const buildStamp = Updates.createdAt
   : 'وقت التحديث غير متاح';
 const sessionStabilityReleaseNoteKey = 'labbayk:release-note:admin-rtl-keyboard-20261123';
 const offersPageAnnouncementTitle = 'صفحة العروض الجديدة';
+const appUpdateAnnouncementTitle = 'تحديث جديد في تطبيق لبّيك';
+const playStoreUrl = 'https://play.google.com/store/apps/details?id=com.hasan99.labbayk';
 const lightPalette = { ...tokens.color, background: '#F5F7F2', surface: '#FFFFFF', raised: '#EFF5E8', surfaceRaised: '#EFF5E8', border: '#DCE4D8', text: '#20241F', muted: '#5D645B', primary: '#343A32', accent: '#287A55', danger: '#B42318' } as unknown as typeof tokens.color;
 const lightColorMap: Record<string, string> = {
   '#0B1411':'#F5F7F2','#101A14':'#F5F7F2','#0F1A13':'#F5F7F2','#111c16':'#F5F7F2','#121d16':'#F5F7F2',
@@ -3922,7 +3924,7 @@ function SessionStabilityReleaseNote({ visible, theme, onDismiss }: { visible: b
 }
 
 type AppAnnouncement = Pick<Database['public']['Tables']['notifications']['Row'], 'id' | 'title' | 'body'>;
-function AppAnnouncementModal({ announcement, visible, theme, onDismiss }: { announcement: AppAnnouncement | null; visible: boolean; theme: 'dark' | 'light'; onDismiss: () => void }) {
+function AppAnnouncementModal({ announcement, visible, theme, onDismiss, onUpdate }: { announcement: AppAnnouncement | null; visible: boolean; theme: 'dark' | 'light'; onDismiss: () => void; onUpdate: () => void }) {
   const colors = theme === 'light' ? lightPalette : tokens.color;
   const dark = theme === 'dark';
   if (!announcement) return null;
@@ -3939,9 +3941,16 @@ function AppAnnouncementModal({ announcement, visible, theme, onDismiss }: { ann
           <Text style={{ color: colors.text, fontSize: 21, lineHeight: 30, fontWeight: '900', textAlign: 'center', marginTop: 13 }}>{announcement.title}</Text>
           <Text style={{ color: colors.muted, fontSize: 15, lineHeight: 25, textAlign: 'center', marginTop: 9 }}>{announcement.body}</Text>
         </View>
-        <Pressable onPress={onDismiss} accessibilityRole="button" accessibilityLabel="إغلاق إعلان صفحة العروض" style={{ minHeight: 52, alignItems: 'center', justifyContent: 'center', marginTop: 22, borderRadius: 15, backgroundColor: '#B7FF30', borderWidth: 1, borderColor: '#A5E522' }}>
+        {announcement.title === appUpdateAnnouncementTitle ? <>
+          <Pressable onPress={onUpdate} accessibilityRole="button" accessibilityLabel="تحديث التطبيق من Google Play" style={{ minHeight: 52, alignItems: 'center', justifyContent: 'center', marginTop: 22, borderRadius: 15, backgroundColor: '#B7FF30', borderWidth: 1, borderColor: '#A5E522' }}>
+            <Text style={{ color: '#0B1411', fontSize: 15, fontWeight: '900' }}>تحديث التطبيق الآن</Text>
+          </Pressable>
+          <Pressable onPress={onDismiss} accessibilityRole="button" accessibilityLabel="لاحقاً" style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 5 }}>
+            <Text style={{ color: colors.muted, fontSize: 14, fontWeight: '800' }}>لاحقاً</Text>
+          </Pressable>
+        </> : <Pressable onPress={onDismiss} accessibilityRole="button" accessibilityLabel="إغلاق إعلان صفحة العروض" style={{ minHeight: 52, alignItems: 'center', justifyContent: 'center', marginTop: 22, borderRadius: 15, backgroundColor: '#B7FF30', borderWidth: 1, borderColor: '#A5E522' }}>
           <Text style={{ color: '#0B1411', fontSize: 15, fontWeight: '900' }}>تمام، بتابع العروض</Text>
-        </Pressable>
+        </Pressable>}
       </View>
     </View>
   </Modal>;
@@ -4077,9 +4086,9 @@ export default function HomeScreen() {
         .select('id,title,body')
         .eq('recipient_id', userId)
         .eq('event_type', 'app_announcement')
-        .eq('title', offersPageAnnouncementTitle)
+        .in('title', [offersPageAnnouncementTitle, appUpdateAnnouncementTitle])
         .is('read_at', null)
-        .order('created_at', { ascending: true })
+        .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
       if (!active || error || !data) return;
@@ -4100,6 +4109,10 @@ export default function HomeScreen() {
     void AsyncStorage.setItem(`labbayk:announcement-seen:${userId}:${id}`, 'seen').catch(() => {});
     void supabase?.rpc('mark_notification_read', { p_notification_id: id });
   };
+  const openAppUpdate = () => {
+    dismissAppAnnouncement();
+    void Linking.openURL(playStoreUrl).catch(() => {});
+  };
   const screen = !supabaseConfigured
     ? <AuthScreen inviteToken={inviteToken || undefined} theme={theme} />
     : !ready
@@ -4119,7 +4132,7 @@ export default function HomeScreen() {
             await supabase?.auth.signOut({ scope: 'local' });
           } finally { setSigningOut(false); }
         }} theme={theme} onToggleTheme={() => applyTheme(theme === 'dark' ? 'light' : 'dark')} />;
-  return <MobileThemeContext.Provider value={themeContext}><ToastProvider theme={theme}><View style={{ flex: 1, backgroundColor: colors.background }}><NetworkStatusBanner />{screen}{signingOut ? <View accessibilityRole="progressbar" accessibilityLabel="جاري تسجيل الخروج" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 14, backgroundColor: 'rgba(11,20,17,0.88)', zIndex: 9999 }}><ActivityIndicator size="large" color="#B7FF30" /><Text style={{ color: '#EEF3EE', fontSize: 16, fontWeight: '800' }}>جاري تسجيل الخروج…</Text></View> : null}</View><SessionStabilityReleaseNote visible={sessionReleaseNoteVisible} theme={theme} onDismiss={dismissSessionReleaseNote} /><AppAnnouncementModal announcement={appAnnouncement} visible={!!session && !passwordRecovery && !!appAnnouncement && !sessionReleaseNoteVisible} theme={theme} onDismiss={dismissAppAnnouncement} /></ToastProvider></MobileThemeContext.Provider>;
+  return <MobileThemeContext.Provider value={themeContext}><ToastProvider theme={theme}><View style={{ flex: 1, backgroundColor: colors.background }}><NetworkStatusBanner />{screen}{signingOut ? <View accessibilityRole="progressbar" accessibilityLabel="جاري تسجيل الخروج" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 14, backgroundColor: 'rgba(11,20,17,0.88)', zIndex: 9999 }}><ActivityIndicator size="large" color="#B7FF30" /><Text style={{ color: '#EEF3EE', fontSize: 16, fontWeight: '800' }}>جاري تسجيل الخروج…</Text></View> : null}</View><SessionStabilityReleaseNote visible={sessionReleaseNoteVisible} theme={theme} onDismiss={dismissSessionReleaseNote} /><AppAnnouncementModal announcement={appAnnouncement} visible={!!session && !passwordRecovery && !!appAnnouncement && !sessionReleaseNoteVisible} theme={theme} onDismiss={dismissAppAnnouncement} onUpdate={openAppUpdate} /></ToastProvider></MobileThemeContext.Provider>;
 }
 
 const styleDefinitions = {
