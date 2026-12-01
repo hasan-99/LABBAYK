@@ -11,8 +11,9 @@
 
 ```bash
 git pull && pnpm install
-# 1) هجرة إشعارات الإدارة (لازم قبل التحديث)
-supabase db push        # أو الصق supabase/migrations/20261202090000_admin_feedback_alerts.sql في SQL Editor
+# 1) هجرة إشعارات الإدارة: 20261201080924_admin_feedback_alerts.sql
+#    (إذا كانت مطبّقة على Supabase، تخطّ هالخطوة؛ تحقق من Database ← Migrations)
+supabase db push
 # 2) انشر التحديث على قناة production
 cd apps/mobile
 eas update --channel production --message "Onboarding after sign-up, admin feedback alerts"
