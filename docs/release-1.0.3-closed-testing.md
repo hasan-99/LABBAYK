@@ -31,25 +31,28 @@
 
 ```bash
 git pull && pnpm install
-# 1) طبّق هجرتي الملاحظات على Supabase قبل نشر النسخة (بالترتيب)
-supabase db push        # أو الصق في SQL Editor بالترتيب:
-                        #   supabase/migrations/20261201090000_app_feedback.sql
-                        #   supabase/migrations/20261202090000_admin_feedback_alerts.sql
+# 1) طبّق هجرة الملاحظات على Supabase قبل نشر النسخة
+supabase db push        # أو الصق supabase/migrations/20261201063038_app_feedback.sql في SQL Editor
 # 2) ابنِ AAB
 cd apps/mobile
 eas env:list production   # تأكد من EXPO_PUBLIC_SUPABASE_URL و EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY
 eas build -p android --profile production
 # 3) ارفع إلى مسار الاختبار المغلق كمسودة (لا ينشر شيئاً حتى تراجعها أنت)
-eas submit -p android --latest --profile closed-testing
+ eas submit -p android --latest --profile closed-testing
 ```
 
-- ملف التعريف `closed-testing` في `eas.json` يرفع إلى المسار `alpha` (الاسم الافتراضي لمسار Closed testing في Google Play API) بحالة **draft**.
+- ملف التعريف `closed-testing` في `eas.json` يرفع إلى المسار `alpha` (الاسم الافتراضي لمسار Closed testing في Google Play API) كمسودة مؤقتة حتى نضيف ملاحظات الإصدار.
 - إذا كان مسارك المغلق باسم مخصص، عدّل `track` إلى اسمه، أو ارفع ملف AAB يدوياً من Play Console ← Testing ← Closed testing ← Create new release.
 - ملف التعريف `production` الحالي في `submit` بقي كما هو (`internal`).
 - لا شيء في هذه الخطوات يغيّر مجموعة المختبرين أو ينشئ مساراً جديداً أو ينشر إلى Production.
 
 ## بعد الرفع
 
-1. Play Console ← Closed testing ← الإصدار المسودة ← أضف ملاحظات الإصدار أعلاه ← Review release ← Start rollout to Closed testing.
-2. حدّث **Data safety** (رسائل الملاحظات) و**Store listing** من `docs/google-play-store-listing.md`.
-3. ثبّت الإصدار من رابط الاختبار على جهاز حقيقي وجرّب: الشاشات التعريفية (تثبيت جديد)، «قيّم التطبيق»، «شارك التطبيق»، «نسخ الرابط»، إرسال ملاحظة من حساب زبون، ووصول إشعار «مشكلة/اقتراح جديد من مستخدم» لموبايل الإدارة، والضغط عليه يفتح «المزيد» ← «ملاحظات المستخدمين» مع علامة «جديد».
+1. أضف ملاحظات الإصدار أعلاه إلى الإصدار المسودة في Play Console.
+2. راجع الإصدار وابدأ الطرح إلى Closed testing ليصبح متاحاً للمختبرين.
+3. حدّث **Data safety** (رسائل الملاحظات) و**Store listing** من `docs/google-play-store-listing.md`.
+4. ثبّت الإصدار من رابط الاختبار على جهاز حقيقي وجرّب: الشاشات التعريفية (تثبيت جديد)، «قيّم التطبيق»، «شارك التطبيق»، «نسخ الرابط»، إرسال ملاحظة وظهورها عند الإدارة في «المزيد».
+
+## إشعار التحديث للمستخدمين
+
+لكل إصدار جديد، انتظر حتى يصبح متاحاً للمختبرين أو المستخدمين المقصودين، ثم اتبع [قائمة إشعار الإصدارات](release-notification-checklist.md). ترسل هذه الخطوة إشعاراً داخل التطبيق وPush خارج التطبيق، مع زر يفتح صفحة لبّيك على Google Play.

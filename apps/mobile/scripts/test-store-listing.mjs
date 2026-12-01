@@ -6,7 +6,7 @@ const doc = await readFile(new URL('../../../docs/google-play-store-listing.md',
 const block = (heading) => {
   const start = doc.indexOf(heading);
   assert.ok(start >= 0, `missing section ${heading}`);
-  const match = doc.slice(start).match(/```text\n([\s\S]*?)\n```/);
+  const match = doc.slice(start).match(/```text\r?\n([\s\S]*?)\r?\n```/);
   assert.ok(match, `missing text block under ${heading}`);
   return match[1];
 };

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local check of migrations/20261201090000_app_feedback.sql and 20261202090000_admin_feedback_alerts.sql
+# Local check of migrations/20261201063038_app_feedback.sql and 20261202090000_admin_feedback_alerts.sql
 # against a throwaway PostgreSQL 16 with minimal Supabase stubs (roles, auth.uid(), user_roles,
 # driver_profiles, private.is_admin, and public.notifications as it is before these migrations).
 # Usage: PGHOST=/tmp/pgsock PGPORT=54329 PGUSER=postgres bash supabase/verification/app_feedback_checks.sh
@@ -51,7 +51,7 @@ insert into public.order_events values (1);
 insert into public.notifications(recipient_id, source_event_id, event_type, title, body) values ('33333333-3333-3333-3333-333333333333', 1, 'order_disputed', 'قضية دعم جديدة', 'نص');
 insert into public.notifications(recipient_id, event_type, title, body) values ('11111111-1111-1111-1111-111111111111', 'app_announcement', 'تحديث', 'نص');
 SQL
-$P -f "$here/../migrations/20261201090000_app_feedback.sql"
+$P -f "$here/../migrations/20261201063038_app_feedback.sql"
 $P -f "$here/../migrations/20261202090000_admin_feedback_alerts.sql"
 $P <<'SQL'
 set role authenticated;

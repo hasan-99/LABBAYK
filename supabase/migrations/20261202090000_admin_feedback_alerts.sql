@@ -1,5 +1,5 @@
 -- Alert administrators when a user sends feedback from «اقتراح أو الإبلاغ عن مشكلة».
--- Requires 20261201090000_app_feedback.sql.
+-- Requires 20261201063038_app_feedback.sql.
 --
 -- One notification row per super_admin is inserted when feedback arrives. The existing
 -- notification triggers (Expo push and web push) then deliver it like every other alert.
