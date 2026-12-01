@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local check of migrations/20261201090000_app_feedback.sql against a throwaway PostgreSQL 16
+# Local check of migrations/20261201063038_app_feedback.sql against a throwaway PostgreSQL 16
 # with minimal Supabase stubs (roles, auth.uid(), user_roles, driver_profiles, private.is_admin).
 # Usage: PGHOST=/tmp/pgsock PGPORT=54329 PGUSER=postgres bash supabase/verification/app_feedback_checks.sh
 set -euo pipefail
@@ -22,7 +22,7 @@ insert into auth.users values ('11111111-1111-1111-1111-111111111111'),('2222222
 insert into public.user_roles values ('33333333-3333-3333-3333-333333333333','super_admin');
 insert into public.driver_profiles values ('22222222-2222-2222-2222-222222222222','approved');
 SQL
-$P -f "$here/../migrations/20261201090000_app_feedback.sql"
+$P -f "$here/../migrations/20261201063038_app_feedback.sql"
 $P <<'SQL'
 set role authenticated;
 set request.jwt.claim.sub='11111111-1111-1111-1111-111111111111';

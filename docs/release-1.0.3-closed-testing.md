@@ -32,22 +32,22 @@
 ```bash
 git pull && pnpm install
 # 1) طبّق هجرة الملاحظات على Supabase قبل نشر النسخة
-supabase db push        # أو الصق supabase/migrations/20261201090000_app_feedback.sql في SQL Editor
+supabase db push        # أو الصق supabase/migrations/20261201063038_app_feedback.sql في SQL Editor
 # 2) ابنِ AAB
 cd apps/mobile
 eas env:list production   # تأكد من EXPO_PUBLIC_SUPABASE_URL و EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY
 eas build -p android --profile production
 # 3) ارفع إلى مسار الاختبار المغلق كمسودة (لا ينشر شيئاً حتى تراجعها أنت)
-eas submit -p android --latest --profile closed-testing
+ eas submit -p android --latest --profile closed-testing
 ```
 
-- ملف التعريف `closed-testing` في `eas.json` يرفع إلى المسار `alpha` (الاسم الافتراضي لمسار Closed testing في Google Play API) بحالة **draft**.
+- ملف التعريف `closed-testing` في `eas.json` يرفع إلى المسار `alpha` (الاسم الافتراضي لمسار Closed testing في Google Play API) بحالة **completed** حتى يصل للمختبرين مباشرة.
 - إذا كان مسارك المغلق باسم مخصص، عدّل `track` إلى اسمه، أو ارفع ملف AAB يدوياً من Play Console ← Testing ← Closed testing ← Create new release.
 - ملف التعريف `production` الحالي في `submit` بقي كما هو (`internal`).
 - لا شيء في هذه الخطوات يغيّر مجموعة المختبرين أو ينشئ مساراً جديداً أو ينشر إلى Production.
 
 ## بعد الرفع
 
-1. Play Console ← Closed testing ← الإصدار المسودة ← أضف ملاحظات الإصدار أعلاه ← Review release ← Start rollout to Closed testing.
+1. أضف ملاحظات الإصدار أعلاه إلى إصدار Closed testing في Play Console عند الحاجة.
 2. حدّث **Data safety** (رسائل الملاحظات) و**Store listing** من `docs/google-play-store-listing.md`.
 3. ثبّت الإصدار من رابط الاختبار على جهاز حقيقي وجرّب: الشاشات التعريفية (تثبيت جديد)، «قيّم التطبيق»، «شارك التطبيق»، «نسخ الرابط»، إرسال ملاحظة وظهورها عند الإدارة في «المزيد».

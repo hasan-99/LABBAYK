@@ -36,7 +36,7 @@
     "closed-testing": {
       "android": {
         "track": "alpha",
-        "releaseStatus": "draft"
+        "releaseStatus": "completed"
       }
     }
   }
