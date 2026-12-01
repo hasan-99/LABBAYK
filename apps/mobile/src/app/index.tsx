@@ -32,8 +32,8 @@ import { hasCountdown } from '@/lib/delivery-countdown';
 import { ToastProvider, useAppToast, useToastMessage } from '@/components/Toast';
 import { OnboardingFlow } from '@/components/Onboarding';
 import { AppExtrasSection } from '@/components/AppExtrasSection';
-import { hasEarlierAppData, isOnboardingDone, markOnboardingDone, maybeRequestInAppReview, noteAppSeen } from '@/lib/app-growth-device';
-import type { OnboardingRole } from '@/lib/app-growth';
+import { isOnboardingDone, markOnboardingDone, maybeRequestInAppReview, noteAppSeen } from '@/lib/app-growth-device';
+import { isNewAccount, type OnboardingRole } from '@/lib/app-growth';
 
 const c: any = tokens.color;
 if (Platform.OS !== 'web') {
@@ -1631,7 +1631,7 @@ function DriverWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onSho
   </SafeAreaView>;
 }
 
-function SignedInHome({ userId, email, inviteToken, openOrderId, onSignOut, theme, onToggleTheme }: { userId: string; email: string; inviteToken?: string; openOrderId?: string; onSignOut: () => void; theme: 'dark' | 'light'; onToggleTheme: () => void }) {
+function SignedInHome({ userId, email, accountCreatedAt, inviteToken, openOrderId, onSignOut, theme, onToggleTheme }: { userId: string; email: string; accountCreatedAt?: string; inviteToken?: string; openOrderId?: string; onSignOut: () => void; theme: 'dark' | 'light'; onToggleTheme: () => void }) {
   const online = useInternetAvailable();
   const [reviewStatus, setReviewStatus] = useState<string | null>(null);
   const [roles, setRoles] = useState<string[]>([]);
@@ -1658,8 +1658,10 @@ function SignedInHome({ userId, email, inviteToken, openOrderId, onSignOut, them
     return () => { active = false; };
   }, [userId]);
   const currentRole: OnboardingRole | 'admin' | null = !checked ? null : roles.includes('super_admin') ? 'admin' : reviewStatus === 'approved' ? 'driver' : 'customer';
-  // Show the intro for the role once per device: new customers (if they skipped it before signing in) and
-  // newly approved drivers. Admin accounts never get it.
+  // The intro shows once, right after sign-in, to people it is new for:
+  // - customers whose account was just created (within ACCOUNT_IS_NEW_DAYS), not existing customers on a new phone;
+  // - drivers the first time they open the driver space after approval.
+  // Admin accounts never get it. Anyone can replay it from «كيفية استخدام التطبيق».
   useEffect(() => {
     if (!priorRole.loaded || !currentRole || currentRole === 'admin') return;
     // Driver applicants (invite link or a pending review) use the customer screens for now; the customer
@@ -1669,11 +1671,12 @@ function SignedInHome({ userId, email, inviteToken, openOrderId, onSignOut, them
     let active = true;
     void isOnboardingDone(role).then((done) => {
       if (!active || done) return;
-      if (priorRole.role === role) { void markOnboardingDone(role); return; }
+      const alreadyKnowsApp = role === 'customer' ? !isNewAccount(accountCreatedAt, Date.now()) : priorRole.role === role;
+      if (alreadyKnowsApp) { void markOnboardingDone(role); return; }
       setGuideRole(role);
     });
     return () => { active = false; };
-  }, [currentRole, priorRole, inviteToken, reviewStatus]);
+  }, [currentRole, priorRole, inviteToken, reviewStatus, accountCreatedAt]);
   const closeGuide = () => {
     if (guideRole) void markOnboardingDone(guideRole);
     setGuideRole(null);
@@ -4109,8 +4112,6 @@ export default function HomeScreen() {
   const [signingOut, setSigningOut] = useState(false);
   const [sessionReleaseNoteVisible, setSessionReleaseNoteVisible] = useState(false);
   const [ready, setReady] = useState(false);
-  // null = not checked yet. The welcome intro shows once on this device before the first sign-in.
-  const [welcomeIntroDone, setWelcomeIntroDone] = useState<boolean | null>(null);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const colors = theme === 'light' ? lightPalette : tokens.color;
   const styles = useMemo(() => stylesForTheme(styleDefinitions as unknown as Record<string, Record<string, unknown>>, theme), [theme]);
@@ -4119,21 +4120,7 @@ export default function HomeScreen() {
     setTheme(nextTheme);
     void AsyncStorage.setItem(mobileThemeKey, nextTheme).catch(() => {});
   }, []);
-  useEffect(() => {
-    let active = true;
-    void noteAppSeen();
-    // People updating from an earlier version already know the app: mark the intro as seen instead of showing it.
-    void (async () => {
-      const done = await isOnboardingDone('customer');
-      if (!done && await hasEarlierAppData()) { await markOnboardingDone('customer'); if (active) setWelcomeIntroDone(true); return; }
-      if (active) setWelcomeIntroDone(done);
-    })();
-    return () => { active = false; };
-  }, []);
-  const finishWelcomeIntro = useCallback(() => {
-    setWelcomeIntroDone(true);
-    void markOnboardingDone('customer');
-  }, []);
+  useEffect(() => { void noteAppSeen(); }, []);
   useEffect(() => {
     let active = true;
     void AsyncStorage.getItem(mobileThemeKey).then((savedTheme) => {
@@ -4279,7 +4266,7 @@ export default function HomeScreen() {
         ? <PasswordRecoveryScreen onDone={() => setPasswordRecovery(false)} theme={theme} />
       : !session
         ? <AuthScreen inviteToken={inviteToken || undefined} theme={theme} />
-        : <SignedInHome userId={session.user.id} email={session.user.email ?? ''} inviteToken={inviteToken || undefined} openOrderId={openOrderId} onSignOut={async () => {
+        : <SignedInHome userId={session.user.id} email={session.user.email ?? ''} accountCreatedAt={session.user.created_at} inviteToken={inviteToken || undefined} openOrderId={openOrderId} onSignOut={async () => {
           // Show progress right away and never wait more than a few seconds on a weak connection.
           const upTo = (task: Promise<unknown>, ms: number) => Promise.race([task, new Promise((resolve) => setTimeout(resolve, ms))]);
           setSigningOut(true);
@@ -4290,7 +4277,7 @@ export default function HomeScreen() {
             await supabase?.auth.signOut({ scope: 'local' });
           } finally { setSigningOut(false); }
         }} theme={theme} onToggleTheme={() => applyTheme(theme === 'dark' ? 'light' : 'dark')} />;
-  return <MobileThemeContext.Provider value={themeContext}><ToastProvider theme={theme}><View style={{ flex: 1, backgroundColor: colors.background }}><NetworkStatusBanner />{screen}{signingOut ? <View accessibilityRole="progressbar" accessibilityLabel="جاري تسجيل الخروج" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 14, backgroundColor: 'rgba(11,20,17,0.88)', zIndex: 9999 }}><ActivityIndicator size="large" color="#B7FF30" /><Text style={{ color: '#EEF3EE', fontSize: 16, fontWeight: '800' }}>جاري تسجيل الخروج…</Text></View> : null}</View><SessionStabilityReleaseNote visible={sessionReleaseNoteVisible} theme={theme} onDismiss={dismissSessionReleaseNote} />{supabaseConfigured && ready && !session && !passwordRecovery && !inviteFromLink && !inviteToken && welcomeIntroDone === false ? <OnboardingFlow role="customer" visible theme={theme} onDone={finishWelcomeIntro} /> : null}<AppAnnouncementModal announcement={appAnnouncement} visible={!!session && !passwordRecovery && !!appAnnouncement && !sessionReleaseNoteVisible} theme={theme} onDismiss={dismissAppAnnouncement} onUpdate={openAppUpdate} /></ToastProvider></MobileThemeContext.Provider>;
+  return <MobileThemeContext.Provider value={themeContext}><ToastProvider theme={theme}><View style={{ flex: 1, backgroundColor: colors.background }}><NetworkStatusBanner />{screen}{signingOut ? <View accessibilityRole="progressbar" accessibilityLabel="جاري تسجيل الخروج" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 14, backgroundColor: 'rgba(11,20,17,0.88)', zIndex: 9999 }}><ActivityIndicator size="large" color="#B7FF30" /><Text style={{ color: '#EEF3EE', fontSize: 16, fontWeight: '800' }}>جاري تسجيل الخروج…</Text></View> : null}</View><SessionStabilityReleaseNote visible={sessionReleaseNoteVisible} theme={theme} onDismiss={dismissSessionReleaseNote} /><AppAnnouncementModal announcement={appAnnouncement} visible={!!session && !passwordRecovery && !!appAnnouncement && !sessionReleaseNoteVisible} theme={theme} onDismiss={dismissAppAnnouncement} onUpdate={openAppUpdate} /></ToastProvider></MobileThemeContext.Provider>;
 }
 
 const styleDefinitions = {

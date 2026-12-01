@@ -83,6 +83,14 @@ export function onboardingSlides(role: OnboardingRole): OnboardingSlide[] {
   return role === 'driver' ? driverSlides : customerSlides;
 }
 
+/** A customer account counts as new (and gets the intro after its first sign-in) for this many days. */
+export const ACCOUNT_IS_NEW_DAYS = 7;
+export function isNewAccount(createdAt: string | null | undefined, now: number, days = ACCOUNT_IS_NEW_DAYS): boolean {
+  const created = createdAt ? Date.parse(createdAt) : NaN;
+  if (!Number.isFinite(created)) return false;
+  return now - created <= days * 24 * 60 * 60 * 1000;
+}
+
 /** Swipe distance (px) or speed needed to change page. */
 export function swipeTarget(index: number, count: number, dx: number, vx: number, width: number): number {
   // Arabic reads right to left, so the next page comes in from the left: dragging the finger to the right moves forward.

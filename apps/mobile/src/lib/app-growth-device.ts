@@ -22,13 +22,6 @@ try { clipboard = require('expo-clipboard') as ClipboardModule; } catch { clipbo
 export async function isOnboardingDone(role: OnboardingRole): Promise<boolean> {
   try { return (await AsyncStorage.getItem(onboardingStorageKey(role))) === 'done'; } catch { return false; }
 }
-/** True when an earlier version of the app already stored data on this device (theme, account role cache…). */
-export async function hasEarlierAppData(): Promise<boolean> {
-  try {
-    const keys = await AsyncStorage.getAllKeys();
-    return keys.some((key) => key === 'labbayk-theme' || key.startsWith('labbayk-role-') || key.startsWith('labbayk:announcement-seen:') || key.startsWith('labbayk:release-note:'));
-  } catch { return false; }
-}
 export async function markOnboardingDone(role: OnboardingRole): Promise<void> {
   try { await AsyncStorage.setItem(onboardingStorageKey(role), 'done'); } catch { /* storage full or unavailable: it shows once more next time */ }
 }

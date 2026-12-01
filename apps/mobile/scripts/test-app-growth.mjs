@@ -77,4 +77,14 @@ const key = m.newClientKey();
 assert.match(key, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 assert.notEqual(key, m.newClientKey());
 
+// ---------- Who gets the customer intro after sign-in ----------
+assert.equal(m.ACCOUNT_IS_NEW_DAYS, 7);
+assert.equal(m.isNewAccount(new Date(now - 60 * 1000).toISOString(), now), true, 'account created a minute ago');
+assert.equal(m.isNewAccount(new Date(now - 6 * DAY).toISOString(), now), true);
+assert.equal(m.isNewAccount(new Date(now - 7 * DAY).toISOString(), now), true, 'boundary is inclusive');
+assert.equal(m.isNewAccount(new Date(now - 7 * DAY - 1000).toISOString(), now), false);
+assert.equal(m.isNewAccount(new Date(now - 200 * DAY).toISOString(), now), false, 'existing customer on a new phone');
+assert.equal(m.isNewAccount(undefined, now), false);
+assert.equal(m.isNewAccount('not a date', now), false);
+
 console.log('app-growth: all checks passed');
