@@ -41,13 +41,14 @@ eas build -p android --profile production
  eas submit -p android --latest --profile closed-testing
 ```
 
-- ملف التعريف `closed-testing` في `eas.json` يرفع إلى المسار `alpha` (الاسم الافتراضي لمسار Closed testing في Google Play API) بحالة **completed** حتى يصل للمختبرين مباشرة.
+- ملف التعريف `closed-testing` في `eas.json` يرفع إلى المسار `alpha` (الاسم الافتراضي لمسار Closed testing في Google Play API) كمسودة مؤقتة حتى نضيف ملاحظات الإصدار.
 - إذا كان مسارك المغلق باسم مخصص، عدّل `track` إلى اسمه، أو ارفع ملف AAB يدوياً من Play Console ← Testing ← Closed testing ← Create new release.
 - ملف التعريف `production` الحالي في `submit` بقي كما هو (`internal`).
 - لا شيء في هذه الخطوات يغيّر مجموعة المختبرين أو ينشئ مساراً جديداً أو ينشر إلى Production.
 
 ## بعد الرفع
 
-1. أضف ملاحظات الإصدار أعلاه إلى إصدار Closed testing في Play Console عند الحاجة.
-2. حدّث **Data safety** (رسائل الملاحظات) و**Store listing** من `docs/google-play-store-listing.md`.
-3. ثبّت الإصدار من رابط الاختبار على جهاز حقيقي وجرّب: الشاشات التعريفية (تثبيت جديد)، «قيّم التطبيق»، «شارك التطبيق»، «نسخ الرابط»، إرسال ملاحظة وظهورها عند الإدارة في «المزيد».
+1. أضف ملاحظات الإصدار أعلاه إلى الإصدار المسودة في Play Console.
+2. راجع الإصدار وابدأ الطرح إلى Closed testing ليصبح متاحاً للمختبرين.
+3. حدّث **Data safety** (رسائل الملاحظات) و**Store listing** من `docs/google-play-store-listing.md`.
+4. ثبّت الإصدار من رابط الاختبار على جهاز حقيقي وجرّب: الشاشات التعريفية (تثبيت جديد)، «قيّم التطبيق»، «شارك التطبيق»، «نسخ الرابط»، إرسال ملاحظة وظهورها عند الإدارة في «المزيد».
