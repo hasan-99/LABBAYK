@@ -55,7 +55,7 @@ assert.equal(m.estimateServerOffset('garbage', 1, 2), null);
 assert.equal(m.estimateServerOffset('2026-11-27T10:00:10.000Z', 5, 1), null);
 
 // Migration: acceptance time is written by the accept function, reset on cancel, and the clock RPC is locked to signed-in users
-const sql = await readFile(new URL('../../../supabase/migrations/20261127100000_order_accepted_at.sql', import.meta.url), 'utf8');
+const sql = await readFile(new URL('../../../supabase/migrations/20261128094500_order_accepted_at.sql', import.meta.url), 'utf8');
 assert.match(sql, /add column if not exists accepted_at timestamptz/);
 assert.match(sql, /status='accepted',driver_id=v_driver_id,accepted_at=now\(\)/);
 assert.match(sql, /event_type = 'driver_accepted'/);
