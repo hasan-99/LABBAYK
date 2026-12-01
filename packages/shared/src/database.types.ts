@@ -237,6 +237,42 @@ export type Database = {
         Update: { id?: never; customer_id?: string; order_id?: string | null; event_type?: string; points_delta?: number; created_at?: string }
         Relationships: []
       }
+      app_feedback: {
+        Row: {
+          app_version: string | null
+          category: string
+          client_key: string
+          created_at: string
+          id: string
+          message: string
+          platform: string | null
+          user_id: string
+          user_role: string
+        }
+        Insert: {
+          app_version?: string | null
+          category: string
+          client_key: string
+          created_at?: string
+          id?: string
+          message: string
+          platform?: string | null
+          user_id: string
+          user_role: string
+        }
+        Update: {
+          app_version?: string | null
+          category?: string
+          client_key?: string
+          created_at?: string
+          id?: string
+          message?: string
+          platform?: string | null
+          user_id?: string
+          user_role?: string
+        }
+        Relationships: []
+      }
       app_offers: {
         Row: {
           coming_soon_text: string
@@ -1131,6 +1167,10 @@ export type Database = {
       set_commission_rate: {
         Args: { p_rate_basis_points: number; p_reason: string }
         Returns: number
+      }
+      submit_app_feedback: {
+        Args: { p_client_key: string; p_category: string; p_message: string; p_app_version?: string; p_platform?: string }
+        Returns: string
       }
       set_loyalty_offer: {
         Args: { p_enabled: boolean; p_coming_soon_text: string; p_reason: string }

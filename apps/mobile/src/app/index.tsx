@@ -30,6 +30,10 @@ import { AppText as Text } from '@/components/AppText';
 import { DeliveryArrivalCard, DeliveryCountdownCard, DeliveryCountdownChip } from '@/components/DeliveryCountdown';
 import { hasCountdown } from '@/lib/delivery-countdown';
 import { ToastProvider, useAppToast, useToastMessage } from '@/components/Toast';
+import { OnboardingFlow } from '@/components/Onboarding';
+import { AppExtrasSection } from '@/components/AppExtrasSection';
+import { hasEarlierAppData, isOnboardingDone, markOnboardingDone, maybeRequestInAppReview, noteAppSeen } from '@/lib/app-growth-device';
+import type { OnboardingRole } from '@/lib/app-growth';
 
 const c: any = tokens.color;
 if (Platform.OS !== 'web') {
@@ -1388,7 +1392,7 @@ function DriverApplicationFlow({ userId, initialToken, knownStatus }: { userId: 
 }
 
 type DriverProfileDraft = { name: string; phone: string; age: string; avatarPath: string | null; avatarUrl: string | null; avatarDraft: ProfileAvatarDraft | null };
-function DriverWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { userId: string; email: string; onSignOut: () => void; theme: 'dark' | 'light'; onToggleTheme: () => void }) {
+function DriverWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onShowGuide }: { userId: string; email: string; onSignOut: () => void; theme: 'dark' | 'light'; onToggleTheme: () => void; onShowGuide?: () => void }) {
   const { colors: c, styles: s } = useMobileTheme();
   const network = useNetworkState();
   const online = useInternetAvailable();
@@ -1608,6 +1612,7 @@ function DriverWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { u
             <View style={s.profileSectionCard}><View style={[s.profileSectionHeading,{flexDirection:'row'}]}><Text style={[s.profileSectionTitle,{flex:0}]}>المظهر</Text><View style={s.profileHeadingIcon}><SymbolView name={{ ios: 'circle.lefthalf.filled', android: 'contrast', web: 'contrast' }} tintColor={c.primary} size={21}/></View></View><Pressable onPress={onToggleTheme} accessibilityRole="switch" accessibilityState={{ checked: theme === 'dark' }} accessibilityLabel={theme === 'dark' ? 'تفعيل الوضع الفاتح' : 'تفعيل الوضع الداكن'} style={{ minHeight: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8 }}><View style={s.profileThemeCopy}><Text style={s.profileThemeTitle}>الوضع {theme === 'dark' ? 'الداكن' : 'الفاتح'}</Text><Text style={s.profileThemeHint}>التبديل إلى الوضع {theme === 'dark' ? 'الفاتح' : 'الداكن'}</Text></View><View style={{ width: 52, height: 30, borderRadius: 15, backgroundColor: theme === 'dark' ? '#779C38' : c.border, justifyContent: 'center' }}><View style={{ position: 'absolute', left: theme === 'dark' ? 25 : 3, top: 3, width: 24, height: 24, borderRadius: 12, backgroundColor: '#F5F5F5' }}/></View></Pressable></View>
             <View style={{ height: 12 }} />
             <PushStatusCard userId={userId} />
+            <AppExtrasSection theme={theme} role="driver" onShowGuide={onShowGuide}/>
             <LegalLinksSection theme={theme}/>
             <Pressable onPress={onSignOut} style={[s.profileLogout,{marginTop:64}]} accessibilityRole="button"><SymbolView name={{ ios: 'rectangle.portrait.and.arrow.right', android: 'logout', web: 'logout' }} tintColor={c.danger} size={18}/><Text style={s.profileLogoutText}>تسجيل الخروج</Text></Pressable>
             <Text style={s.versionStamp}>{buildStamp}</Text>
@@ -1632,18 +1637,47 @@ function SignedInHome({ userId, email, inviteToken, openOrderId, onSignOut, them
   const [roles, setRoles] = useState<string[]>([]);
   const [checked, setChecked] = useState(false);
   const serverChecked = useRef(false);
+  // The role this account had on this device before this launch (null = first sign-in here). Used only to
+  // decide whether the role intro is new for this person; people who already used the app don't get it.
+  const [priorRole, setPriorRole] = useState<{ loaded: boolean; role: OnboardingRole | 'admin' | null }>({ loaded: false, role: null });
+  const [guideRole, setGuideRole] = useState<OnboardingRole | null>(null);
   // Route instantly from the last known role, then confirm with the server in the background.
   useEffect(() => {
     let active = true;
     void AsyncStorage.getItem(`labbayk-role-${userId}`).then((raw) => {
-      if (!active || !raw || serverChecked.current) return;
+      let previous: OnboardingRole | 'admin' | null = null;
       try {
-        const cached = JSON.parse(raw) as { reviewStatus?: string | null; roles?: string[] };
-        if (Array.isArray(cached.roles)) { setReviewStatus(cached.reviewStatus ?? null); setRoles(cached.roles); setChecked(true); }
+        const cached = raw ? JSON.parse(raw) as { reviewStatus?: string | null; roles?: string[] } : null;
+        if (cached && Array.isArray(cached.roles)) {
+          previous = cached.roles.includes('super_admin') ? 'admin' : cached.reviewStatus === 'approved' ? 'driver' : 'customer';
+          if (active && !serverChecked.current) { setReviewStatus(cached.reviewStatus ?? null); setRoles(cached.roles); setChecked(true); }
+        }
       } catch { /* ignore a corrupt cache */ }
-    }).catch(() => undefined);
+      if (active) setPriorRole({ loaded: true, role: previous });
+    }).catch(() => { if (active) setPriorRole({ loaded: true, role: null }); });
     return () => { active = false; };
   }, [userId]);
+  const currentRole: OnboardingRole | 'admin' | null = !checked ? null : roles.includes('super_admin') ? 'admin' : reviewStatus === 'approved' ? 'driver' : 'customer';
+  // Show the intro for the role once per device: new customers (if they skipped it before signing in) and
+  // newly approved drivers. Admin accounts never get it.
+  useEffect(() => {
+    if (!priorRole.loaded || !currentRole || currentRole === 'admin') return;
+    // Driver applicants (invite link or a pending review) use the customer screens for now; the customer
+    // intro is not about them, and they get the driver intro once approved.
+    if (currentRole === 'customer' && (inviteToken || reviewStatus)) return;
+    const role = currentRole;
+    let active = true;
+    void isOnboardingDone(role).then((done) => {
+      if (!active || done) return;
+      if (priorRole.role === role) { void markOnboardingDone(role); return; }
+      setGuideRole(role);
+    });
+    return () => { active = false; };
+  }, [currentRole, priorRole, inviteToken, reviewStatus]);
+  const closeGuide = () => {
+    if (guideRole) void markOnboardingDone(guideRole);
+    setGuideRole(null);
+  };
   useEffect(() => {
     let active = true;
     void hasRegisteredPushToken(userId).then((registered) => {
@@ -1673,8 +1707,9 @@ function SignedInHome({ userId, email, inviteToken, openOrderId, onSignOut, them
   }, [online, userId]);
   if (supabase && online && !checked) return <AppShellSkeleton />;
   if (roles.includes('super_admin')) return <AdminWorkspace userId={userId} email={email} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme}/>;
-  if (reviewStatus !== 'approved') return <CustomerHome key={inviteToken ?? 'customer-home'} userId={userId} email={email} inviteToken={inviteToken} openOrderId={openOrderId} showDriverFlow={!!inviteToken || !!reviewStatus} driverStatus={reviewStatus} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme}/>;
-  return <DriverWorkspace userId={userId} email={email} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme}/>;
+  const guide = guideRole ? <OnboardingFlow key={guideRole} role={guideRole} visible theme={theme} onDone={closeGuide} /> : null;
+  if (reviewStatus !== 'approved') return <><CustomerHome key={inviteToken ?? 'customer-home'} userId={userId} email={email} inviteToken={inviteToken} openOrderId={openOrderId} showDriverFlow={!!inviteToken || !!reviewStatus} driverStatus={reviewStatus} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme} onShowGuide={() => setGuideRole('customer')}/>{guide}</>;
+  return <><DriverWorkspace userId={userId} email={email} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme} onShowGuide={() => setGuideRole('driver')}/>{guide}</>;
 }
 
 type AdminMobileOrder = Pick<Database['public']['Tables']['orders']['Row'], 'accepted_at'|'loyalty_discount_tier_points'|'id'|'customer_id'|'address_id'|'delivered_at'|'delivery_proof_path'|'purchase_amount_minor'|'request_text'|'status'|'delivery_fee_minor'|'delivery_quote_set_at'|'driver_id'|'created_at'|'cash_collected_minor'|'delivery_note'|'loyalty_points_redeemed'|'loyalty_discount_minor'|'shopping_admin_alerted_at'|'delivery_admin_alerted_at'> & { is_urgent?: boolean };
@@ -1978,6 +2013,48 @@ const adminTone = { ok: { bg: 'rgba(82,213,160,0.16)', fg: '#52D5A0' }, warn: { 
 // share one copy for 5 minutes and concurrent callers share one in-flight request.
 let adminNamesCache: { names: Record<string, string>; at: number } | null = null;
 let adminNamesRequest: Promise<Record<string, string>> | null = null;
+type AdminFeedbackRow = Pick<Database['public']['Tables']['app_feedback']['Row'], 'id' | 'user_id' | 'category' | 'message' | 'user_role' | 'app_version' | 'platform' | 'created_at'>;
+const feedbackRoleLabels: Record<string, string> = { customer: 'زبون', driver: 'سائق', admin: 'إدارة' };
+// Feedback sent from «اقتراح أو الإبلاغ عن مشكلة». Loaded only when the admin opens it (no background requests).
+function AdminFeedbackSection() {
+  const { colors: color } = useMobileTheme();
+  const online = useInternetAvailable();
+  const [rows, setRows] = useState<AdminFeedbackRow[] | null>(null);
+  const [names, setNames] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const load = async () => {
+    if (!supabase || loading) return;
+    setLoading(true); setFailed(false);
+    const [{ data, error }, nameMap] = await Promise.all([
+      supabase.from('app_feedback').select('id,user_id,category,message,user_role,app_version,platform,created_at').order('created_at', { ascending: false }).limit(30),
+      loadAdminNames(),
+    ]);
+    setLoading(false);
+    if (error) { setFailed(true); return; }
+    setRows(data ?? []); setNames(nameMap);
+  };
+  return <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 20, padding: 14, gap: 12 }}>
+    <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 10 }}>
+      <View style={{ width: 40, height: 40, borderRadius: 13, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'bubble.left.and.text.bubble.right.fill', android: 'feedback', web: 'feedback' }} tintColor={color.primary} size={20} /></View>
+      <View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right' }}>ملاحظات المستخدمين</Text><Text style={{ color: color.muted, fontSize: 12, textAlign: 'right', marginTop: 2 }}>الاقتراحات والمشاكل المرسلة من التطبيق (آخر 30)</Text></View>
+      {rows ? <AdminPill label={String(rows.length)} tone={rows.length ? 'info' : 'mute'} /> : null}
+    </View>
+    {rows === null || failed ? <Pressable disabled={loading || !online} onPress={() => void load()} accessibilityRole="button" style={{ minHeight: 46, borderRadius: 14, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center', opacity: online ? 1 : 0.5 }}>{loading ? <ActivityIndicator color={color.primary} /> : <Text style={{ color: color.primary, fontSize: 14, fontWeight: '900' }}>{failed ? 'ما قدرنا نحمّلها · جرّب مرة ثانية' : online ? 'عرض الملاحظات' : 'تحتاج اتصال لعرض الملاحظات'}</Text>}</Pressable> : rows.length === 0 ? <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right' }}>ما وصلت ملاحظات لسه.</Text> : <>
+      {rows.map((row) => <View key={row.id} style={{ gap: 6, padding: 12, borderRadius: 14, backgroundColor: color.raised }}>
+        <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <AdminPill label={row.category === 'problem' ? 'مشكلة' : 'اقتراح'} tone={row.category === 'problem' ? 'warn' : 'ok'} />
+          <AdminPill label={feedbackRoleLabels[row.user_role] ?? row.user_role} tone="mute" />
+          <Text style={{ flex: 1, color: color.muted, fontSize: 11.5, textAlign: 'left' }}>{timeAgo(row.created_at)}</Text>
+        </View>
+        <Text selectable style={{ color: color.text, fontSize: 13.5, lineHeight: 21, textAlign: 'right' }}>{row.message}</Text>
+        <Text style={{ color: color.muted, fontSize: 11.5, textAlign: 'right' }}>{names[row.user_id] ?? 'مستخدم'} · {row.platform ?? '—'} · {row.app_version ?? '—'}</Text>
+      </View>)}
+      <Pressable disabled={loading || !online} onPress={() => void load()} accessibilityRole="button" style={{ minHeight: 42, borderRadius: 13, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}>{loading ? <ActivityIndicator color={color.primary} /> : <Text style={{ color: color.muted, fontSize: 13, fontWeight: '800' }}>تحديث</Text>}</Pressable>
+    </>}
+  </View>;
+}
+
 async function loadAdminNames(force = false): Promise<Record<string, string>> {
   if (!supabase) return {};
   if (!force && adminNamesCache && Date.now() - adminNamesCache.at < 5 * 60 * 1000) return adminNamesCache.names;
@@ -2522,6 +2599,7 @@ function AdminMoreTab({ email, theme, onToggleTheme, onSignOut }: { email: strin
     <View style={[box, { padding: 14, flexDirection: 'row-reverse', alignItems: 'center', gap: 12 }]}><View style={{ width: 58, height: 58, borderRadius: 20, backgroundColor: color.raised, borderWidth: 2, borderColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'person.crop.circle.fill', android: 'admin_panel_settings', web: 'admin_panel_settings' }} tintColor={color.primary} size={29} /></View><View style={{ flex: 1, alignItems: 'flex-start', minWidth: 0 }}><AdminPill label="حساب الإدارة" tone="ok" /><Text style={{ color: color.text, fontSize: 17, fontWeight: '900', textAlign: 'right', marginTop: 5 }}>مدير لَبّيك</Text><Text selectable numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'ltr', marginTop: 2 }}>{email}</Text></View></View>
     <AdminInvitesSection />
     <AdminOffersSection />
+    <AdminFeedbackSection />
     <View>{sectionHeading('إعدادات التطبيق', 'تحكم بالمظهر والجلسة', 'slider.horizontal.3', 'tune')}
     <View style={box}>
       {row('المظهر', `الوضع ${theme === 'dark' ? 'الداكن' : 'الفاتح'} · اضغط للتبديل`, 'circle.lefthalf.filled', 'contrast', onToggleTheme, undefined, <View style={{ width: 46, height: 27, borderRadius: 14, backgroundColor: theme === 'dark' ? color.primary : color.border, justifyContent: 'center', paddingHorizontal: 3 }}><View style={{ alignSelf: theme === 'dark' ? 'flex-start' : 'flex-end', width: 21, height: 21, borderRadius: 11, backgroundColor: '#F5F5F5' }} /></View>)}
@@ -3138,9 +3216,9 @@ const bestLoyaltyTier = (balance: number): 0 | 3 | 4 | 5 => balance >= 5 ? 5 : b
 
 function OffersScreen({ balance, enabled, onBack }: { balance: number; lifetime?: number; enabled: boolean; onBack: () => void }) {
   const { colors: c, styles: s } = useMobileTheme();
-  const shimmer = useRef(new Animated.Value(0)).current;
-  const twinkle = useRef(new Animated.Value(0)).current;
-  const spin = useRef(new Animated.Value(0)).current;
+  const [shimmer] = useState(() => new Animated.Value(0));
+  const [twinkle] = useState(() => new Animated.Value(0));
+  const [spin] = useState(() => new Animated.Value(0));
   useEffect(() => {
     if (enabled || reduceMotion) return;
     const turn = Animated.loop(Animated.timing(spin, { toValue: 1, duration: 18000, easing: Easing.linear, useNativeDriver: true }));
@@ -3224,7 +3302,7 @@ function OffersScreen({ balance, enabled, onBack }: { balance: number; lifetime?
   </View>;
 }
 
-function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, showDriverFlow, driverStatus = null, theme, onToggleTheme }: { driverStatus?: string | null; onSignOut: () => void; userId: string; email: string; inviteToken?: string; openOrderId?: string; showDriverFlow: boolean; theme: 'dark' | 'light'; onToggleTheme: () => void }) {
+function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, showDriverFlow, driverStatus = null, theme, onToggleTheme, onShowGuide }: { onShowGuide?: () => void; driverStatus?: string | null; onSignOut: () => void; userId: string; email: string; inviteToken?: string; openOrderId?: string; showDriverFlow: boolean; theme: 'dark' | 'light'; onToggleTheme: () => void }) {
   const { colors: c, styles: s } = useMobileTheme();
   const online = useInternetAvailable();
   const [request, setRequest] = useState('');
@@ -3235,6 +3313,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [offerLoaded, setOfferLoaded] = useState(false);
   const [loyaltyLoaded, setLoyaltyLoaded] = useState(false);
   const attemptedKey = useRef<string | null>(null);
+  const requestKey = useRef(newRequestKey());
   // Only judge the saved choice once the real offer state and balance are known, never against the initial defaults.
   useEffect(() => {
     if (!offerLoaded || loyaltyPointsSelected === 0) return;
@@ -3282,7 +3361,6 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [, setRequestMessage] = useToastMessage();
   const [orderImages, setOrderImages] = useState<OrderImage[]>([]);
   const [pendingOrderId, setPendingOrderId] = useState('');
-  const requestKey = useRef(newRequestKey());
   const [draftLoadedFor, setDraftLoadedFor] = useState('');
   const draftReady = draftLoadedFor === userId;
   const [draftSaveError, setDraftSaveError] = useState(false);
@@ -3502,6 +3580,14 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   // the list current, and a tab switch only refreshes data older than 30 s.
   useEffect(() => { if ((tab === 'home' || tab === 'orders') && ordersFetchedAt.current && Date.now() - ordersFetchedAt.current > 30 * 1000) refreshOrdersRef.current?.(); }, [tab]);
   const activeCustomerOrders = orders.filter((order) => customerGroup(order.status) === 'live');
+  const completedCustomerOrders = orders.filter((order) => customerGroup(order.status) === 'done').length;
+  // A calm moment for Google Play's review card: the person is looking at their orders and has already
+  // received some. The timing rules (2+ delivered orders, 3+ days, 120 days apart, 3 times max) live in app-growth.
+  useEffect(() => {
+    if (tab !== 'orders' || !online || completedCustomerOrders < 2) return;
+    const timer = setTimeout(() => { void maybeRequestInAppReview(completedCustomerOrders); }, 2500);
+    return () => clearTimeout(timer);
+  }, [tab, online, completedCustomerOrders]);
   // One accepted order: the home screen shows the delivery countdown. Several orders (or none accepted yet): the plain banner.
   const countdownOrder = activeCustomerOrders.length === 1 && hasCountdown(activeCustomerOrders[0].status, activeCustomerOrders[0].accepted_at) ? activeCustomerOrders[0] : null;
   // Right after delivery: "بالهنا والشفا" on the newest delivered order (the card hides itself after three minutes).
@@ -3813,6 +3899,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         </View>
         <View style={s.profileSectionCard}><View style={[s.profileSectionHeading,{flexDirection:'row'}]}><Text style={[s.profileSectionTitle,{flex:0}]}>المظهر</Text><View style={s.profileHeadingIcon}><SymbolView name={{ios:'circle.lefthalf.filled',android:'contrast',web:'contrast'}} tintColor={c.primary} size={21}/></View></View><Pressable onPress={onToggleTheme} accessibilityRole="switch" accessibilityState={{checked:theme==='dark'}} accessibilityLabel={theme === 'dark' ? 'تفعيل الوضع الفاتح' : 'تفعيل الوضع الداكن'} style={{minHeight:58,flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingHorizontal:8}}><View style={s.profileThemeCopy}><Text style={s.profileThemeTitle}>الوضع {theme === 'dark' ? 'الداكن' : 'الفاتح'}</Text><Text style={s.profileThemeHint}>التبديل إلى الوضع {theme === 'dark' ? 'الفاتح' : 'الداكن'}</Text></View><View style={{width:52,height:30,borderRadius:15,backgroundColor:theme==='dark'?'#779C38':c.border,justifyContent:'center'}}><View style={{position:'absolute',left:theme==='dark'?25:3,top:3,width:24,height:24,borderRadius:12,backgroundColor:'#F5F5F5'}}/></View></Pressable></View>
         <PushStatusCard userId={userId} />
+        <AppExtrasSection theme={theme} role="customer" onShowGuide={onShowGuide}/>
         <LegalLinksSection theme={theme}/>
         <Pressable onPress={onSignOut} style={[s.profileLogout,{marginTop:64,borderColor:c.border}]} accessibilityRole="button"><SymbolView name={{ ios: 'rectangle.portrait.and.arrow.right', android: 'logout', web: 'logout' }} tintColor={c.muted} size={19}/><Text style={[s.profileLogoutText,{color:c.muted}]}>تسجيل الخروج</Text></Pressable>
         <Text style={s.versionStamp}>{buildStamp}</Text>
@@ -3968,6 +4055,8 @@ export default function HomeScreen() {
   const [signingOut, setSigningOut] = useState(false);
   const [sessionReleaseNoteVisible, setSessionReleaseNoteVisible] = useState(false);
   const [ready, setReady] = useState(false);
+  // null = not checked yet. The welcome intro shows once on this device before the first sign-in.
+  const [welcomeIntroDone, setWelcomeIntroDone] = useState<boolean | null>(null);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const colors = theme === 'light' ? lightPalette : tokens.color;
   const styles = useMemo(() => stylesForTheme(styleDefinitions as unknown as Record<string, Record<string, unknown>>, theme), [theme]);
@@ -3975,6 +4064,21 @@ export default function HomeScreen() {
   const applyTheme = useCallback((nextTheme: 'dark' | 'light') => {
     setTheme(nextTheme);
     void AsyncStorage.setItem(mobileThemeKey, nextTheme).catch(() => {});
+  }, []);
+  useEffect(() => {
+    let active = true;
+    void noteAppSeen();
+    // People updating from an earlier version already know the app: mark the intro as seen instead of showing it.
+    void (async () => {
+      const done = await isOnboardingDone('customer');
+      if (!done && await hasEarlierAppData()) { await markOnboardingDone('customer'); if (active) setWelcomeIntroDone(true); return; }
+      if (active) setWelcomeIntroDone(done);
+    })();
+    return () => { active = false; };
+  }, []);
+  const finishWelcomeIntro = useCallback(() => {
+    setWelcomeIntroDone(true);
+    void markOnboardingDone('customer');
   }, []);
   useEffect(() => {
     let active = true;
@@ -4132,7 +4236,7 @@ export default function HomeScreen() {
             await supabase?.auth.signOut({ scope: 'local' });
           } finally { setSigningOut(false); }
         }} theme={theme} onToggleTheme={() => applyTheme(theme === 'dark' ? 'light' : 'dark')} />;
-  return <MobileThemeContext.Provider value={themeContext}><ToastProvider theme={theme}><View style={{ flex: 1, backgroundColor: colors.background }}><NetworkStatusBanner />{screen}{signingOut ? <View accessibilityRole="progressbar" accessibilityLabel="جاري تسجيل الخروج" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 14, backgroundColor: 'rgba(11,20,17,0.88)', zIndex: 9999 }}><ActivityIndicator size="large" color="#B7FF30" /><Text style={{ color: '#EEF3EE', fontSize: 16, fontWeight: '800' }}>جاري تسجيل الخروج…</Text></View> : null}</View><SessionStabilityReleaseNote visible={sessionReleaseNoteVisible} theme={theme} onDismiss={dismissSessionReleaseNote} /><AppAnnouncementModal announcement={appAnnouncement} visible={!!session && !passwordRecovery && !!appAnnouncement && !sessionReleaseNoteVisible} theme={theme} onDismiss={dismissAppAnnouncement} onUpdate={openAppUpdate} /></ToastProvider></MobileThemeContext.Provider>;
+  return <MobileThemeContext.Provider value={themeContext}><ToastProvider theme={theme}><View style={{ flex: 1, backgroundColor: colors.background }}><NetworkStatusBanner />{screen}{signingOut ? <View accessibilityRole="progressbar" accessibilityLabel="جاري تسجيل الخروج" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 14, backgroundColor: 'rgba(11,20,17,0.88)', zIndex: 9999 }}><ActivityIndicator size="large" color="#B7FF30" /><Text style={{ color: '#EEF3EE', fontSize: 16, fontWeight: '800' }}>جاري تسجيل الخروج…</Text></View> : null}</View><SessionStabilityReleaseNote visible={sessionReleaseNoteVisible} theme={theme} onDismiss={dismissSessionReleaseNote} />{supabaseConfigured && ready && !session && !passwordRecovery && !inviteFromLink && !inviteToken && welcomeIntroDone === false ? <OnboardingFlow role="customer" visible theme={theme} onDone={finishWelcomeIntro} /> : null}<AppAnnouncementModal announcement={appAnnouncement} visible={!!session && !passwordRecovery && !!appAnnouncement && !sessionReleaseNoteVisible} theme={theme} onDismiss={dismissAppAnnouncement} onUpdate={openAppUpdate} /></ToastProvider></MobileThemeContext.Provider>;
 }
 
 const styleDefinitions = {

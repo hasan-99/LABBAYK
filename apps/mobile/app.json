@@ -2,7 +2,7 @@
   "expo": {
     "name": "لَبّيك",
     "slug": "labbayk",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "orientation": "portrait",
     "icon": "./assets/images/labbayk-app-icon.png",
     "scheme": "labbayk",
@@ -16,6 +16,7 @@
     },
     "android": {
       "package": "com.hasan99.labbayk",
+      "playStoreUrl": "https://play.google.com/store/apps/details?id=com.hasan99.labbayk",
       "googleServicesFile": "./google-services.json",
       "allowBackup": false,
       "blockedPermissions": [
