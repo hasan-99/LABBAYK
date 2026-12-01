@@ -2015,34 +2015,50 @@ let adminNamesCache: { names: Record<string, string>; at: number } | null = null
 let adminNamesRequest: Promise<Record<string, string>> | null = null;
 type AdminFeedbackRow = Pick<Database['public']['Tables']['app_feedback']['Row'], 'id' | 'user_id' | 'category' | 'message' | 'user_role' | 'app_version' | 'platform' | 'created_at'>;
 const feedbackRoleLabels: Record<string, string> = { customer: 'زبون', driver: 'سائق', admin: 'إدارة' };
-// Feedback sent from «اقتراح أو الإبلاغ عن مشكلة». Loaded only when the admin opens it (no background requests).
-function AdminFeedbackSection() {
+// Feedback sent from «اقتراح أو الإبلاغ عن مشكلة». Loaded only when the admin opens it (no background requests),
+// or when the admin taps a «ملاحظة جديدة» push (openSignal). Messages the admin has not seen yet are tagged «جديد».
+function AdminFeedbackSection({ unreadCount = 0, openSignal = 0, onSeen }: { unreadCount?: number; openSignal?: number; onSeen?: () => void }) {
   const { colors: color } = useMobileTheme();
   const online = useInternetAvailable();
   const [rows, setRows] = useState<AdminFeedbackRow[] | null>(null);
   const [names, setNames] = useState<Record<string, string>>({});
+  const [newIds, setNewIds] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  const load = async () => {
-    if (!supabase || loading) return;
-    setLoading(true); setFailed(false);
-    const [{ data, error }, nameMap] = await Promise.all([
+  const loadingRef = useRef(false);
+  const load = useCallback(async () => {
+    if (!supabase || loadingRef.current) return;
+    loadingRef.current = true; setLoading(true); setFailed(false);
+    const [{ data, error }, unread, nameMap] = await Promise.all([
       supabase.from('app_feedback').select('id,user_id,category,message,user_role,app_version,platform,created_at').order('created_at', { ascending: false }).limit(30),
+      supabase.from('notifications').select('source_feedback_id').eq('event_type', 'app_feedback').is('read_at', null).limit(100),
       loadAdminNames(),
     ]);
-    setLoading(false);
+    loadingRef.current = false; setLoading(false);
     if (error) { setFailed(true); return; }
     setRows(data ?? []); setNames(nameMap);
-  };
+    setNewIds(new Set((unread.data ?? []).flatMap((row) => row.source_feedback_id ? [row.source_feedback_id] : [])));
+    // Seen now: clear the badge and the unread alerts in one request. A failure only leaves the badge for next time.
+    if (!unread.error && (unread.data?.length ?? 0) > 0) {
+      const { error: markError } = await supabase.rpc('mark_app_feedback_alerts_read');
+      if (!markError) onSeen?.();
+    } else if (!unread.error) onSeen?.();
+  }, [onSeen]);
+  useEffect(() => {
+    if (!openSignal) return;
+    // Opened from a push: load right away (after this render, not inside the effect body).
+    void Promise.resolve().then(load);
+  }, [openSignal, load]);
   return <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 20, padding: 14, gap: 12 }}>
     <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 10 }}>
       <View style={{ width: 40, height: 40, borderRadius: 13, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'bubble.left.and.text.bubble.right.fill', android: 'feedback', web: 'feedback' }} tintColor={color.primary} size={20} /></View>
       <View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right' }}>ملاحظات المستخدمين</Text><Text style={{ color: color.muted, fontSize: 12, textAlign: 'right', marginTop: 2 }}>الاقتراحات والمشاكل المرسلة من التطبيق (آخر 30)</Text></View>
-      {rows ? <AdminPill label={String(rows.length)} tone={rows.length ? 'info' : 'mute'} /> : null}
+      {unreadCount > 0 ? <AdminPill label={`${unreadCount} جديدة`} tone="warn" /> : rows ? <AdminPill label={String(rows.length)} tone={rows.length ? 'info' : 'mute'} /> : null}
     </View>
     {rows === null || failed ? <Pressable disabled={loading || !online} onPress={() => void load()} accessibilityRole="button" style={{ minHeight: 46, borderRadius: 14, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center', opacity: online ? 1 : 0.5 }}>{loading ? <ActivityIndicator color={color.primary} /> : <Text style={{ color: color.primary, fontSize: 14, fontWeight: '900' }}>{failed ? 'ما قدرنا نحمّلها · جرّب مرة ثانية' : online ? 'عرض الملاحظات' : 'تحتاج اتصال لعرض الملاحظات'}</Text>}</Pressable> : rows.length === 0 ? <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right' }}>ما وصلت ملاحظات لسه.</Text> : <>
       {rows.map((row) => <View key={row.id} style={{ gap: 6, padding: 12, borderRadius: 14, backgroundColor: color.raised }}>
         <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          {newIds.has(row.id) ? <AdminPill label="جديد" tone="info" /> : null}
           <AdminPill label={row.category === 'problem' ? 'مشكلة' : 'اقتراح'} tone={row.category === 'problem' ? 'warn' : 'ok'} />
           <AdminPill label={feedbackRoleLabels[row.user_role] ?? row.user_role} tone="mute" />
           <Text style={{ flex: 1, color: color.muted, fontSize: 11.5, textAlign: 'left' }}>{timeAgo(row.created_at)}</Text>
@@ -2050,7 +2066,7 @@ function AdminFeedbackSection() {
         <Text selectable style={{ color: color.text, fontSize: 13.5, lineHeight: 21, textAlign: 'right' }}>{row.message}</Text>
         <Text style={{ color: color.muted, fontSize: 11.5, textAlign: 'right' }}>{names[row.user_id] ?? 'مستخدم'} · {row.platform ?? '—'} · {row.app_version ?? '—'}</Text>
       </View>)}
-      <Pressable disabled={loading || !online} onPress={() => void load()} accessibilityRole="button" style={{ minHeight: 42, borderRadius: 13, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}>{loading ? <ActivityIndicator color={color.primary} /> : <Text style={{ color: color.muted, fontSize: 13, fontWeight: '800' }}>تحديث</Text>}</Pressable>
+      <Pressable disabled={loading || !online} onPress={() => void load()} accessibilityRole="button" style={{ minHeight: 42, borderRadius: 13, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}>{loading ? <ActivityIndicator color={color.primary} /> : <Text style={{ color: unreadCount > 0 ? color.primary : color.muted, fontSize: 13, fontWeight: '800' }}>{unreadCount > 0 ? `وصلت ${unreadCount} جديدة · تحديث` : 'تحديث'}</Text>}</Pressable>
     </>}
   </View>;
 }
@@ -2585,7 +2601,7 @@ function AdminOffersSection() {
   </View>;
 }
 
-function AdminMoreTab({ email, theme, onToggleTheme, onSignOut }: { email: string; theme: 'dark' | 'light'; onToggleTheme: () => void; onSignOut: () => void }) {
+function AdminMoreTab({ email, theme, onToggleTheme, onSignOut, feedbackUnread = 0, feedbackOpenSignal = 0, onFeedbackSeen }: { email: string; theme: 'dark' | 'light'; onToggleTheme: () => void; onSignOut: () => void; feedbackUnread?: number; feedbackOpenSignal?: number; onFeedbackSeen?: () => void }) {
   const { colors: color } = useMobileTheme();
   const webOnly = ['التسعير ونسبة العمولة', 'المستخدمون وإيقاف الحسابات', 'مناطق الخدمة', 'التنبيهات'];
   const sectionHeading = (title: string, hint: string, symbol: string, androidSymbol: AndroidSymbol) => <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 9, marginBottom: 9 }}><View style={{ width: 32, height: 32, borderRadius: 11, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: symbol as SFSymbol, android: androidSymbol, web: androidSymbol }} tintColor={color.primary} size={17} /></View><View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{title}</Text><Text style={{ color: color.muted, fontSize: 11.5, textAlign: 'right', marginTop: 1 }}>{hint}</Text></View></View>;
@@ -2597,9 +2613,9 @@ function AdminMoreTab({ email, theme, onToggleTheme, onSignOut }: { email: strin
   const box = { backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 19, overflow: 'hidden' } as const;
   return <AdminTabShell title="المزيد" subtitle="الحساب والمظهر وباقي الأقسام">
     <View style={[box, { padding: 14, flexDirection: 'row-reverse', alignItems: 'center', gap: 12 }]}><View style={{ width: 58, height: 58, borderRadius: 20, backgroundColor: color.raised, borderWidth: 2, borderColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'person.crop.circle.fill', android: 'admin_panel_settings', web: 'admin_panel_settings' }} tintColor={color.primary} size={29} /></View><View style={{ flex: 1, alignItems: 'flex-start', minWidth: 0 }}><AdminPill label="حساب الإدارة" tone="ok" /><Text style={{ color: color.text, fontSize: 17, fontWeight: '900', textAlign: 'right', marginTop: 5 }}>مدير لَبّيك</Text><Text selectable numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'ltr', marginTop: 2 }}>{email}</Text></View></View>
+    <AdminFeedbackSection unreadCount={feedbackUnread} openSignal={feedbackOpenSignal} onSeen={onFeedbackSeen} />
     <AdminInvitesSection />
     <AdminOffersSection />
-    <AdminFeedbackSection />
     <View>{sectionHeading('إعدادات التطبيق', 'تحكم بالمظهر والجلسة', 'slider.horizontal.3', 'tune')}
     <View style={box}>
       {row('المظهر', `الوضع ${theme === 'dark' ? 'الداكن' : 'الفاتح'} · اضغط للتبديل`, 'circle.lefthalf.filled', 'contrast', onToggleTheme, undefined, <View style={{ width: 46, height: 27, borderRadius: 14, backgroundColor: theme === 'dark' ? color.primary : color.border, justifyContent: 'center', paddingHorizontal: 3 }}><View style={{ alignSelf: theme === 'dark' ? 'flex-start' : 'flex-end', width: 21, height: 21, borderRadius: 11, backgroundColor: '#F5F5F5' }} /></View>)}
@@ -2612,6 +2628,8 @@ function AdminMoreTab({ email, theme, onToggleTheme, onSignOut }: { email: strin
   </AdminTabShell>;
 }
 
+// Push responses already handled this launch, so a remembered «last response» never reopens the list twice.
+const handledFeedbackPushes = new Set<string>();
 function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { userId: string; email: string; onSignOut: () => void; theme: 'dark' | 'light'; onToggleTheme: () => void }) {
   const { colors: color } = useMobileTheme();
   const [tab, setTab] = useState<AdminTabKey>('orders');
@@ -2624,6 +2642,42 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
   const [visited, setVisited] = useState<Record<AdminTabKey, boolean>>({ orders: true, drivers: false, money: false, reports: false, more: false });
   const openTab = useCallback((key: AdminTabKey) => { setTab(key); setVisited((current) => current[key] ? current : { ...current, [key]: true }); }, []);
   const online = useInternetAvailable();
+  const [feedbackOpenSignal, setFeedbackOpenSignal] = useState(0);
+  const clearFeedbackBadge = useCallback(() => setBadge('more', 0), [setBadge]);
+  // «المزيد» badge = unread «ملاحظة جديدة» alerts (count only). Refreshed on open, on return to the app,
+  // and live when a new alert row arrives for this admin.
+  useEffect(() => {
+    if (!supabase || !online) return;
+    const client = supabase;
+    let active = true;
+    const loadFeedbackBadge = async () => {
+      const { count, error } = await client.from('notifications').select('id', { count: 'exact', head: true }).eq('recipient_id', userId).eq('event_type', 'app_feedback').is('read_at', null);
+      if (active && !error) setBadge('more', count ?? 0);
+    };
+    void loadFeedbackBadge();
+    const channel = client.channel(`admin-feedback-alerts-${userId}-${newRequestKey()}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `recipient_id=eq.${userId}` }, (change) => {
+        if ((change.new as { event_type?: string } | null)?.event_type === 'app_feedback') void loadFeedbackBadge();
+      })
+      .subscribe();
+    const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') void loadFeedbackBadge(); });
+    return () => { active = false; void client.removeChannel(channel); subscription.remove(); };
+  }, [online, userId, setBadge]);
+  // Tapping a «ملاحظة جديدة» push opens «المزيد» and loads the list.
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const handle = (response: NotificationResponse | null) => {
+      if (!response || response.notification.request.content.data?.eventType !== 'app_feedback') return;
+      const id = response.notification.request.identifier;
+      if (handledFeedbackPushes.has(id)) return;
+      handledFeedbackPushes.add(id);
+      openTab('more');
+      setFeedbackOpenSignal((n) => n + 1);
+    };
+    handle(Notifications.getLastNotificationResponse());
+    const subscription = Notifications.addNotificationResponseReceivedListener(handle);
+    return () => subscription.remove();
+  }, [openTab]);
   // Badges for tabs not opened yet come from three tiny count-only requests (no rows are downloaded).
   useEffect(() => {
     if (!supabase || !online) return;
@@ -2656,7 +2710,7 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
     {visited.drivers ? <View style={pane('drivers')}><AdminDriversTab userId={userId} active={tab === 'drivers'} onBadge={setBadge} /></View> : null}
     {visited.money ? <View style={pane('money')}><AdminMoneyTab userId={userId} active={tab === 'money'} onBadge={setBadge} onOpenOrder={(id) => { setFocusOrderId(id); openTab('orders'); }} /></View> : null}
     {visited.reports ? <View style={pane('reports')}><AdminReportsTab userId={userId} active={tab === 'reports'} onBadge={setBadge} onOpenOrder={(id) => { setFocusOrderId(id); openTab('orders'); }} /></View> : null}
-    {visited.more ? <View style={pane('more')}><AdminMoreTab email={email} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} /></View> : null}
+    {visited.more ? <View style={pane('more')}><AdminMoreTab email={email} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} feedbackUnread={badges.more ?? 0} feedbackOpenSignal={feedbackOpenSignal} onFeedbackSeen={clearFeedbackBadge} /></View> : null}
     {!(tab === 'orders' && inDetail) ? <SafeAreaView edges={['bottom']} style={{ backgroundColor: color.surface, borderTopWidth: 1, borderTopColor: color.border }}>
       <View style={{ flexDirection: 'row', paddingHorizontal: 6, paddingTop: 6, paddingBottom: 4 }}>
         {tabs.map((item) => { const on = tab === item.key; const count = badges[item.key] ?? 0; return <Pressable key={item.key} onPress={() => openTab(item.key)} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={count ? `${item.label}، ${count}` : item.label} style={{ flex: 1, minHeight: 56, alignItems: 'center', justifyContent: 'center', gap: 3 }}>

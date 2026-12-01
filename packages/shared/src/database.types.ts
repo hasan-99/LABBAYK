@@ -511,6 +511,7 @@ export type Database = {
           order_id: string | null
           read_at: string | null
           recipient_id: string
+          source_feedback_id: string | null
           source_event_id: number | null
           source_offer_id: string | null
           title: string
@@ -523,6 +524,7 @@ export type Database = {
           order_id?: string | null
           read_at?: string | null
           recipient_id: string
+          source_feedback_id?: string | null
           source_event_id?: number | null
           source_offer_id?: string | null
           title: string
@@ -535,6 +537,7 @@ export type Database = {
           order_id?: string | null
           read_at?: string | null
           recipient_id?: string
+          source_feedback_id?: string | null
           source_event_id?: number | null
           source_offer_id?: string | null
           title?: string
@@ -1114,6 +1117,10 @@ export type Database = {
           code: string
           expires_at: string
         }[]
+      }
+      mark_app_feedback_alerts_read: {
+        Args: Record<PropertyKey, never>
+        Returns: number
       }
       mark_notification_read: {
         Args: { p_notification_id: number }

@@ -31,8 +31,10 @@
 
 ```bash
 git pull && pnpm install
-# 1) طبّق هجرة الملاحظات على Supabase قبل نشر النسخة
-supabase db push        # أو الصق supabase/migrations/20261201090000_app_feedback.sql في SQL Editor
+# 1) طبّق هجرتي الملاحظات على Supabase قبل نشر النسخة (بالترتيب)
+supabase db push        # أو الصق في SQL Editor بالترتيب:
+                        #   supabase/migrations/20261201090000_app_feedback.sql
+                        #   supabase/migrations/20261202090000_admin_feedback_alerts.sql
 # 2) ابنِ AAB
 cd apps/mobile
 eas env:list production   # تأكد من EXPO_PUBLIC_SUPABASE_URL و EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY
@@ -50,4 +52,4 @@ eas submit -p android --latest --profile closed-testing
 
 1. Play Console ← Closed testing ← الإصدار المسودة ← أضف ملاحظات الإصدار أعلاه ← Review release ← Start rollout to Closed testing.
 2. حدّث **Data safety** (رسائل الملاحظات) و**Store listing** من `docs/google-play-store-listing.md`.
-3. ثبّت الإصدار من رابط الاختبار على جهاز حقيقي وجرّب: الشاشات التعريفية (تثبيت جديد)، «قيّم التطبيق»، «شارك التطبيق»، «نسخ الرابط»، إرسال ملاحظة وظهورها عند الإدارة في «المزيد».
+3. ثبّت الإصدار من رابط الاختبار على جهاز حقيقي وجرّب: الشاشات التعريفية (تثبيت جديد)، «قيّم التطبيق»، «شارك التطبيق»، «نسخ الرابط»، إرسال ملاحظة من حساب زبون، ووصول إشعار «مشكلة/اقتراح جديد من مستخدم» لموبايل الإدارة، والضغط عليه يفتح «المزيد» ← «ملاحظات المستخدمين» مع علامة «جديد».
