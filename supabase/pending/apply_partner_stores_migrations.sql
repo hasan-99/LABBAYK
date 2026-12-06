@@ -1,8 +1,8 @@
 -- =====================================================================
--- لَبّيك: هجرات المتاجر الشريكة وصاحب المحل (6 أقسام) للصق في Supabase > SQL Editor
+-- لَبّيك: هجرات المتاجر الشريكة وصاحب المحل (7 أقسام) للصق في Supabase > SQL Editor
 -- =====================================================================
 -- الخطوة 1: شغّل استعلام الفحص تحت لتعرف أي الأقسام مطبّقة.
--- الخطوة 2: شغّل فقط الأقسام اللي عندها applied = false، قسماً قسماً وبالترتيب (1 ثم 2 ... 6).
+-- الخطوة 2: شغّل فقط الأقسام اللي عندها applied = false، قسماً قسماً وبالترتيب (1 ثم 2 ... 7).
 --           لا تشغّل قسماً مطبّقاً: أوامره غير قابلة للتكرار.
 -- ملاحظة: بعد القسم 3 المحلات الظاهرة حالياً بتنخفي لحد ما تربط لكل محل صاحب.
 -- نسخة للقراءة؛ المصدر الحقيقي مجلد supabase/migrations.
@@ -13,7 +13,8 @@ union all select '2) لوغو المحل', exists (select 1 from information_sch
 union all select '3) صاحب المحل وطلبات المحلات', to_regclass('public.store_owners') is not null
 union all select '4) متابعة: سعر عند القبول، رفض يلغي، تذكير', exists (select 1 from information_schema.columns where table_schema='public' and table_name='orders' and column_name='store_last_nag_at')
 union all select '5) إشعار الإلغاء وإضافة أصناف', to_regprocedure('public.store_add_order_item(uuid,text,bigint)') is not null
-union all select '6) إصلاحات المسارات (تنبيه صاحب المحل مرة وحدة، إعادة الطلب، حدّ التذكير)', pg_get_functiondef('public.create_store_order(uuid,uuid,uuid,text,boolean,integer)'::regprocedure) like '%a retry of a request%';
+union all select '6) إصلاحات المسارات (تنبيه صاحب المحل مرة وحدة، إعادة الطلب، حدّ التذكير)', pg_get_functiondef('public.create_store_order(uuid,uuid,uuid,text,boolean,integer)'::regprocedure) like '%a retry of a request%'
+union all select '7) نوع محمصة', pg_get_constraintdef((select oid from pg_constraint where conname='stores_kind_check' and conrelid='public.stores'::regclass)) like '%roastery%';
 
 -- =====================================================================
 -- القسم 1: 20261206120000_partner_stores.sql
@@ -1199,3 +1200,10 @@ begin
 end;
 $$;
 
+-- =====================================================================
+-- القسم 7: 20261209110000_store_kind_roastery.sql
+-- =====================================================================
+-- New store kind: roastery (محمصة). Additive: widens the allowed kinds of public.stores.kind.
+alter table public.stores drop constraint if exists stores_kind_check;
+alter table public.stores add constraint stores_kind_check
+  check (kind in ('bazouriya', 'roastery', 'restaurant', 'sweets', 'grocery', 'bakery', 'other'));
