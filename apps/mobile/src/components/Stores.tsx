@@ -66,13 +66,13 @@ export function StoreCirclesRow({ stores, loading, theme, onOpenStore, onSeeAll 
   const p = palettes[theme];
   const now = useClock();
   if (!stores && !loading) return null; // never loaded and offline: say nothing rather than something wrong
+  if (stores && stores.length === 0) return null; // no stores yet: the home page shows nothing about them
   return <View style={{ direction: 'rtl', marginBottom: 20 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
       <Text style={{ color: p.text, fontSize: 19, fontWeight: '900' }}>🎁 عروض المحلات</Text>
       <Pressable onPress={onSeeAll} hitSlop={8} accessibilityRole="button" accessibilityLabel="كل المتاجر"><Text style={{ color: LIME, fontSize: 12.5, fontWeight: '800' }}>الكل ‹</Text></Pressable>
     </View>
     {!stores ? <View style={{ flexDirection: 'row', gap: 14 }}>{[0, 1, 2, 3].map((i) => <View key={i} style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: p.raised, opacity: 0.6 }} />)}</View>
-      : stores.length === 0 ? <SoonCard p={p} text="المتاجر قريباً" hint="ترقبوا محلات شريكة بعروضها وأصنافها." />
       : <>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ direction: 'rtl', marginHorizontal: -22 }} contentContainerStyle={{ flexDirection: 'row', gap: 14, paddingHorizontal: 22, paddingVertical: 4 }}>
           {stores.map((store) => {
@@ -94,13 +94,6 @@ export function StoreCirclesRow({ stores, loading, theme, onOpenStore, onSeeAll 
       </>}
   </View>;
 }
-function SoonCard({ p, text, hint }: { p: Palette; text: string; hint: string }) {
-  return <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 20, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.tintLine, backgroundColor: p.tint }}>
-    <Text style={{ fontSize: 30 }}>🎁</Text>
-    <View style={{ flex: 1 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '900' }}>{text}</Text><Text style={{ color: p.muted, fontSize: 12, lineHeight: 19 }}>{hint}</Text></View>
-  </View>;
-}
-
 // ---------------------------------------------------------------- the stores tab and a store page
 type FlowProps = {
   stores: Store[] | null; loading: boolean; failed: boolean; online: boolean; theme: Theme;
