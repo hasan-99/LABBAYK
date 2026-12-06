@@ -23,6 +23,10 @@ export const STORE_ICONS: { key: StoreIcon; label: string }[] = [
   { key: 'shopping_cart', label: 'سوبرماركت' }, { key: 'local_cafe', label: 'كافيه' }, { key: 'icecream', label: 'بوظة' },
 ];
 export const STORE_TONES: StoreTone[] = ['lime', 'dark', 'mint', 'sun'];
+/** Tile colours the admin screens use to show a store's tone. */
+export const STORE_TONE_COLORS: Record<StoreTone, { bg: string; fg: string }> = {
+  lime: { bg: '#B7FF30', fg: '#0B1411' }, dark: { bg: '#1F4A2E', fg: '#DFFFAD' }, mint: { bg: '#52D5A0', fg: '#062418' }, sun: { bg: '#F5C268', fg: '#3A2400' },
+};
 export const kindLabel = (kind: string) => STORE_KINDS.find((k) => k.key === kind)?.label ?? 'محل';
 
 // ---------- Opening hours (Damascus local time) ----------

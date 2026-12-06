@@ -33,7 +33,7 @@ import { ToastProvider, useAppToast, useToastMessage } from '@/components/Toast'
 import { OnboardingFlow } from '@/components/Onboarding';
 import { StoreBasket, StoreCelebration, StoreCirclesRow, StoresFlow, type Celebration } from '@/components/Stores';
 import { useStores } from '@/lib/stores-data';
-import { AdminStoresCard } from '@/components/AdminStores';
+import { AdminStoresCard, AdminStoresPage } from '@/components/AdminStores';
 import { buildOrderBlock, earnedOffers, stripOrderBlock, type Cart, type Store } from '@/lib/stores';
 import { AppExtrasSection } from '@/components/AppExtrasSection';
 import { isOnboardingDone, markOnboardingDone, maybeRequestInAppReview, noteAppSeen } from '@/lib/app-growth-device';
@@ -2610,6 +2610,8 @@ function AdminOffersSection() {
 
 function AdminMoreTab({ email, theme, onToggleTheme, onSignOut, feedbackUnread = 0, feedbackOpenSignal = 0, onFeedbackSeen }: { email: string; theme: 'dark' | 'light'; onToggleTheme: () => void; onSignOut: () => void; feedbackUnread?: number; feedbackOpenSignal?: number; onFeedbackSeen?: () => void }) {
   const { colors: color } = useMobileTheme();
+  const [storesOpen, setStoresOpen] = useState(false);
+  const [storesRefresh, setStoresRefresh] = useState(0);
   const webOnly = ['التسعير ونسبة العمولة', 'المستخدمون وإيقاف الحسابات', 'مناطق الخدمة', 'التنبيهات'];
   const sectionHeading = (title: string, hint: string, symbol: string, androidSymbol: AndroidSymbol) => <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 9, marginBottom: 9 }}><View style={{ width: 32, height: 32, borderRadius: 11, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: symbol as SFSymbol, android: androidSymbol, web: androidSymbol }} tintColor={color.primary} size={17} /></View><View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{title}</Text><Text style={{ color: color.muted, fontSize: 11.5, textAlign: 'right', marginTop: 1 }}>{hint}</Text></View></View>;
   const row = (title: string, hint: string | null, icon: string, androidIcon: AndroidSymbol, onPress: (() => void) | null, tint?: string, trailing?: ReactNode) => <Pressable key={title} disabled={!onPress} onPress={onPress ?? undefined} accessibilityRole="button" accessibilityState={{ disabled: !onPress }} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 11, minHeight: 64, paddingHorizontal: 12, paddingVertical: 9, opacity: onPress ? 1 : 0.68 }}>
@@ -2618,12 +2620,13 @@ function AdminMoreTab({ email, theme, onToggleTheme, onSignOut, feedbackUnread =
     {trailing ?? (!onPress ? <AdminPill label="بالويب" tone="mute" /> : <SymbolView name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }} tintColor={color.muted} size={17} />)}
   </Pressable>;
   const box = { backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 19, overflow: 'hidden' } as const;
+  if (storesOpen) return <AdminStoresPage theme={theme} Shell={AdminTabShell} onBack={() => { setStoresOpen(false); setStoresRefresh((value) => value + 1); }} />;
   return <AdminTabShell title="المزيد" subtitle="الحساب والمظهر وباقي الأقسام">
     <View style={[box, { padding: 14, flexDirection: 'row-reverse', alignItems: 'center', gap: 12 }]}><View style={{ width: 58, height: 58, borderRadius: 20, backgroundColor: color.raised, borderWidth: 2, borderColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'person.crop.circle.fill', android: 'admin_panel_settings', web: 'admin_panel_settings' }} tintColor={color.primary} size={29} /></View><View style={{ flex: 1, alignItems: 'flex-start', minWidth: 0 }}><AdminPill label="حساب الإدارة" tone="ok" /><Text style={{ color: color.text, fontSize: 17, fontWeight: '900', textAlign: 'right', marginTop: 5 }}>مدير لَبّيك</Text><Text selectable numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'ltr', marginTop: 2 }}>{email}</Text></View></View>
     <AdminFeedbackSection unreadCount={feedbackUnread} openSignal={feedbackOpenSignal} onSeen={onFeedbackSeen} />
     <AdminInvitesSection />
     <AdminOffersSection />
-    <AdminStoresCard theme={theme} />
+    <AdminStoresCard theme={theme} refreshKey={storesRefresh} onOpen={() => setStoresOpen(true)} />
     <View>{sectionHeading('إعدادات التطبيق', 'تحكم بالمظهر والجلسة', 'slider.horizontal.3', 'tune')}
     <View style={box}>
       {row('المظهر', `الوضع ${theme === 'dark' ? 'الداكن' : 'الفاتح'} · اضغط للتبديل`, 'circle.lefthalf.filled', 'contrast', onToggleTheme, undefined, <View style={{ width: 46, height: 27, borderRadius: 14, backgroundColor: theme === 'dark' ? color.primary : color.border, justifyContent: 'center', paddingHorizontal: 3 }}><View style={{ alignSelf: theme === 'dark' ? 'flex-start' : 'flex-end', width: 21, height: 21, borderRadius: 11, backgroundColor: '#F5F5F5' }} /></View>)}
