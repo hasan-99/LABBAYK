@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ComponentType, type ReactNode } 
 import * as ImagePicker from 'expo-image-picker';
 import { Image } from 'expo-image';
 import { shrinkPhoto } from '@/lib/image-compress';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Share, Switch, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Share, Switch, TextInput, View, Linking } from 'react-native';
 import { SymbolView, type AndroidSymbol } from 'expo-symbols';
 import { sfName } from '@/lib/sf-symbols';
 import { AppText as Text } from '@/components/AppText';
@@ -24,7 +24,7 @@ const palettes: Record<'dark' | 'light', Palette> = {
 type AStore = { id: string; name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logo_path: string | null; visible: boolean; sort_order: number };
 type AItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number };
 type AOffer = { id: string; store_id: string; item_id: string; need: number; reward: string; emoji: string; ends_at: string | null; active: boolean };
-type AOwner = { store_id: string; user_id: string; name: string };
+type AOwner = { store_id: string; user_id: string; name: string; phone: string | null };
 type Write = PromiseLike<{ error: { message: string } | null }>;
 
 const DURATIONS: { key: string; label: string; days: number | null }[] = [
@@ -55,13 +55,15 @@ async function fetchAll() {
   ]);
   if (s.error || i.error || o.error) return null;
   // Owners: older databases lack the table, then every store simply shows without an owner section.
-  const ow = await supabase.from('store_owners').select('store_id,user_id');
+  let ow = await supabase.from('store_owners').select('store_id,user_id,phone');
+  // Before the owner-phone migration the column is missing: read without it.
+  if (ow.error) ow = (await supabase.from('store_owners').select('store_id,user_id')) as unknown as typeof ow;
   const ownerRows = ow.error ? null : (ow.data ?? []);
   let owners: AOwner[] = [];
   if (ownerRows?.length) {
     const names = await supabase.from('profiles').select('id,display_name').in('id', ownerRows.map((r) => r.user_id));
     const byId = new Map((names.data ?? []).map((r) => [r.id, r.display_name as string | null]));
-    owners = ownerRows.map((r) => ({ store_id: r.store_id, user_id: r.user_id, name: byId.get(r.user_id)?.trim() || 'صاحب المحل' }));
+    owners = ownerRows.map((r) => ({ store_id: r.store_id, user_id: r.user_id, name: byId.get(r.user_id)?.trim() || 'صاحب المحل', phone: (r as { phone?: string | null }).phone ?? null }));
   }
   // Store phone numbers (administrators only); older databases lack the table, then the phone field is hidden.
   const ct = await supabase.from('store_contacts').select('store_id,phone');
@@ -409,7 +411,11 @@ function OwnerCard({ p, store, owners, busy, onVisible, onUnlink }: { p: Palette
       <View style={{ flex: 1 }}><Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right' }}>صاحب المحل</Text><Text style={{ color: p.muted, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>{linked ? 'الطلبات بتوصله، وبيدير القائمة وبيوقّف الطلبات.' : 'لازم يكون للمحل صاحب حتى يظهر للزبائن.'}</Text></View>
     </View>
     {owners.map((owner) => <View key={owner.user_id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: 14, backgroundColor: p.okBg }}>
-      <Text style={{ flex: 1, color: p.okFg, fontSize: 14.5, fontWeight: '900', textAlign: 'right' }}>✓ {owner.name}</Text>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={{ color: p.okFg, fontSize: 14.5, fontWeight: '900', textAlign: 'right' }}>✓ {owner.name}</Text>
+        <Text selectable style={{ color: owner.phone ? p.text : p.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'ltr' }}>{owner.phone ?? 'لسا ما حط رقمو'}</Text>
+      </View>
+      {owner.phone ? <Pressable onPress={() => void Linking.openURL(`tel:${owner.phone}`)} accessibilityRole="button" accessibilityLabel={`اتصال بـ ${owner.name}`} style={{ width: 40, height: 36, borderRadius: 11, backgroundColor: p.accent, alignItems: 'center', justifyContent: 'center' }}><Sym name="call" size={18} color={p.onAccent} /></Pressable> : null}
       <Pressable disabled={busy} onPress={() => onUnlink(owner)} accessibilityRole="button" accessibilityLabel={`فك ربط ${owner.name}`} style={{ minHeight: 36, paddingHorizontal: 12, borderRadius: 11, borderWidth: 1, borderColor: p.danger, justifyContent: 'center' }}><Text style={{ color: p.danger, fontSize: 12.5, fontWeight: '800' }}>فك الربط</Text></Pressable>
     </View>)}
     {code ? <View style={{ gap: 10, padding: 12, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.raised }}>

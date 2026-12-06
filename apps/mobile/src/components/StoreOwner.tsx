@@ -66,27 +66,29 @@ function Chip({ p, label, on, onPress }: { p: Palette; label: string; on: boolea
     <Text style={{ color: on ? p.onAccent : p.text, fontSize: 14, fontWeight: '800' }}>{label}</Text></Pressable>;
 }
 
-async function loadAll(userId: string): Promise<{ stores: OStore[]; items: OItem[]; orders: OOrder[] } | null> {
+async function loadAll(userId: string): Promise<{ stores: OStore[]; items: OItem[]; orders: OOrder[]; phones: Record<string, string | null> } | null> {
   if (!supabase) return null;
   // Every visible store is readable by every signed-in user, so the owner's own stores are picked explicitly.
-  const linked = await supabase.from('store_owners').select('store_id').eq('user_id', userId);
+  let linked = await supabase.from('store_owners').select('store_id,phone').eq('user_id', userId);
+  if (linked.error) linked = (await supabase.from('store_owners').select('store_id').eq('user_id', userId)) as unknown as typeof linked;
   if (linked.error) return null;
   const ids = (linked.data ?? []).map((row) => row.store_id);
-  if (!ids.length) return { stores: [], items: [], orders: [] };
+  const phones = Object.fromEntries((linked.data ?? []).map((row) => [row.store_id, (row as { phone?: string | null }).phone ?? null]));
+  if (!ids.length) return { stores: [], items: [], orders: [], phones };
   const [s, i, o] = await Promise.all([
     supabase.from('stores').select('id,name,kind,area,open_hour,close_hour,paused_until').in('id', ids).order('created_at'),
     supabase.from('store_items').select('id,store_id,category,name,unit,description,emoji,sort_order,sold_out_until').in('store_id', ids).order('sort_order').order('created_at'),
     supabase.rpc('store_list_orders'),
   ]);
   if (s.error || i.error || o.error) return null;
-  return { stores: s.data as unknown as OStore[], items: i.data as unknown as OItem[], orders: o.data ?? [] };
+  return { stores: s.data as unknown as OStore[], items: i.data as unknown as OItem[], orders: o.data ?? [], phones };
 }
 
 export function StoreOwnerWorkspace({ userId, theme, onToggleTheme, onSignOut }: { userId: string; theme: Theme; onToggleTheme: () => void; onSignOut: () => void }) {
   const p = palettes[theme];
   const toast = useAppToast();
   const [tab, setTab] = useState<'orders' | 'menu' | 'store'>('orders');
-  const [data, setData] = useState<{ stores: OStore[]; items: OItem[]; orders: OOrder[] } | null>(null);
+  const [data, setData] = useState<{ stores: OStore[]; items: OItem[]; orders: OOrder[]; phones: Record<string, string | null> } | null>(null);
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [storeId, setStoreId] = useState<string | null>(null);
@@ -177,7 +179,7 @@ export function StoreOwnerWorkspace({ userId, theme, onToggleTheme, onSignOut }:
         onReady={async (order) => { if (await ask('الطلب جاهز؟', `رح نبلّغ السائق والزبون إنو طلب #${order.order_id.slice(0, 6)} جاهز للاستلام.`, 'جاهز')) void run(`ready-${order.order_id}`, () => supabase!.rpc('store_mark_order_ready', { p_order_id: order.order_id }), 'الطلب جاهز وبلّغنا السائق والزبون'); }}
         onPicked={(order) => void run(`pick-${order.order_id}`, () => supabase!.rpc('store_mark_order_picked', { p_order_id: order.order_id }), 'تمام، سجّلنا إنو السائق استلم الطلب')} />
         : tab === 'menu' ? <MenuTab p={p} items={items} now={now} busy={busy} onToggle={(item, available) => void run(`item-${item.id}`, () => supabase!.rpc('store_set_item_available', { p_item_id: item.id, p_available: available }), available ? `${item.name} رجع متوفر` : `${item.name} خلص لليوم`)} />
-          : <StoreTab p={p} store={store} now={now} busy={busy} paused={pausedNow} onSignOut={onSignOut}
+          : <StoreTab p={p} store={store} now={now} busy={busy} paused={pausedNow} onSignOut={onSignOut} phone={data.phones[store.id] ?? ''} onSavePhone={(value) => run('phone', () => supabase!.rpc('store_set_owner_phone', { p_store_id: store.id, p_phone: value || null }), value ? 'انحفظ رقمك' : 'انمسح رقمك')}
             onPause={(kind) => void run('pause', () => supabase!.rpc('store_set_paused', { p_store_id: store.id, p_until: pauseUntil(kind) }), 'وقّفنا استقبال الطلبات. الزباين بيشوفوا المحل معلّق')}
             onResume={() => void run('pause', () => supabase!.rpc('store_set_paused', { p_store_id: store.id, p_until: null }), 'رجع المحل يستقبل طلبات')} />}
     </ScrollView>;
@@ -314,7 +316,8 @@ function MenuTab({ p, items, now, busy, onToggle }: { p: Palette; items: OItem[]
 }
 
 // ---------------------------------------------------------------- the store
-function StoreTab({ p, store, now, busy, paused, onPause, onResume, onSignOut }: { p: Palette; store: OStore; now: Date; busy: string | null; paused: boolean; onPause: (kind: 'hour' | 'tomorrow') => void; onResume: () => void; onSignOut: () => void }) {
+function StoreTab({ p, store, now, busy, paused, phone, onSavePhone, onPause, onResume, onSignOut }: { p: Palette; store: OStore; now: Date; busy: string | null; paused: boolean; phone: string; onSavePhone: (value: string) => PromiseLike<boolean>; onPause: (kind: 'hour' | 'tomorrow') => void; onResume: () => void; onSignOut: () => void }) {
+  const [phoneText, setPhoneText] = useState(phone);
   const confirmPause = async (kind: 'hour' | 'tomorrow') => { if (await ask('توقيف استقبال الطلبات؟', kind === 'hour' ? 'المحل رح يظهر معلّق عند الزباين لمدة ساعة.' : 'المحل رح يظهر معلّق عند الزباين لبكرا الصبح.', 'توقيف')) onPause(kind); };
   return <>
     <View style={{ backgroundColor: paused ? p.goldBg : p.surface, borderRadius: 22, borderWidth: 1, borderColor: paused ? p.goldFg : p.border, padding: 16, gap: 12 }}>
@@ -328,6 +331,12 @@ function StoreTab({ p, store, now, busy, paused, onPause, onResume, onSignOut }:
         <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 19 }}>{icon}</Text></View>
         <View style={{ flex: 1 }}><Text style={{ color: p.muted, fontSize: 11.5, textAlign: 'right' }}>{title}</Text><Text style={{ color: p.text, fontSize: 14, fontWeight: '800', textAlign: 'right' }}>{text}</Text></View>
       </View>)}
+    </View>
+    <View style={{ backgroundColor: p.surface, borderRadius: 22, borderWidth: 1, borderColor: phone ? p.border : p.goldFg, padding: 16, gap: 10 }}>
+      <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>رقم تلفونك</Text>
+      <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{phone ? 'الإدارة بتتصل فيك على هالرقم إذا في طلب بدو متابعة.' : 'حط رقمك حتى تقدر الإدارة تتصل فيك لما يصير في طلب بدو متابعة.'} الرقم ما بيشوفو الزباين ولا السائقين.</Text>
+      <TextInput value={phoneText} onChangeText={(v) => setPhoneText(v.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[^0-9+]/g, '').slice(0, 16))} keyboardType="phone-pad" placeholder="مثال: 0944123456" placeholderTextColor={p.muted} accessibilityLabel="رقم تلفونك" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, minHeight: 52, textAlign: 'left', writingDirection: 'ltr', fontSize: 18, fontWeight: '800' }} />
+      <Btn p={p} label="حفظ الرقم" disabled={phoneText === phone || (phoneText !== '' && !/^\+?[0-9]{7,15}$/.test(phoneText))} busy={busy === 'phone'} onPress={() => void onSavePhone(phoneText)} />
     </View>
     <Text style={{ color: p.muted, fontSize: 12, lineHeight: 20, textAlign: 'right' }}>لتعديل الاسم أو ساعات العمل أو الأصناف، تواصل مع الإدارة.</Text>
     <Btn p={p} tone="quiet" label="تسجيل الخروج" onPress={onSignOut} />

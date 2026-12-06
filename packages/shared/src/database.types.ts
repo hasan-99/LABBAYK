@@ -1040,9 +1040,9 @@ export type Database = {
         ]
       }
       store_owners: {
-        Row: { created_at: string; store_id: string; user_id: string }
-        Insert: { created_at?: string; store_id: string; user_id: string }
-        Update: { created_at?: string; store_id?: string; user_id?: string }
+        Row: { created_at: string; phone: string | null; store_id: string; user_id: string }
+        Insert: { created_at?: string; phone?: string | null; store_id: string; user_id: string }
+        Update: { created_at?: string; phone?: string | null; store_id?: string; user_id?: string }
         Relationships: []
       }
       store_contacts: {
@@ -1195,6 +1195,7 @@ export type Database = {
       store_add_order_item: { Args: { p_order_id: string; p_text: string; p_price_minor: number }; Returns: undefined }
       store_mark_order_picked: { Args: { p_order_id: string }; Returns: undefined }
       store_set_paused: { Args: { p_store_id: string; p_until: string | null }; Returns: undefined }
+      store_set_owner_phone: { Args: { p_store_id: string; p_phone: string | null }; Returns: undefined }
       store_set_item_available: { Args: { p_item_id: string; p_available: boolean }; Returns: undefined }
       server_now: { Args: Record<PropertyKey, never>; Returns: string }
       accept_order_offer: { Args: { p_offer_id: string }; Returns: string }

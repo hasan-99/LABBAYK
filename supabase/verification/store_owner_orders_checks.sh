@@ -50,6 +50,7 @@ $P -f "$here/../migrations/20261208100000_store_owner_followups.sql"
 $P -f "$here/../migrations/20261208110000_store_cancel_alert_and_additions.sql"
 $P -f "$here/../migrations/20261209100000_store_flow_fixes.sql"
 $P -f "$here/../migrations/20261209120000_store_contacts.sql"
+$P -f "$here/../migrations/20261209130000_store_owner_phone.sql"
 $P -c "create view public.chk_orders as select * from public.orders; grant select on public.chk_orders to authenticated;"
 $P <<'SQL'
 set role authenticated;
@@ -261,6 +262,18 @@ do $$ begin assert (select count(*) from public.store_contacts)=0, 'customer can
 set request.jwt.claim.sub='22222222-2222-2222-2222-222222222222';
 do $$ begin assert (select count(*) from public.store_contacts)=0, 'owner cannot read the admin phone table'; end $$;
 set request.jwt.claim.sub='33333333-3333-3333-3333-333333333333';
+-- owner's own phone: he sets it, admin reads it, others cannot
+set request.jwt.claim.sub='22222222-2222-2222-2222-222222222222';
+select public.store_set_owner_phone('a0000000-0000-4000-8000-000000000001', '0944123456');
+do $$ begin assert (select phone from public.store_owners where user_id='22222222-2222-2222-2222-222222222222')='0944123456', 'owner reads his phone'; end $$;
+do $$ begin begin perform public.store_set_owner_phone('a0000000-0000-4000-8000-000000000001', 'abc'); assert false, 'bad owner phone accepted';
+  exception when others then if sqlerrm like '%accepted%' then raise; end if; end; end $$;
+set request.jwt.claim.sub='11111111-1111-1111-1111-111111111111';
+do $$ begin begin perform public.store_set_owner_phone('a0000000-0000-4000-8000-000000000001', '0999999999'); assert false, 'stranger set the phone';
+  exception when others then if sqlerrm like '%stranger%' then raise; end if; end; end $$;
+do $$ begin assert (select count(*) from public.store_owners where phone is not null)=0, 'customer cannot read owner phones'; end $$;
+set request.jwt.claim.sub='33333333-3333-3333-3333-333333333333';
+do $$ begin assert (select phone from public.store_owners where user_id='22222222-2222-2222-2222-222222222222')='0944123456', 'admin reads the owner phone'; end $$;
 -- unlinking the only owner hides the store
 set request.jwt.claim.sub='33333333-3333-3333-3333-333333333333';
 delete from public.store_owners where user_id='22222222-2222-2222-2222-222222222222';

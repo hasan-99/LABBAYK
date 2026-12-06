@@ -1,8 +1,8 @@
 -- =====================================================================
--- لَبّيك: هجرات المتاجر الشريكة وصاحب المحل (8 أقسام) للصق في Supabase > SQL Editor
+-- لَبّيك: هجرات المتاجر الشريكة وصاحب المحل (9 أقسام) للصق في Supabase > SQL Editor
 -- =====================================================================
 -- الخطوة 1: شغّل استعلام الفحص تحت لتعرف أي الأقسام مطبّقة.
--- الخطوة 2: شغّل فقط الأقسام اللي عندها applied = false، قسماً قسماً وبالترتيب (1 ثم 2 ... 8).
+-- الخطوة 2: شغّل فقط الأقسام اللي عندها applied = false، قسماً قسماً وبالترتيب (1 ثم 2 ... 9).
 --           لا تشغّل قسماً مطبّقاً: أوامره غير قابلة للتكرار.
 -- ملاحظة: بعد القسم 3 المحلات الظاهرة حالياً بتنخفي لحد ما تربط لكل محل صاحب.
 -- نسخة للقراءة؛ المصدر الحقيقي مجلد supabase/migrations.
@@ -15,7 +15,8 @@ union all select '4) متابعة: سعر عند القبول، رفض يلغي�
 union all select '5) إشعار الإلغاء وإضافة أصناف', to_regprocedure('public.store_add_order_item(uuid,text,bigint)') is not null
 union all select '6) إصلاحات المسارات (تنبيه صاحب المحل مرة وحدة، إعادة الطلب، حدّ التذكير)', pg_get_functiondef('public.create_store_order(uuid,uuid,uuid,text,boolean,integer)'::regprocedure) like '%a retry of a request%'
 union all select '7) نوع محمصة', pg_get_constraintdef((select oid from pg_constraint where conname='stores_kind_check' and conrelid='public.stores'::regclass)) like '%roastery%'
-union all select '8) أرقام المحلات (للإدارة فقط)', to_regclass('public.store_contacts') is not null;
+union all select '8) أرقام المحلات (للإدارة فقط)', to_regclass('public.store_contacts') is not null
+union all select '9) رقم صاحب المحل', exists (select 1 from information_schema.columns where table_schema='public' and table_name='store_owners' and column_name='phone');
 
 -- =====================================================================
 -- القسم 1: 20261206120000_partner_stores.sql
@@ -1224,3 +1225,22 @@ create policy store_contacts_admin on public.store_contacts for all to authentic
   using ((select private.is_admin())) with check ((select private.is_admin()));
 revoke all on public.store_contacts from public, anon, authenticated;
 grant select, insert, update, delete on public.store_contacts to authenticated;
+
+-- =====================================================================
+-- القسم 9: 20261209130000_store_owner_phone.sql
+-- =====================================================================
+-- The store owner's own phone number, so the administrators can call him. He sets it from his app; it is readable
+-- by himself and by administrators only (store_owners rows are already private to them).
+alter table public.store_owners add column phone text check (phone is null or phone ~ '^\+?[0-9]{7,15}$');
+
+create function public.store_set_owner_phone(p_store_id uuid, p_phone text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_phone text := nullif(btrim(coalesce(p_phone, '')), '');
+begin
+  if v_phone is not null and v_phone !~ '^\+?[0-9]{7,15}$' then raise exception 'Invalid phone number'; end if;
+  update public.store_owners set phone = v_phone where store_id = p_store_id and user_id = auth.uid();
+  if not found then raise exception 'Store not found'; end if;
+end;
+$$;
+revoke all on function public.store_set_owner_phone(uuid, text) from public, anon;
+grant execute on function public.store_set_owner_phone(uuid, text) to authenticated;

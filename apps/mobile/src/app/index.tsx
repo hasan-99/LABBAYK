@@ -2906,7 +2906,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       const searchingIds = rows.filter((order) => order.status === 'searching').map((order) => order.id);
       const driverIds = [...new Set(rows.flatMap((order) => order.driver_id ? [order.driver_id] : []))];
       const addressIds = [...new Set(rows.flatMap((order) => order.address_id ? [order.address_id] : []))];
-      const [declineResult, offerResult, phoneResult, addressResult, storeOrderResult, storeNameResult, storePhoneResult] = await Promise.all([
+      const [declineResult, offerResult, phoneResult, addressResult, storeOrderResult, storeNameResult, storePhoneResult, ownerPhoneResult] = await Promise.all([
         searchingIds.length ? supabase.from('order_events').select('order_id,actor_id').eq('event_type', 'driver_declined_offer').in('order_id', searchingIds) : Promise.resolve(null),
         searchingIds.length ? supabase.from('order_offers').select('order_id,driver_id,expires_at').eq('status', 'pending').in('order_id', searchingIds) : Promise.resolve(null),
         driverIds.length ? supabase.from('driver_profiles').select('user_id,phone_e164').in('user_id', driverIds) : Promise.resolve(null),
@@ -2915,9 +2915,16 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
         supabase.from('orders').select('id,store_id,store_status').not('store_id', 'is', null).order('created_at', { ascending: false }).limit(200),
         supabase.from('stores').select('id,name'),
         supabase.from('store_contacts').select('store_id,phone'),
+        // The owner's own number wins over the shop number; before the owner-phone migration this just errors.
+        supabase.from('store_owners').select('store_id,phone').not('phone', 'is', null),
       ]);
       if (!storeOrderResult.error) setStoreOrders(Object.fromEntries((storeOrderResult.data ?? []).map((row) => [row.id, { storeId: row.store_id ?? '', status: row.store_status }])));
-      if (!storePhoneResult.error) setStorePhones(Object.fromEntries((storePhoneResult.data ?? []).map((row) => [row.store_id, row.phone])));
+      if (!storePhoneResult.error || !ownerPhoneResult.error) {
+        const merged: Record<string, string> = {};
+        if (!storePhoneResult.error) for (const row of storePhoneResult.data ?? []) merged[row.store_id] = row.phone;
+        if (!ownerPhoneResult.error) for (const row of ownerPhoneResult.data ?? []) if (row.phone) merged[row.store_id] = row.phone;
+        setStorePhones(merged);
+      }
       if (!storeNameResult.error) setStoreNames(Object.fromEntries((storeNameResult.data ?? []).map((row) => [row.id, row.name])));
       const declineMap: Record<string, string[]> = {};
       for (const row of declineResult?.data ?? []) if (row.actor_id) declineMap[row.order_id] = [...new Set([...(declineMap[row.order_id] ?? []), row.actor_id])];
@@ -2984,7 +2991,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const groupOf = useCallback((order: AdminMobileOrder) => openDisputes[order.id] ? 'action' : storeSilent(order) ? 'action' : order.status === 'searching' && ((declines[order.id]?.length ?? 0) > 0 || noResponse(order)) ? 'action' : adminStatusGroup(order.status), [openDisputes, declines, noResponse, storeSilent]);
   const callStore = (order: AdminMobileOrder) => {
     const info = storeOrders[order.id]; const phone = info ? storePhones[info.storeId] : undefined;
-    if (!phone) { setMessage('ما في رقم لهالمحل. أضفو من المزيد ثم المتاجر.'); return; }
+    if (!phone) { setMessage('ما في رقم لهالمحل أو لصاحبو. أضفو من المزيد ثم المتاجر.'); return; }
     void Linking.openURL(`tel:${phone}`).catch(() => setMessage('ما قدرنا نفتح الاتصال.'));
   };
   const storeTag = (order: AdminMobileOrder): { text: string; bg: string; fg: string } | null => {
