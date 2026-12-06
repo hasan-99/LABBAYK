@@ -4,6 +4,7 @@ import { Image } from 'expo-image';
 import { shrinkPhoto } from '@/lib/image-compress';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Share, Switch, TextInput, View } from 'react-native';
 import { SymbolView, type AndroidSymbol } from 'expo-symbols';
+import { sfName } from '@/lib/sf-symbols';
 import { AppText as Text } from '@/components/AppText';
 import { useAppToast } from '@/components/Toast';
 import { supabase } from '@/lib/supabase';
@@ -34,7 +35,7 @@ const isEnded = (endsAt: string | null) => !!endsAt && Date.parse(endsAt) <= Dat
 const ICON_SYMBOL: Record<StoreIcon, AndroidSymbol> = { storefront: 'storefront', restaurant: 'restaurant', bakery_dining: 'bakery_dining', shopping_cart: 'shopping_cart', local_cafe: 'local_cafe', icecream: 'icecream' };
 
 function Sym({ name, size = 18, color }: { name: AndroidSymbol; size?: number; color: string }) {
-  return <SymbolView name={{ ios: 'circle', android: name, web: name }} tintColor={color} size={size} />;
+  return <SymbolView name={{ ios: sfName(name), android: name, web: name }} tintColor={color} size={size} />;
 }
 function ask(title: string, message: string, label: string): Promise<boolean> {
   if (Platform.OS === 'web') return Promise.resolve(typeof window !== 'undefined' ? window.confirm(`${title}\n\n${message}`) : true);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { ActivityIndicator, Alert, AppState, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Switch, TextInput, Vibration, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SymbolView, type AndroidSymbol } from 'expo-symbols';
+import { sfName } from '@/lib/sf-symbols';
 import type { Database } from '@labbayk/shared/database.types';
 import { AppText as Text } from '@/components/AppText';
 import { useAppToast } from '@/components/Toast';
@@ -31,7 +32,7 @@ const PREP_OPTIONS = [10, 20, 30, 45];
 const REJECT_REASONS = ['خلص صنف من الطلب', 'المحل مشغول هلأ', 'المحل رح يسكّر', 'ما بنقدر نجهّز هالطلب'];
 
 function Sym({ name, size = 18, color }: { name: AndroidSymbol; size?: number; color: string }) {
-  return <SymbolView name={{ ios: 'circle', android: name, web: name }} tintColor={color} size={size} />;
+  return <SymbolView name={{ ios: sfName(name), android: name, web: name }} tintColor={color} size={size} />;
 }
 function ask(title: string, message: string, label: string): Promise<boolean> {
   if (Platform.OS === 'web') return Promise.resolve(typeof window !== 'undefined' ? window.confirm(`${title}\n\n${message}`) : true);
