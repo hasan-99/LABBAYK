@@ -1189,6 +1189,13 @@ export type Database = {
           prep_minutes: number | null; price_minor: number | null; created_at: string; driver_name: string | null; driver_phone: string | null
         }[]
       }
+      store_order_history: {
+        Args: { p_before?: string | null; p_limit?: number }
+        Returns: {
+          order_id: string; store_id: string; store_name: string; request_text: string; status: string; store_status: string | null
+          prep_minutes: number | null; price_minor: number | null; created_at: string; driver_name: string | null; driver_phone: string | null
+        }[]
+      }
       store_respond_order: { Args: { p_order_id: string; p_accept: boolean; p_prep_minutes?: number; p_reason?: string; p_price_minor?: number }; Returns: undefined }
       nag_unanswered_store_orders: { Args: never; Returns: number }
       store_mark_order_ready: { Args: { p_order_id: string }; Returns: undefined }

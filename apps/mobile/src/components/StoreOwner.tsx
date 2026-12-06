@@ -88,7 +88,7 @@ async function loadAll(userId: string): Promise<{ stores: OStore[]; items: OItem
 export function StoreOwnerWorkspace({ userId, theme, onToggleTheme, onSignOut }: { userId: string; theme: Theme; onToggleTheme: () => void; onSignOut: () => void }) {
   const p = palettes[theme];
   const toast = useAppToast();
-  const [tab, setTab] = useState<'orders' | 'menu' | 'store'>('orders');
+  const [tab, setTab] = useState<'orders' | 'menu' | 'history' | 'store'>('orders');
   const [data, setData] = useState<{ stores: OStore[]; items: OItem[]; orders: OOrder[]; phones: Record<string, string | null> } | null>(null);
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -179,6 +179,7 @@ export function StoreOwnerWorkspace({ userId, theme, onToggleTheme, onSignOut }:
       {tab === 'orders' ? <OrdersTab p={p} orders={orders} now={now} busy={busy} paused={pausedNow} onSheet={setSheet}
         onReady={async (order) => { if (await ask('الطلب جاهز؟', `رح نبلّغ السائق والزبون إنو طلب #${order.order_id.slice(0, 6)} جاهز للاستلام.`, 'جاهز')) void run(`ready-${order.order_id}`, () => supabase!.rpc('store_mark_order_ready', { p_order_id: order.order_id }), 'الطلب جاهز وبلّغنا السائق والزبون'); }}
         onPicked={(order) => void run(`pick-${order.order_id}`, () => supabase!.rpc('store_mark_order_picked', { p_order_id: order.order_id }), 'تمام، سجّلنا إنو السائق استلم الطلب')} />
+        : tab === 'history' ? <HistoryTab p={p} />
         : tab === 'menu' ? <MenuTab p={p} items={items} now={now} busy={busy} onToggle={(item, available) => void run(`item-${item.id}`, () => supabase!.rpc('store_set_item_available', { p_item_id: item.id, p_available: available }), available ? `${item.name} رجع متوفر` : `${item.name} خلص لليوم`)} />
           : <StoreTab p={p} store={store} now={now} busy={busy} paused={pausedNow} onSignOut={onSignOut} phone={data.phones[store.id] ?? ''} onSavePhone={(value) => run('phone', () => supabase!.rpc('store_set_owner_phone', { p_store_id: store.id, p_phone: value || null }), value ? 'انحفظ رقمك' : 'انمسح رقمك')}
             onPause={(kind) => void run('pause', () => supabase!.rpc('store_set_paused', { p_store_id: store.id, p_until: pauseUntil(kind) }), 'وقّفنا استقبال الطلبات. الزباين بيشوفوا المحل معلّق')}
@@ -186,8 +187,8 @@ export function StoreOwnerWorkspace({ userId, theme, onToggleTheme, onSignOut }:
     </ScrollView>;
   }
 
-  const tabs: { key: 'orders' | 'menu' | 'store'; label: string; icon: AndroidSymbol; badge?: number }[] = [
-    { key: 'orders', label: 'الطلبات', icon: 'receipt_long', badge: newCount }, { key: 'menu', label: 'القائمة', icon: 'restaurant_menu' }, { key: 'store', label: 'المحل', icon: 'storefront' },
+  const tabs: { key: 'orders' | 'menu' | 'history' | 'store'; label: string; icon: AndroidSymbol; badge?: number }[] = [
+    { key: 'orders', label: 'الطلبات', icon: 'receipt_long', badge: newCount }, { key: 'menu', label: 'القائمة', icon: 'restaurant_menu' }, { key: 'history', label: 'السجل', icon: 'history' }, { key: 'store', label: 'المحل', icon: 'storefront' },
   ];
   return <SafeAreaView style={{ flex: 1, backgroundColor: p.bg }}>
     {header}
@@ -207,6 +208,81 @@ export function StoreOwnerWorkspace({ userId, theme, onToggleTheme, onSignOut }:
   </SafeAreaView>;
 }
 const pausedNowColor = (p: Palette, paused: boolean) => (paused ? p.goldFg : p.okFg);
+
+// ---------------------------------------------------------------- history
+const dayKey = (iso: string) => { const d = new Date(iso); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+function dayTitle(iso: string, now: Date) {
+  if (dayKey(iso) === dayKey(now.toISOString())) return 'اليوم';
+  if (dayKey(iso) === dayKey(new Date(now.getTime() - 86400000).toISOString())) return 'أمس';
+  const d = new Date(iso); return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
+}
+const isSale = (o: OOrder) => (o.status === 'delivered' || o.status === 'settled') && o.store_status !== 'rejected' && o.price_minor !== null;
+function HistoryTab({ p }: { p: Palette }) {
+  const [rows, setRows] = useState<OOrder[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [more, setMore] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(async (before: string | null) => {
+    if (!supabase) return;
+    setLoading(true); setFailed(false);
+    const { data, error } = await supabase.rpc('store_order_history', { p_before: before, p_limit: 60 });
+    setLoading(false);
+    if (error || !data) { setFailed(true); return; }
+    setRows((prev) => before ? [...prev, ...data] : data);
+    setMore(data.length >= 60);
+  }, []);
+  useEffect(() => {
+    if (!supabase) return;
+    let alive = true;
+    void supabase.rpc('store_order_history', { p_before: null, p_limit: 60 }).then(({ data, error }) => {
+      if (!alive) return;
+      setLoading(false);
+      if (error || !data) { setFailed(true); return; }
+      setRows(data); setMore(data.length >= 60);
+    });
+    return () => { alive = false; };
+  }, []);
+  const now = new Date();
+  const todayRows = rows.filter((o) => dayKey(o.created_at) === dayKey(now.toISOString()));
+  const weekRows = rows.filter((o) => Date.parse(o.created_at) > now.getTime() - 7 * 86400000);
+  const sum = (list: OOrder[]) => list.filter(isSale).reduce((t, o) => t + (o.price_minor ?? 0), 0);
+  const count = (list: OOrder[]) => list.filter(isSale).length;
+  const days: { key: string; title: string; list: OOrder[] }[] = [];
+  for (const o of rows) { const k = dayKey(o.created_at); const last = days[days.length - 1]; if (last && last.key === k) last.list.push(o); else days.push({ key: k, title: dayTitle(o.created_at, now), list: [o] }); }
+  const tile = (title: string, list: OOrder[]) => <View style={{ flex: 1, backgroundColor: p.surface, borderRadius: 18, borderWidth: 1, borderColor: p.border, padding: 13, gap: 3 }}>
+    <Text style={{ color: p.muted, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>{title}</Text>
+    <Text style={{ color: p.text, fontSize: 18, fontWeight: '900', textAlign: 'right' }}>{money.format(sum(list))} ل.س</Text>
+    <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{count(list)} طلب انستلم</Text>
+  </View>;
+  return <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 30 }}>
+    <View style={{ flexDirection: 'row', gap: 10 }}>{tile('اليوم', todayRows)}{tile('آخر 7 أيام', weekRows)}</View>
+    <Text style={{ color: p.muted, fontSize: 11.5, lineHeight: 18, textAlign: 'right' }}>المجموع من سعر المحل للطلبات اللي انستلمت بس، بدون التوصيل. الطلبات المرفوضة والملغية ما بتنحسب.</Text>
+    {failed ? <Pressable onPress={() => void load(null)} accessibilityRole="button" style={{ padding: 14, borderRadius: 16, backgroundColor: p.surface, borderWidth: 1, borderColor: p.border }}><Text style={{ color: p.text, textAlign: 'center', fontWeight: '800' }}>ما قدرنا نحمّل السجل. اضغط لإعادة المحاولة</Text></Pressable> : null}
+    {!loading && !failed && !rows.length ? <Text style={{ color: p.muted, fontSize: 14, textAlign: 'center', marginTop: 20 }}>ما في طلبات منتهية لسا. بتظهر هون بعد ما تخلص.</Text> : null}
+    {days.map((day) => <View key={day.key} style={{ gap: 8 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Text style={{ color: p.text, fontSize: 15, fontWeight: '900' }}>{day.title}</Text>
+        <Text style={{ color: p.muted, fontSize: 12.5 }}>{count(day.list)} طلب · {money.format(sum(day.list))} ل.س</Text>
+      </View>
+      {day.list.map((o) => {
+        const rejected = o.store_status === 'rejected'; const cancelled = o.status === 'cancelled';
+        const label = rejected ? 'انرفض' : cancelled ? 'انلغى' : 'انستلم';
+        const tone = rejected || cancelled ? p.danger : p.okFg;
+        const lines = o.request_text.replace(/^الشراء من: .*\n/, '').trim();
+        return <View key={o.order_id} style={{ ...rtl, backgroundColor: p.surface, borderRadius: 18, borderWidth: 1, borderColor: p.border, padding: 13, gap: 8 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={{ color: p.text, fontSize: 14, fontWeight: '900' }}>#{o.order_id.slice(0, 6)} · {new Date(o.created_at).toLocaleTimeString('ar', { hour: 'numeric', minute: '2-digit' })}</Text>
+            <Text style={{ color: tone, fontSize: 12.5, fontWeight: '900' }}>{label}</Text>
+          </View>
+          <Text numberOfLines={4} style={{ color: p.muted, fontSize: 13.5, lineHeight: 22, textAlign: 'right' }}>{lines || o.request_text}</Text>
+          {o.price_minor !== null && !rejected ? <Text style={{ color: p.text, fontSize: 14.5, fontWeight: '900', textAlign: 'right' }}>{money.format(o.price_minor)} ل.س</Text> : null}
+        </View>;
+      })}
+    </View>)}
+    {loading ? <ActivityIndicator color={p.accent} /> : null}
+    {more && !loading ? <Pressable onPress={() => void load(rows[rows.length - 1].created_at)} accessibilityRole="button" style={{ minHeight: 48, borderRadius: 15, borderWidth: 1, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontWeight: '900' }}>أقدم</Text></Pressable> : null}
+  </ScrollView>;
+}
 
 // ---------------------------------------------------------------- orders
 function OrdersTab({ p, orders, now, busy, paused, onSheet, onReady, onPicked }: { p: Palette; orders: OOrder[]; now: Date; busy: string | null; paused: boolean; onSheet: (s: Sheet) => void; onReady: (o: OOrder) => void; onPicked: (o: OOrder) => void }) {

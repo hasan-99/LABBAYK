@@ -51,6 +51,7 @@ $P -f "$here/../migrations/20261208110000_store_cancel_alert_and_additions.sql"
 $P -f "$here/../migrations/20261209100000_store_flow_fixes.sql"
 $P -f "$here/../migrations/20261209120000_store_contacts.sql"
 $P -f "$here/../migrations/20261209130000_store_owner_phone.sql"
+$P -f "$here/../migrations/20261209140000_store_order_history.sql"
 $P -c "create view public.chk_orders as select * from public.orders; grant select on public.chk_orders to authenticated;"
 $P <<'SQL'
 set role authenticated;
@@ -274,6 +275,16 @@ do $$ begin begin perform public.store_set_owner_phone('a0000000-0000-4000-8000-
 do $$ begin assert (select count(*) from public.store_owners where phone is not null)=0, 'customer cannot read owner phones'; end $$;
 set request.jwt.claim.sub='33333333-3333-3333-3333-333333333333';
 do $$ begin assert (select phone from public.store_owners where user_id='22222222-2222-2222-2222-222222222222')='0944123456', 'admin reads the owner phone'; end $$;
+-- order history: finished orders of his own store only
+reset role; update public.orders set status='delivered', store_status='picked', store_price_minor=5000 where id=(select id from ord5);
+set role authenticated; set request.jwt.claim.sub='22222222-2222-2222-2222-222222222222';
+do $$ begin assert (select count(*) from public.store_order_history() where order_id=(select id from ord5))=1, 'owner sees a finished order in history'; end $$;
+do $$ begin assert (select count(*) from public.store_order_history(now()+interval '1 day') where order_id=(select id from ord5))=1, 'p_before keeps orders older than the cursor'; end $$;
+do $$ begin assert (select count(*) from public.store_order_history(now()-interval '1 hour'))=0, 'p_before cuts newer orders'; end $$;
+do $$ begin assert (select count(*) from public.store_order_history() where driver_phone is not null)=0, 'history has no driver phone'; end $$;
+set request.jwt.claim.sub='11111111-1111-1111-1111-111111111111';
+do $$ begin assert (select count(*) from public.store_order_history())=0, 'customer sees no store history'; end $$;
+set request.jwt.claim.sub='33333333-3333-3333-3333-333333333333';
 -- unlinking the only owner hides the store
 set request.jwt.claim.sub='33333333-3333-3333-3333-333333333333';
 delete from public.store_owners where user_id='22222222-2222-2222-2222-222222222222';
