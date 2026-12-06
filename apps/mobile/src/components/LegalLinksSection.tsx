@@ -35,7 +35,7 @@ export function LegalLinksSection({ theme }: { theme: 'dark' | 'light' }) {
     </View>
     <Link href="/delete-account" asChild><Pressable accessibilityRole="link" style={{ minHeight: 60, padding: 13, borderRadius: 16, flexDirection: 'row-reverse', alignItems: 'center', gap: 11, backgroundColor: colors.dangerBg, borderWidth: 1, borderColor: colors.danger }}>
       <SymbolView name={{ ios: 'person.crop.circle.badge.xmark', android: 'person_remove', web: 'person_remove' }} tintColor={colors.danger} size={21}/>
-      <View style={{ flex: 1 }}><Text style={{ color: colors.danger, fontSize: 13, fontWeight: '800', textAlign: 'right' }}>طلب حذف الحساب</Text><Text style={{ color: colors.muted, fontSize: 11, textAlign: 'right', marginTop: 2 }}>راجع البيانات والخطوات قبل إرسال الطلب.</Text></View>
+      <View style={{ flex: 1 }}><Text style={{ color: colors.danger, fontSize: 13, fontWeight: '800', textAlign: 'right' }}>طلب حذف الحساب</Text><Text style={{ color: colors.muted, fontSize: 11, textAlign: 'right', marginTop: 2 }}>حذف حسابك وبياناتك من التطبيق.</Text></View>
       <SymbolView name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }} tintColor={colors.danger} size={16}/>
     </Pressable></Link>
   </View>;
