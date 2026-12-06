@@ -5,9 +5,9 @@ export type StoreKind = 'bazouriya' | 'restaurant' | 'sweets' | 'grocery' | 'bak
 export type StoreTone = 'lime' | 'dark' | 'mint' | 'sun';
 export type StoreIcon = 'storefront' | 'restaurant' | 'bakery_dining' | 'shopping_cart' | 'local_cafe' | 'icecream';
 
-export type StoreItem = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sortOrder: number };
+export type StoreItem = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sortOrder: number; soldOutUntil: string | null };
 export type StoreOffer = { id: string; itemId: string; need: number; reward: string; emoji: string; endsAt: string | null };
-export type Store = { id: string; name: string; kind: StoreKind; area: string; openHour: number; closeHour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logoUri: string | null; items: StoreItem[]; offers: StoreOffer[] };
+export type Store = { id: string; name: string; kind: StoreKind; area: string; openHour: number; closeHour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logoUri: string | null; pausedUntil: string | null; items: StoreItem[]; offers: StoreOffer[] };
 export type Cart = Record<string, number>; // item id -> quantity
 
 export const STORE_KINDS: { key: StoreKind; label: string; plural: string }[] = [
@@ -57,6 +57,20 @@ export function isOpenNow(store: Pick<Store, 'openHour' | 'closeHour'>, now: Dat
   return open < close ? hour >= open && hour < close : hour >= open || hour < close;
 }
 export const hoursLabel = (store: Pick<Store, 'openHour' | 'closeHour'>) => store.openHour === store.closeHour ? 'طول اليوم' : `${formatHour(store.openHour)} - ${formatHour(store.closeHour)}`;
+/** The owner stopped taking orders for a while («ساعة» / «لبكرا الصبح»). */
+export const isPaused = (store: Pick<Store, 'pausedUntil'>, now: Date = new Date()) => !!store.pausedUntil && Date.parse(store.pausedUntil) > now.getTime();
+/** Orders can be placed: inside opening hours and not paused by the owner. */
+export const acceptsOrders = (store: Pick<Store, 'openHour' | 'closeHour' | 'pausedUntil'>, now: Date = new Date()) => isOpenNow(store, now) && !isPaused(store, now);
+/** Marked «خلص لليوم» by the owner (resets at 5 am Damascus time, set by the server). */
+export const isSoldOut = (item: Pick<StoreItem, 'soldOutUntil'>, now: Date = new Date()) => !!item.soldOutUntil && Date.parse(item.soldOutUntil) > now.getTime();
+/** When a pause ends, as words: «بعد ساعة» is not exact, so say the clock time in Damascus. */
+export function pauseEndLabel(until: string | null, now: Date = new Date()): string {
+  if (!until) return '';
+  const end = new Date(until); if (!(end.getTime() > now.getTime())) return '';
+  const day = (d: Date) => { try { return new Intl.DateTimeFormat('en-CA', { timeZone: DAMASCUS_TZ }).format(d); } catch { return d.toISOString().slice(0, 10); } };
+  const hour = damascusHour(end);
+  return day(end) === day(now) ? `لحدود ${formatHour(hour)}` : `لبكرا ${formatHour(hour)}`;
+}
 export const opensLabel = (store: Pick<Store, 'openHour'>) => `يفتح ${formatHour(store.openHour)}`;
 
 // ---------- Offers ----------
@@ -91,11 +105,12 @@ export const cartCount = (cart: Cart) => Object.values(cart).reduce((a, b) => a 
 /** Lines written at the top of the order request: the items, then each gift the person earned. */
 export function buildOrderBlock(store: Store, cart: Cart, now: Date = new Date()): { text: string; count: number; gifts: StoreOffer[] } {
   const lines: string[] = [];
+  const available: Cart = {}; // sold-out items drop out, and so does any gift that depended on them
   for (const [itemId, qty] of Object.entries(cart)) {
     const item = itemOf(store, itemId);
-    if (item && qty > 0) lines.push(`${qty} × ${item.name} (${item.unit})`);
+    if (item && qty > 0 && !isSoldOut(item, now)) { lines.push(`${qty} × ${item.name} (${item.unit})`); available[itemId] = qty; }
   }
-  const gifts = earnedOffers(store, cart, now);
+  const gifts = earnedOffers(store, available, now);
   for (const offer of gifts) lines.push(`${offer.emoji} ${offer.reward} (عرض: ${offerTitle(store, offer)})`);
   return { text: lines.length ? `${lines.join('\n')}\n` : '', count: cartCount(cart), gifts };
 }
@@ -111,20 +126,21 @@ export function filterStores(stores: Store[], kind: StoreKind | 'all', query: st
 }
 
 // ---------- Rows from the database ----------
-type ItemRow = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; created_at?: string };
+type ItemRow = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; sold_out_until?: string | null; created_at?: string };
 type OfferRow = { id: string; item_id: string; need: number; reward: string; emoji: string; ends_at: string | null; created_at?: string };
-export type StoreRow = { id: string; name: string; kind: string; area: string; open_hour: number; close_hour: number; tags: string[] | null; icon: string; tone: string; logo_path?: string | null; sort_order?: number; created_at?: string; store_items?: ItemRow[] | null; store_offers?: OfferRow[] | null };
+export type StoreRow = { id: string; name: string; kind: string; area: string; open_hour: number; close_hour: number; tags: string[] | null; icon: string; tone: string; logo_path?: string | null; paused_until?: string | null; sort_order?: number; created_at?: string; store_items?: ItemRow[] | null; store_offers?: OfferRow[] | null };
 const KIND_KEYS = new Set<string>(STORE_KINDS.map((k) => k.key));
 const ICON_KEYS = new Set<string>(STORE_ICONS.map((i) => i.key));
 export function mapStoreRows(rows: StoreRow[], logoUrl: (path: string) => string = () => ''): Store[] {
   return rows.map((row) => ({
+    pausedUntil: row.paused_until ?? null,
     logoUri: row.logo_path ? logoUrl(row.logo_path) || null : null,
     id: row.id, name: row.name, area: row.area, openHour: row.open_hour, closeHour: row.close_hour, tags: row.tags ?? [],
     kind: (KIND_KEYS.has(row.kind) ? row.kind : 'other') as StoreKind,
     icon: (ICON_KEYS.has(row.icon) ? row.icon : 'storefront') as StoreIcon,
     tone: (STORE_TONES as string[]).includes(row.tone) ? (row.tone as StoreTone) : 'lime',
     items: [...(row.store_items ?? [])].sort((a, b) => a.sort_order - b.sort_order || (a.created_at ?? '').localeCompare(b.created_at ?? ''))
-      .map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, sortOrder: i.sort_order })),
+      .map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until ?? null })),
     offers: [...(row.store_offers ?? [])].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
       .map((o) => ({ id: o.id, itemId: o.item_id, need: o.need, reward: o.reward, emoji: o.emoji, endsAt: o.ends_at })),
   }));

@@ -4,7 +4,7 @@ import { Image } from 'expo-image';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { AppText as Text } from '@/components/AppText';
 import {
-  STORE_KINDS, activeOffers, cartCount, earnedOffers, filterStores, groupItems, hoursLabel, isOpenNow, itemOf, kindLabel, offerProgress, opensLabel, perkText, untilLabel,
+  STORE_KINDS, activeOffers, cartCount, earnedOffers, filterStores, groupItems, acceptsOrders, hoursLabel, isOpenNow, isPaused, isSoldOut, pauseEndLabel, itemOf, kindLabel, offerProgress, opensLabel, perkText, untilLabel,
   type Cart, type Store, type StoreIcon, type StoreKind, type StoreOffer, type StoreTone,
 } from '@/lib/stores';
 
@@ -76,14 +76,14 @@ export function StoreCirclesRow({ stores, loading, theme, onOpenStore, onSeeAll 
       : <>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ direction: 'rtl', marginHorizontal: -22 }} contentContainerStyle={{ flexDirection: 'row', gap: 14, paddingHorizontal: 22, paddingVertical: 4 }}>
           {stores.map((store) => {
-            const n = activeOffers(store, now).length;
-            return <Pressable key={store.id} onPress={() => onOpenStore(store.id)} accessibilityRole="button" accessibilityLabel={`${store.name}${n ? `، ${n} ${offersNoun(n)}` : ''}`} style={{ width: 76, alignItems: 'center', gap: 6 }}>
-              <View style={{ width: 72, height: 72, borderRadius: 36, padding: 3, backgroundColor: n ? LIME : p.border }}>
+            const n = activeOffers(store, now).length; const paused = isPaused(store, now);
+            return <Pressable key={store.id} onPress={() => onOpenStore(store.id)} accessibilityRole="button" accessibilityLabel={`${store.name}${paused ? '، معلّق مؤقتاً' : n ? `، ${n} ${offersNoun(n)}` : ''}`} style={{ width: 76, alignItems: 'center', gap: 6, opacity: paused ? 0.6 : 1 }}>
+              <View style={{ width: 72, height: 72, borderRadius: 36, padding: 3, backgroundColor: n && !paused ? LIME : p.border }}>
                 <View style={{ flex: 1, borderRadius: 33, borderWidth: 3, borderColor: p.bg, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}><Mark store={store} size={28} color={theme === 'dark' ? LIME : p.accent} /></View>
-                {n ? <View style={{ position: 'absolute', top: -3, right: -3, width: 26, height: 26, borderRadius: 13, backgroundColor: LIME, borderWidth: 3, borderColor: p.bg, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 11 }}>🎁</Text></View> : null}
+                {paused ? <View style={{ position: 'absolute', top: -3, right: -3, width: 26, height: 26, borderRadius: 13, backgroundColor: p.raised, borderWidth: 3, borderColor: p.bg, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 11 }}>⏸️</Text></View> : n ? <View style={{ position: 'absolute', top: -3, right: -3, width: 26, height: 26, borderRadius: 13, backgroundColor: LIME, borderWidth: 3, borderColor: p.bg, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 11 }}>🎁</Text></View> : null}
               </View>
               <Text numberOfLines={1} style={{ color: p.text, fontSize: 12, fontWeight: '800', maxWidth: 76 }}>{store.name}</Text>
-              <Text style={{ color: n ? (theme === 'dark' ? LIME : p.accent) : p.muted, fontSize: 10.5, fontWeight: '800', marginTop: -4 }}>{n ? `${n} ${offersNoun(n)}` : 'أصناف'}</Text>
+              <Text style={{ color: n && !paused ? (theme === 'dark' ? LIME : p.accent) : p.muted, fontSize: 10.5, fontWeight: '800', marginTop: -4 }}>{paused ? 'معلّق' : n ? `${n} ${offersNoun(n)}` : 'أصناف'}</Text>
             </Pressable>;
           })}
           <Pressable onPress={onSeeAll} accessibilityRole="button" accessibilityLabel="كل المتاجر" style={{ width: 76, alignItems: 'center', gap: 6 }}>
@@ -150,7 +150,7 @@ function StoresList({ stores, loading, failed, online, theme, onOpenStore, onRef
 }
 
 function Cover({ store, height, now, children }: { store: Store; height: number; now: Date; children?: React.ReactNode }) {
-  const tone = TONE[store.tone]; const art = ART[store.kind]; const open = isOpenNow(store, now);
+  const tone = TONE[store.tone]; const art = ART[store.kind]; const open = acceptsOrders(store, now);
   return <View style={{ height, overflow: 'hidden', backgroundColor: tone.bg, filter: open ? undefined : [{ saturate: 0.45 }, { brightness: 0.85 }] }}>
     <View style={{ position: 'absolute', left: -40, bottom: -70, width: 230, height: 230, borderRadius: 115, backgroundColor: tone.soft }} />
     <Text style={{ position: 'absolute', left: 22, bottom: -4, fontSize: height > 130 ? 100 : 74, transform: [{ rotate: '-10deg' }] }}>{art[0]}</Text>
@@ -160,10 +160,10 @@ function Cover({ store, height, now, children }: { store: Store; height: number;
   </View>;
 }
 function StatusPill({ store, now, left = 10, top = 10 }: { store: Store; now: Date; left?: number; top?: number }) {
-  const open = isOpenNow(store, now);
+  const open = isOpenNow(store, now); const paused = isPaused(store, now);
   return <View style={{ position: 'absolute', left, top, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, height: 26, borderRadius: 13, backgroundColor: 'rgba(11,20,17,0.78)' }}>
-    <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: open ? '#52D5A0' : '#FF8A8A' }} />
-    <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>{open ? 'مفتوح الآن' : `مغلق · ${opensLabel(store)}`}</Text>
+    <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: paused ? '#F5C268' : open ? '#52D5A0' : '#FF8A8A' }} />
+    <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>{paused ? '⏸️ معلّق مؤقتاً' : open ? 'مفتوح الآن' : `مغلق · ${opensLabel(store)}`}</Text>
   </View>;
 }
 function Logo({ store, size, p, theme, border }: { store: Store; size: number; p: Palette; theme: Theme; border: number }) {
@@ -228,7 +228,7 @@ function StorePage({ store, theme, online, cart, onChangeQty, onOpenStore, scrol
   const [flashId, setFlashId] = useState<string | null>(null);
   const [flash] = useState(() => new Animated.Value(0));
   const rowRefs = useRef<Record<string, View | null>>({});
-  const open = isOpenNow(store, now);
+  const hoursOpen = isOpenNow(store, now); const paused = isPaused(store, now); const open = hoursOpen && !paused;
   const offers = activeOffers(store, now);
   const groups = groupItems(store.items);
   const reduce = useReduceMotion();
@@ -259,7 +259,8 @@ function StorePage({ store, theme, online, cart, onChangeQty, onOpenStore, scrol
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
       {[`📍 ${store.area}`, `🕐 ${hoursLabel(store)}`, '💵 كاش'].map((chip) => <View key={chip} style={{ paddingHorizontal: 11, paddingVertical: 6, borderRadius: 12, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface }}><Text style={{ color: p.text, fontSize: 12, fontWeight: '700' }}>{chip}</Text></View>)}
     </View>
-    {!open ? <View style={{ marginTop: 12, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,138,138,0.35)', backgroundColor: 'rgba(255,138,138,0.1)' }}><Text style={{ color: theme === 'dark' ? '#FFC4C4' : '#8A2B1F', fontSize: 12.5, lineHeight: 20 }}>المحل مغلق هلأ و{opensLabel(store)}. فيك تشوف الأصناف، بس الطلب بيفتح وقت الدوام.</Text></View> : null}
+    {paused ? <View accessibilityRole="alert" style={{ flexDirection: 'row', gap: 10, alignItems: 'center', marginTop: 12, padding: 12, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(245,194,104,0.45)', backgroundColor: 'rgba(245,194,104,0.12)' }}><Text style={{ fontSize: 22 }}>⏸️</Text><Text style={{ flex: 1, color: theme === 'dark' ? '#F5D9A0' : '#6B4600', fontSize: 12.5, lineHeight: 20 }}>المحل موقّف استقبال الطلبات مؤقتاً {pauseEndLabel(store.pausedUntil, now)}. فيك تشوف الأصناف، بس الطلب برجع لما يرجع يستقبل.</Text></View>
+      : !hoursOpen ? <View style={{ marginTop: 12, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,138,138,0.35)', backgroundColor: 'rgba(255,138,138,0.1)' }}><Text style={{ color: theme === 'dark' ? '#FFC4C4' : '#8A2B1F', fontSize: 12.5, lineHeight: 20 }}>المحل مغلق هلأ و{opensLabel(store)}. فيك تشوف الأصناف، بس الطلب بيفتح وقت الدوام.</Text></View> : null}
     {!online ? <Text style={{ color: p.muted, fontSize: 11.5, marginTop: 10 }}>ما في اتصال: عم نعرض آخر نسخة من المحل.</Text> : null}
     <View style={{ flexDirection: 'row', gap: 6, marginTop: 14, padding: 4, borderRadius: 15, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface }}>
       {([['menu', 'الأصناف'], ['info', 'معلومات']] as const).map(([key, label]) => <Pressable key={key} onPress={() => setTab(key)} accessibilityRole="tab" accessibilityState={{ selected: tab === key }} style={{ flex: 1, height: 38, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: tab === key ? LIME : 'transparent' }}>
@@ -268,22 +269,23 @@ function StorePage({ store, theme, online, cart, onChangeQty, onOpenStore, scrol
     {tab === 'menu' ? <View>
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: p.tintLine, backgroundColor: p.tint }}>
         <Sym ios="info.circle" android="info" size={16} color={p.muted} />
-        <Text style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 19 }}>الأسعار بتتحدد وقت الشراء بحسب سعر المحل، والسائق بيسجّل المبلغ الفعلي. الصور للتوضيح.</Text>
+        <Text style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 19 }}>المحل نفسه بيسجّل مجموع المشتريات لما يجهّز طلبك، وبيظهرلك مع أجرة التوصيل. الصور للتوضيح.</Text>
       </View>
       {groups.length === 0 ? <View style={{ marginTop: 14, padding: 20, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border }}><Text style={{ color: p.muted, fontSize: 13.5, lineHeight: 22, textAlign: 'center' }}>لسا ما أضفنا أصناف لهالمحل. فيك تطلب منه من الرئيسية وتكتب طلبك.</Text></View>
         : groups.map((group) => <View key={group.category}>
           <Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900', marginTop: 18, marginBottom: 2 }}>{group.category}</Text>
           {group.items.map((item) => {
+            const out = isSoldOut(item, now); const can = open && !out;
             const q = cart[item.id] ?? 0; const perks = offers.filter((offer) => offer.itemId === item.id);
             const flashing = flashId === item.id;
-            return <Animated.View key={item.id} ref={(node) => { rowRefs.current[item.id] = node as unknown as View | null; }} collapsable={false} style={{ borderBottomWidth: 1, borderBottomColor: p.divider, paddingVertical: 12, backgroundColor: flashing ? flash.interpolate({ inputRange: [0, 1], outputRange: ['rgba(183,255,48,0)', 'rgba(183,255,48,0.18)'] }) : 'transparent' }}>
+            return <Animated.View key={item.id} ref={(node) => { rowRefs.current[item.id] = node as unknown as View | null; }} collapsable={false} style={{ borderBottomWidth: 1, borderBottomColor: p.divider, paddingVertical: 12, opacity: out ? 0.5 : 1, backgroundColor: flashing ? flash.interpolate({ inputRange: [0, 1], outputRange: ['rgba(183,255,48,0)', 'rgba(183,255,48,0.18)'] }) : 'transparent' }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                 <View style={{ width: 64, height: 64, borderRadius: 18, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 33 }}>{item.emoji}</Text></View>
-                <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800' }}>{item.name}</Text><Text style={{ color: p.muted, fontSize: 11.5, lineHeight: 18 }}>{item.unit}{item.description ? ` · ${item.description}` : ''}</Text></View>
+                <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800' }}>{item.name}</Text><Text style={{ color: out ? '#FF8A8A' : p.muted, fontSize: 11.5, lineHeight: 18, fontWeight: out ? '800' : '400' }}>{out ? 'خلص لليوم' : `${item.unit}${item.description ? ` · ${item.description}` : ''}`}</Text></View>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                   {q ? <><Pressable disabled={!open} onPress={() => onChangeQty(store, item.id, -1)} accessibilityRole="button" accessibilityLabel={`تقليل ${item.name}`} style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', opacity: open ? 1 : 0.35 }}><Text style={{ color: p.text, fontSize: 20, fontWeight: '900', lineHeight: 22 }}>−</Text></Pressable>
                     <Text accessibilityLiveRegion="polite" style={{ minWidth: 18, textAlign: 'center', color: p.text, fontSize: 15, fontWeight: '900' }}>{q}</Text></> : null}
-                  <Pressable disabled={!open} onPress={() => onChangeQty(store, item.id, 1)} accessibilityRole="button" accessibilityLabel={q ? `زيادة ${item.name}` : `إضافة ${item.name}`} style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center', opacity: open ? 1 : 0.35 }}><Text style={{ color: INK, fontSize: 20, fontWeight: '900', lineHeight: 22 }}>+</Text></Pressable>
+                  <Pressable disabled={!can} onPress={() => onChangeQty(store, item.id, 1)} accessibilityRole="button" accessibilityLabel={q ? `زيادة ${item.name}` : `إضافة ${item.name}`} style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center', opacity: can ? 1 : 0.35 }}><Text style={{ color: INK, fontSize: 20, fontWeight: '900', lineHeight: 22 }}>+</Text></Pressable>
                 </View>
               </View>
               {perks.map((offer) => { const line = perkText(item, offer, cart); return <PerkLine key={offer.id} offer={offer} text={line.text} earned={line.earned} have={Math.min(q, offer.need)} p={p} theme={theme} />; })}
@@ -291,7 +293,7 @@ function StorePage({ store, theme, online, cart, onChangeQty, onOpenStore, scrol
           })}
         </View>)}
     </View> : <View style={{ marginTop: 6 }}>
-      {[['📍', 'الموقع', store.area], ['🕐', 'ساعات العمل', `${hoursLabel(store)}${open ? ' · مفتوح الآن' : ' · مغلق الآن'}`], ['💵', 'الدفع', 'كاش عند الاستلام'],
+      {[['📍', 'الموقع', store.area], ['🕐', 'ساعات العمل', `${hoursLabel(store)}${paused ? ' · معلّق مؤقتاً' : open ? ' · مفتوح الآن' : ' · مغلق الآن'}`], ['💵', 'الدفع', 'كاش عند الاستلام'],
         ['🛵', 'كيف بيوصل طلبك', 'سائق من فريق لَبّيك بيشتري من المحل وبيوصلك. أجرة التوصيل بتحددها الإدارة وبتظهرلك بالتطبيق.'],
         ['🤝', 'العروض', 'باتفاق مع المحل. العرض بينحسب لحاله لما تكمّل الكمية المطلوبة، وبينتهي بتاريخه.']].map(([icon, title, text]) => <View key={title} style={{ flexDirection: 'row', gap: 12, paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: p.divider }}>
         <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 19 }}>{icon}</Text></View>

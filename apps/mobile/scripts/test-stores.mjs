@@ -37,9 +37,9 @@ assert.equal(m.isOpenNow({ openHour: 5, closeHour: 5 }, at(0)), true, 'same hour
 const store = {
   id: 's1', name: 'بزورية الرفاعي', kind: 'bazouriya', area: 'الميدان · دمشق', openHour: 9, closeHour: 22, tags: ['سمنة', 'مكسرات'], icon: 'storefront', tone: 'lime',
   items: [
-    { id: 'i1', category: 'سمنة وزيوت', name: 'سمنة عربية', unit: 'علبة', description: null, emoji: '🧈', sortOrder: 0 },
-    { id: 'i2', category: 'سمنة وزيوت', name: 'زيت زيتون', unit: 'صفيحة', description: 'بكر', emoji: '🫒', sortOrder: 1 },
-    { id: 'i3', category: 'مكسرات', name: 'لوز', unit: 'كيلو', description: null, emoji: '🥜', sortOrder: 2 },
+    { id: 'i1', category: 'سمنة وزيوت', name: 'سمنة عربية', unit: 'علبة', description: null, emoji: '🧈', sortOrder: 0, soldOutUntil: null },
+    { id: 'i2', category: 'سمنة وزيوت', name: 'زيت زيتون', unit: 'صفيحة', description: 'بكر', emoji: '🫒', sortOrder: 1, soldOutUntil: null },
+    { id: 'i3', category: 'مكسرات', name: 'لوز', unit: 'كيلو', description: null, emoji: '🥜', sortOrder: 2, soldOutUntil: null },
   ],
   offers: [
     { id: 'o1', itemId: 'i1', need: 2, reward: 'هدية', emoji: '🎁', endsAt: null },
@@ -89,7 +89,7 @@ assert.equal(m.stripOrderBlock('كتبت شي ثاني', full.text), 'كتبت �
 assert.equal(m.stripOrderBlock('abc', ''), 'abc');
 
 // ---------- search ----------
-const stores = [store, { ...store, id: 's2', name: 'مأكولات خلفية', kind: 'restaurant', area: 'باب توما', tags: ['شورما'], items: [{ id: 'k1', category: 'شورما', name: 'ساندويش شورما', unit: 'ساندويش', description: null, emoji: '🌯', sortOrder: 0 }], offers: [] }];
+const stores = [store, { ...store, id: 's2', name: 'مأكولات خلفية', kind: 'restaurant', area: 'باب توما', tags: ['شورما'], items: [{ id: 'k1', category: 'شورما', name: 'ساندويش شورما', unit: 'ساندويش', description: null, emoji: '🌯', sortOrder: 0, soldOutUntil: null }], offers: [] }];
 assert.equal(m.filterStores(stores, 'all', '').length, 2);
 assert.deepEqual(m.filterStores(stores, 'restaurant', '').map((s) => s.id), ['s2']);
 assert.deepEqual(m.filterStores(stores, 'all', 'شورما').map((s) => s.id), ['s2'], 'matches tags and item names');
@@ -107,5 +107,22 @@ assert.deepEqual(mapped[0].items.map((i) => i.id), ['a', 'b'], 'items follow sor
 assert.equal(mapped[0].offers[0].itemId, 'a'); assert.equal(m.mapStoreRows([{ id: 'y', name: 'ن', kind: 'bakery', area: 'ا', open_hour: 1, close_hour: 2, tags: ['خبز'], icon: 'icecream', tone: 'mint' }])[0].items.length, 0, 'missing relations are empty');
 assert.deepEqual(m.groupItems(mapped[0].items).map((g) => g.category), ['أ', 'ب']);
 assert.deepEqual(m.groupItems(store.items).map((g) => [g.category, g.items.length]), [['سمنة وزيوت', 2], ['مكسرات', 1]]);
+
+// ---------- owner pause + sold-out ----------
+const pausedStore = { ...day, pausedUntil: new Date(at(8).getTime() + 2 * 60 * 60 * 1000).toISOString() }; // paused until 10:00 UTC = 13:00 local
+assert.equal(m.isPaused(pausedStore, at(9)), true); assert.equal(m.isPaused(pausedStore, at(10)), false, 'pause ended');
+assert.equal(m.isPaused({ pausedUntil: null }, at(9)), false);
+assert.equal(m.acceptsOrders(pausedStore, at(9)), false, 'paused blocks ordering inside opening hours');
+assert.equal(m.acceptsOrders({ ...day, pausedUntil: null }, at(9)), true); assert.equal(m.acceptsOrders({ ...day, pausedUntil: null }, at(5)), false, 'closed hours still block');
+assert.equal(m.pauseEndLabel(pausedStore.pausedUntil, at(8)), 'لحدود 1 م', 'same day');
+assert.equal(m.pauseEndLabel('2026-12-07T05:00:00Z', at(8)), 'لبكرا 8 ص', 'next morning 08:00 local');
+assert.equal(m.pauseEndLabel(null, at(8)), '');
+const gone = { soldOutUntil: '2026-12-07T02:00:00Z' };
+assert.equal(m.isSoldOut(gone, at(8)), true); assert.equal(m.isSoldOut(gone, new Date('2026-12-07T02:00:01Z')), false, 'back at 5am Damascus'); assert.equal(m.isSoldOut({ soldOutUntil: null }, at(8)), false);
+const withOut = { ...store, items: store.items.map((i, k) => k === 0 ? { ...i, soldOutUntil: gone.soldOutUntil } : i) };
+assert.ok(!m.buildOrderBlock(withOut, { i1: 2, i2: 1 }, at(8)).text.includes('سمنة عربية'), 'sold-out items never reach the order text');
+assert.ok(m.buildOrderBlock(withOut, { i1: 2, i2: 1 }, at(8)).text.includes('زيت زيتون'));
+const rows = m.mapStoreRows([{ id: 'p', name: 'م', kind: 'bakery', area: 'ا', open_hour: 1, close_hour: 2, tags: [], icon: 'storefront', tone: 'lime', paused_until: '2026-12-07T05:00:00Z', store_items: [{ id: 'z', category: 'ج', name: 'خ', unit: 'ق', description: null, emoji: '🍞', sort_order: 0, sold_out_until: '2026-12-07T02:00:00Z' }], store_offers: [] }]);
+assert.equal(rows[0].pausedUntil, '2026-12-07T05:00:00Z'); assert.equal(rows[0].items[0].soldOutUntil, '2026-12-07T02:00:00Z');
 
 console.log('stores: all checks passed');

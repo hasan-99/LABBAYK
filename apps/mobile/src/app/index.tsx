@@ -3403,7 +3403,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [storeCart, setStoreCart] = useState<{ storeId: string | null; qty: Cart }>({ storeId: null, qty: {} });
   const [celebration, setCelebration] = useState<Celebration | null>(null);
   const celebrationSeq = useRef(0);
-  const [storeOrder, setStoreOrder] = useState<{ block: string; store: string; summary: string } | null>(null);
+  const [storeOrder, setStoreOrder] = useState<{ block: string; store: string; storeId: string; summary: string } | null>(null);
   const [tab, setTab] = useState(() => inviteToken ? 'profile' : 'home');
   const [tabHistory, setTabHistory] = useState<string[]>([]);
   const handledOpenOrderId = useRef<string | null>(null);
@@ -3422,6 +3422,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [profileBusy, setProfileBusy] = useState(false);
   const [, setProfileMessage] = useToastMessage();
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
+  // What the partner store says about each order that was placed with one (a separate query: older databases lack the columns).
+  const [storeInfo, setStoreInfo] = useState<Record<string, { storeId: string; status: string | null; prep: number | null }>>({});
   const [ordersLoading, setOrdersLoading] = useState(false);
   const ordersLoaded = useRef(false);
   const [notificationsRefreshKey, setNotificationsRefreshKey] = useState(0);
@@ -3478,7 +3480,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     draftDirty.current = true;
     setRequest((current) => text + stripOrderBlock(current, previous));
     setPickup(store.name);
-    setStoreOrder({ block: text, store: store.name, summary: `${count} ${count === 1 ? 'صنف' : 'أصناف'}${gifts.length ? ' + ' + gifts.map((gift) => `${gift.emoji} ${gift.reward}`).join('، ') : ''}` });
+    setStoreOrder({ block: text, store: store.name, storeId: store.id, summary: `${count} ${count === 1 ? 'صنف' : 'أصناف'}${gifts.length ? ' + ' + gifts.map((gift) => `${gift.emoji} ${gift.reward}`).join('، ') : ''}` });
     setStoreCart({ storeId: null, qty: {} }); setOpenStoreId(null);
     navigate('home');
   };
@@ -3635,6 +3637,10 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (!offer.error && offer.data) { setOfferEnabled(offer.data.loyalty_enabled); setOfferLoaded(true); }
     if (error) return null;
     const rows = data ?? [];
+    void supabase.from('orders').select('id,store_id,store_status,store_prep_minutes').not('store_id', 'is', null).order('created_at', { ascending: false }).limit(30).then(({ data: infoRows, error: infoError }) => {
+      if (infoError || !infoRows) return;
+      setStoreInfo(Object.fromEntries(infoRows.map((row) => [row.id, { storeId: row.store_id ?? '', status: row.store_status, prep: row.store_prep_minutes }])));
+    });
     const overdue = rows.some((order) => order.status === 'searching' && !!order.delivery_quote_set_at && Date.now() - Date.parse(order.delivery_quote_set_at) >= 15 * 60 * 1000);
     if (overdue && Date.now() - lastFlagCheck.current > 60 * 1000) { lastFlagCheck.current = Date.now(); void supabase.rpc('flag_unanswered_orders').then(() => undefined, () => undefined); }
     return rows;
@@ -3715,14 +3721,22 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     await saveCustomerOrderDraft(userId, { schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: pendingOrderId || undefined, images: orderImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
     let orderId = pendingOrderId;
     if (!orderId) {
-      const { data, error } = await supabase.rpc('create_customer_order', { p_idempotency_key: requestKey.current, p_address_id: addressId, p_request_text: composeRequest(pickup, request), p_is_urgent: urgent, p_loyalty_discount_tier_points: loyaltyPointsSelected });
+      const orderArgs = { p_idempotency_key: requestKey.current, p_address_id: addressId, p_request_text: composeRequest(pickup, request), p_is_urgent: urgent, p_loyalty_discount_tier_points: loyaltyPointsSelected };
+      // An order built from a partner store goes to that store's owner as well; everything else is the usual order.
+      let { data, error } = storeOrder ? await supabase.rpc('create_store_order', { p_store_id: storeOrder.storeId, ...orderArgs }) : await supabase.rpc('create_customer_order', orderArgs);
+      if (storeOrder && error && /create_store_order|schema cache|Could not find the function/i.test(error.message)) ({ data, error } = await supabase.rpc('create_customer_order', orderArgs));
       if (error || !data) {
         setSending(false);
         const reason = error?.message ?? '';
         const loyaltyRejected = reason.includes('loyalty offer is not active') || reason.includes('Not enough loyalty points');
         // These two are raised before anything is saved, so a fresh attempt with another tier is safe.
         if (loyaltyRejected) { attemptedKey.current = null; setLoyaltyPointsSelected(0); void fetchCustomerOrders(); }
-        setRequestMessage(reason.includes('Damascus and Rif Dimashq') ? 'التوصيل متاح حالياً بدمشق وريف دمشق فقط. عدّل عنوان التسليم.'
+        const storeRejected = reason.includes('Store is not accepting orders') || reason.includes('Store is closed') || reason.includes('Store is not available');
+        if (storeRejected) { attemptedKey.current = null; void storesData.refresh(true); }
+        setRequestMessage(reason.includes('Store is not accepting orders') ? 'المحل وقّف استقبال الطلبات مؤقتاً. جرّب بعد شوي أو اطلب من محل غيره.'
+          : reason.includes('Store is closed') ? 'المحل مسكّر هلأ. الطلب بيفتح وقت الدوام.'
+          : reason.includes('Store is not available') ? 'هالمحل مو متاح هلأ. اطلب من محل غيره أو شيل المحل من طلبك.'
+          : reason.includes('Damascus and Rif Dimashq') ? 'التوصيل متاح حالياً بدمشق وريف دمشق فقط. عدّل عنوان التسليم.'
           : reason.includes('loyalty offer is not active') ? 'عرض النقاط موقوف حالياً. أرسل طلبك بدون خصم النقاط.'
           : reason.includes('Not enough loyalty points') ? 'رصيد نقاطك تغيّر. تحقق من رصيدك وحاول مرة ثانية.'
           : reason.includes('Idempotency key reused') ? 'تغيّرت بيانات الطلب بعد محاولة سابقة. حدّث الصفحة وحاول مرة ثانية.'
@@ -3945,6 +3959,12 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
             <View style={{ flex: 1 }}><Text numberOfLines={3} style={{ color: c.text, fontSize: 15, fontWeight: '800', lineHeight: 23, textAlign: 'right' }}>{ordersAreStale ? 'تفاصيل الطلب تظهر عند رجوع الاتصال.' : splitPickup(order.request_text).body}</Text></View>
           </View>}
           {!cancelled && <OrderTrack status={order.status} />}
+          {!finished && storeInfo[order.id] ? (() => { const info = storeInfo[order.id]; const name = storesData.stores?.find((store) => store.id === info.storeId)?.name ?? 'المحل'; const total = order.purchase_amount_minor !== null && order.delivery_quote_set_at ? order.purchase_amount_minor + order.delivery_fee_minor - order.loyalty_discount_minor : null;
+            const line = info.status === 'rejected' ? `${name} ما قدر يجهّز طلبك. فريقنا بيتواصل معك.` : info.status === 'picked' ? `السائق استلم طلبك من ${name}.` : info.status === 'ready' ? `طلبك جاهز عند ${name}.` : info.status === 'preparing' ? `${name} عم يجهّز طلبك${info.prep ? ` · حوالي ${info.prep} دقيقة` : ''}.` : `عم ننتظر ${name} يأكّد طلبك.`;
+            return <View style={{ backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, padding: 11, gap: 4 }}>
+              <Text style={{ color: info.status === 'rejected' ? '#FF8A8A' : c.text, fontSize: 13, fontWeight: '900', textAlign: 'right' }}>🏪 {line}</Text>
+              {total !== null ? <Text style={{ color: c.muted, fontSize: 12.5, textAlign: 'right' }}>مشتريات {numberFormatter.format(order.purchase_amount_minor ?? 0)} + توصيل {numberFormatter.format(order.delivery_fee_minor)}{order.loyalty_discount_minor > 0 ? ` − خصم ${numberFormatter.format(order.loyalty_discount_minor)}` : ''} = <Text style={{ color: c.text, fontWeight: '900' }}>{numberFormatter.format(total)} ل.س</Text></Text> : null}
+            </View>; })() : null}
           {order.status === 'searching' && <View style={{ backgroundColor: waitedLong(order) ? 'rgba(240,204,131,0.12)' : c.raised, borderColor: waitedLong(order) ? '#C98A2B' : c.border, borderWidth: 1, borderRadius: 14, padding: 11, gap: 3 }}>
             <Text style={{ color: waitedLong(order) ? '#F0CC83' : c.text, fontSize: 13.5, fontWeight: '900', textAlign: 'right' }}>{waitedLong(order) ? 'لسا ما لقينا سائق' : 'عم ندور على سائق لطلبك'}</Text>
             <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{waitedLong(order) ? 'مرّ وقت وما لقينا سائق متاح. فيك تنتظر شوي أو تلغي الطلب، وفريقنا عم يتابعه.' : 'فيك تنتظر أو تلغي الطلب بأي وقت. رح يوصلك إشعار أول ما يقبله سائق.'}</Text>

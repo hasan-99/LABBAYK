@@ -8,7 +8,7 @@ import { mapStoreRows, type Store, type StoreRow } from '@/lib/stores';
 // also on a weak connection, and refresh in the background at most every few minutes.
 const FRESH_MS = 3 * 60 * 1000;
 const STALE_OK_MS = 24 * 60 * 60 * 1000;
-const COLUMNS = 'id,name,kind,area,open_hour,close_hour,tags,icon,tone,logo_path,sort_order,created_at,store_items(id,category,name,unit,description,emoji,sort_order,created_at),store_offers(id,item_id,need,reward,emoji,ends_at,created_at)';
+const COLUMNS = 'id,name,kind,area,open_hour,close_hour,tags,icon,tone,logo_path,paused_until,sort_order,created_at,store_items(id,category,name,unit,description,emoji,sort_order,sold_out_until,created_at),store_offers(id,item_id,need,reward,emoji,ends_at,created_at)';
 
 export const storeLogoUrl = (path: string) => supabase ? supabase.storage.from('store-logos').getPublicUrl(path).data.publicUrl : '';
 
@@ -17,7 +17,9 @@ export async function fetchStores(): Promise<Store[]> {
   const query = (columns: string) => supabase!.from('stores').select(columns).eq('visible', true).order('sort_order', { ascending: true }).order('created_at', { ascending: true });
   let { data, error } = await query(COLUMNS);
   // Until the logo migration is applied the column does not exist: show the stores without logos.
-  if (error) ({ data, error } = await query(COLUMNS.replace('logo_path,', '')));
+  // Older databases lack the newer columns: fall back step by step.
+  if (error) ({ data, error } = await query(COLUMNS.replace('paused_until,', '').replace('sold_out_until,', '')));
+  if (error) ({ data, error } = await query(COLUMNS.replace('paused_until,', '').replace('sold_out_until,', '').replace('logo_path,', '')));
   if (error) throw error;
   return mapStoreRows((data ?? []) as unknown as StoreRow[], storeLogoUrl);
 }
