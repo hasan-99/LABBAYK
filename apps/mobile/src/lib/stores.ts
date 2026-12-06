@@ -1,0 +1,132 @@
+// Partner stores: types, opening hours, offer progress and the text written into an order.
+// Pure functions only (no React Native imports) so scripts/test-stores.mjs can test them directly.
+
+export type StoreKind = 'bazouriya' | 'restaurant' | 'sweets' | 'grocery' | 'bakery' | 'other';
+export type StoreTone = 'lime' | 'dark' | 'mint' | 'sun';
+export type StoreIcon = 'storefront' | 'restaurant' | 'bakery_dining' | 'shopping_cart' | 'local_cafe' | 'icecream';
+
+export type StoreItem = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sortOrder: number };
+export type StoreOffer = { id: string; itemId: string; need: number; reward: string; emoji: string; endsAt: string | null };
+export type Store = { id: string; name: string; kind: StoreKind; area: string; openHour: number; closeHour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; items: StoreItem[]; offers: StoreOffer[] };
+export type Cart = Record<string, number>; // item id -> quantity
+
+export const STORE_KINDS: { key: StoreKind; label: string; plural: string }[] = [
+  { key: 'bazouriya', label: 'بزورية', plural: 'بزوريات' },
+  { key: 'restaurant', label: 'مطعم', plural: 'مطاعم' },
+  { key: 'sweets', label: 'حلويات', plural: 'حلويات' },
+  { key: 'grocery', label: 'سوبرماركت', plural: 'سوبرماركت' },
+  { key: 'bakery', label: 'مخبز', plural: 'مخابز' },
+  { key: 'other', label: 'غير ذلك', plural: 'غير ذلك' },
+];
+export const STORE_ICONS: { key: StoreIcon; label: string }[] = [
+  { key: 'storefront', label: 'محل' }, { key: 'restaurant', label: 'مطعم' }, { key: 'bakery_dining', label: 'مخبز' },
+  { key: 'shopping_cart', label: 'سوبرماركت' }, { key: 'local_cafe', label: 'كافيه' }, { key: 'icecream', label: 'بوظة' },
+];
+export const STORE_TONES: StoreTone[] = ['lime', 'dark', 'mint', 'sun'];
+export const kindLabel = (kind: string) => STORE_KINDS.find((k) => k.key === kind)?.label ?? 'محل';
+
+// ---------- Opening hours (Damascus local time) ----------
+export const DAMASCUS_TZ = 'Asia/Damascus';
+/** 0 -> «12 ل» (midnight), 1-11 -> «ص», 12 -> «12 ظ» (noon), 13-23 -> «م». */
+export function formatHour(hour: number): string {
+  if (hour === 0) return '12 ل';
+  if (hour < 12) return `${hour} ص`;
+  if (hour === 12) return '12 ظ';
+  return `${hour - 12} م`;
+}
+export const HOUR_OPTIONS = Array.from({ length: 24 }, (_, hour) => ({ hour, label: formatHour(hour) }));
+
+export function damascusHour(now: Date): number {
+  try {
+    const part = new Intl.DateTimeFormat('en-GB', { timeZone: DAMASCUS_TZ, hour: '2-digit', hourCycle: 'h23' }).formatToParts(now).find((p) => p.type === 'hour');
+    const value = part ? parseInt(part.value, 10) : NaN;
+    if (Number.isFinite(value)) return value % 24;
+  } catch { /* fall through to a fixed offset */ }
+  return (now.getUTCHours() + 3) % 24; // Syria has used UTC+3 year-round since 2022
+}
+
+/** close < open: closes after midnight. close == open: open all day. */
+export function isOpenNow(store: Pick<Store, 'openHour' | 'closeHour'>, now: Date = new Date()): boolean {
+  const hour = damascusHour(now);
+  const { openHour: open, closeHour: close } = store;
+  if (open === close) return true;
+  return open < close ? hour >= open && hour < close : hour >= open || hour < close;
+}
+export const hoursLabel = (store: Pick<Store, 'openHour' | 'closeHour'>) => store.openHour === store.closeHour ? 'طول اليوم' : `${formatHour(store.openHour)} - ${formatHour(store.closeHour)}`;
+export const opensLabel = (store: Pick<Store, 'openHour'>) => `يفتح ${formatHour(store.openHour)}`;
+
+// ---------- Offers ----------
+export function activeOffers(store: Pick<Store, 'offers'>, now: Date = new Date()): StoreOffer[] {
+  return store.offers.filter((offer) => !offer.endsAt || Date.parse(offer.endsAt) > now.getTime());
+}
+const DAY = 24 * 60 * 60 * 1000;
+export function untilLabel(endsAt: string | null, now: Date = new Date()): string {
+  if (!endsAt) return 'بدون تاريخ انتهاء';
+  const left = Date.parse(endsAt) - now.getTime();
+  if (!Number.isFinite(left) || left <= 0) return 'انتهى';
+  const days = Math.ceil(left / DAY);
+  return days <= 1 ? 'ينتهي اليوم' : days === 2 ? 'ينتهي بكرا' : days <= 10 ? `ينتهي بعد ${days} أيام` : `ينتهي بعد ${days} يوم`;
+}
+export const itemOf = (store: Pick<Store, 'items'>, itemId: string) => store.items.find((item) => item.id === itemId);
+export const offerTitle = (store: Pick<Store, 'items'>, offer: StoreOffer) => {
+  const item = itemOf(store, offer.itemId);
+  return item ? `اطلب ${offer.need > 1 ? `${offer.need} × ` : ''}${item.name} وخد ${offer.reward}` : offer.reward;
+};
+export const offerProgress = (offer: StoreOffer, cart: Cart) => { const have = cart[offer.itemId] ?? 0; return { have, need: offer.need, earned: have >= offer.need, left: Math.max(0, offer.need - have) }; };
+export const earnedOffers = (store: Pick<Store, 'offers'>, cart: Cart, now: Date = new Date()) => activeOffers(store, now).filter((offer) => offerProgress(offer, cart).earned);
+/** The small line shown under an item that has an offer. */
+export function perkText(item: Pick<StoreItem, 'unit'>, offer: StoreOffer, cart: Cart): { text: string; earned: boolean } {
+  const { have, left, earned } = offerProgress(offer, cart);
+  if (earned) return { text: `✓ حصلت على ${offer.reward} ${offer.emoji}`, earned };
+  if (have > 0) return { text: `ناقصك ${left} ${item.unit} لتاخد ${offer.reward}`, earned };
+  return { text: `${offer.emoji} اشتري ${offer.need} وخد ${offer.reward}`, earned };
+}
+
+// ---------- The order text ----------
+export const cartCount = (cart: Cart) => Object.values(cart).reduce((a, b) => a + b, 0);
+/** Lines written at the top of the order request: the items, then each gift the person earned. */
+export function buildOrderBlock(store: Store, cart: Cart, now: Date = new Date()): { text: string; count: number; gifts: StoreOffer[] } {
+  const lines: string[] = [];
+  for (const [itemId, qty] of Object.entries(cart)) {
+    const item = itemOf(store, itemId);
+    if (item && qty > 0) lines.push(`${qty} × ${item.name} (${item.unit})`);
+  }
+  const gifts = earnedOffers(store, cart, now);
+  for (const offer of gifts) lines.push(`${offer.emoji} ${offer.reward} (عرض: ${offerTitle(store, offer)})`);
+  return { text: lines.length ? `${lines.join('\n')}\n` : '', count: cartCount(cart), gifts };
+}
+/** Removes a block written by buildOrderBlock when it is still the start of the text. */
+export const stripOrderBlock = (request: string, block: string) => block && request.startsWith(block) ? request.slice(block.length) : request;
+
+// ---------- Search ----------
+const TASHKEEL = /[ً-ْٰـ]/g;
+export const normalizeArabic = (text: string) => text.replace(TASHKEEL, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').toLowerCase().trim();
+export function filterStores(stores: Store[], kind: StoreKind | 'all', query: string): Store[] {
+  const q = normalizeArabic(query);
+  return stores.filter((store) => (kind === 'all' || store.kind === kind) && (!q || normalizeArabic([store.name, kindLabel(store.kind), store.area, ...store.tags, ...store.items.map((i) => i.name)].join(' ')).includes(q)));
+}
+
+// ---------- Rows from the database ----------
+type ItemRow = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; created_at?: string };
+type OfferRow = { id: string; item_id: string; need: number; reward: string; emoji: string; ends_at: string | null; created_at?: string };
+export type StoreRow = { id: string; name: string; kind: string; area: string; open_hour: number; close_hour: number; tags: string[] | null; icon: string; tone: string; sort_order?: number; created_at?: string; store_items?: ItemRow[] | null; store_offers?: OfferRow[] | null };
+const KIND_KEYS = new Set<string>(STORE_KINDS.map((k) => k.key));
+const ICON_KEYS = new Set<string>(STORE_ICONS.map((i) => i.key));
+export function mapStoreRows(rows: StoreRow[]): Store[] {
+  return rows.map((row) => ({
+    id: row.id, name: row.name, area: row.area, openHour: row.open_hour, closeHour: row.close_hour, tags: row.tags ?? [],
+    kind: (KIND_KEYS.has(row.kind) ? row.kind : 'other') as StoreKind,
+    icon: (ICON_KEYS.has(row.icon) ? row.icon : 'storefront') as StoreIcon,
+    tone: (STORE_TONES as string[]).includes(row.tone) ? (row.tone as StoreTone) : 'lime',
+    items: [...(row.store_items ?? [])].sort((a, b) => a.sort_order - b.sort_order || (a.created_at ?? '').localeCompare(b.created_at ?? ''))
+      .map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, sortOrder: i.sort_order })),
+    offers: [...(row.store_offers ?? [])].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
+      .map((o) => ({ id: o.id, itemId: o.item_id, need: o.need, reward: o.reward, emoji: o.emoji, endsAt: o.ends_at })),
+  }));
+}
+/** Items grouped by category, keeping the order the admin gave them. */
+export function groupItems(items: StoreItem[]): { category: string; items: StoreItem[] }[] {
+  const groups: { category: string; items: StoreItem[] }[] = [];
+  for (const item of items) { const group = groups.find((g) => g.category === item.category); if (group) group.items.push(item); else groups.push({ category: item.category, items: [item] }); }
+  return groups;
+}

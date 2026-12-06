@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import ts from 'typescript';
+
+const source = await readFile(new URL('../src/lib/stores.ts', import.meta.url), 'utf8');
+const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+const m = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
+
+// Damascus is UTC+3: 09:00 UTC = 12:00 local.
+const at = (utcHour, min = 0) => new Date(Date.UTC(2026, 11, 6, utcHour, min));
+assert.equal(m.damascusHour(at(9)), 12);
+assert.equal(m.damascusHour(at(21)), 0, '21:00 UTC is midnight in Damascus');
+assert.equal(m.damascusHour(at(20, 59)), 23);
+
+// ---------- hour labels ----------
+assert.equal(m.formatHour(0), '12 ل'); assert.equal(m.formatHour(9), '9 ص'); assert.equal(m.formatHour(12), '12 ظ');
+assert.equal(m.formatHour(13), '1 م'); assert.equal(m.formatHour(22), '10 م');
+assert.equal(m.HOUR_OPTIONS.length, 24);
+assert.equal(m.hoursLabel({ openHour: 9, closeHour: 22 }), '9 ص - 10 م');
+assert.equal(m.hoursLabel({ openHour: 0, closeHour: 0 }), 'طول اليوم');
+assert.equal(m.opensLabel({ openHour: 6 }), 'يفتح 6 ص');
+
+// ---------- open now ----------
+const day = { openHour: 9, closeHour: 22 };
+assert.equal(m.isOpenNow(day, at(6)), true, '09:00 local');
+assert.equal(m.isOpenNow(day, at(5, 59)), false, '08:59 local');
+assert.equal(m.isOpenNow(day, at(18, 59)), true, '21:59 local');
+assert.equal(m.isOpenNow(day, at(19)), false, '22:00 local is closed');
+const late = { openHour: 12, closeHour: 1 };            // 12:00 -> 01:00 next day
+assert.equal(m.isOpenNow(late, at(9)), true); assert.equal(m.isOpenNow(late, at(21)), true, 'midnight');
+assert.equal(m.isOpenNow(late, at(22)), false, '01:00 local'); assert.equal(m.isOpenNow(late, at(3)), false, '06:00 local');
+const midnight = { openHour: 12, closeHour: 0 };       // closes at midnight
+assert.equal(m.isOpenNow(midnight, at(20)), true, '23:00'); assert.equal(m.isOpenNow(midnight, at(21)), false, '00:00');
+assert.equal(m.isOpenNow({ openHour: 5, closeHour: 5 }, at(0)), true, 'same hour = all day');
+
+// ---------- a small catalogue ----------
+const store = {
+  id: 's1', name: 'بزورية الرفاعي', kind: 'bazouriya', area: 'الميدان · دمشق', openHour: 9, closeHour: 22, tags: ['سمنة', 'مكسرات'], icon: 'storefront', tone: 'lime',
+  items: [
+    { id: 'i1', category: 'سمنة وزيوت', name: 'سمنة عربية', unit: 'علبة', description: null, emoji: '🧈', sortOrder: 0 },
+    { id: 'i2', category: 'سمنة وزيوت', name: 'زيت زيتون', unit: 'صفيحة', description: 'بكر', emoji: '🫒', sortOrder: 1 },
+    { id: 'i3', category: 'مكسرات', name: 'لوز', unit: 'كيلو', description: null, emoji: '🥜', sortOrder: 2 },
+  ],
+  offers: [
+    { id: 'o1', itemId: 'i1', need: 2, reward: 'هدية', emoji: '🎁', endsAt: null },
+    { id: 'o2', itemId: 'i2', need: 1, reward: 'ربع كيلو بزر هدية', emoji: '🌻', endsAt: new Date(Date.now() + 2 * 86400000).toISOString() },
+    { id: 'o3', itemId: 'i3', need: 3, reward: 'منتهي', emoji: '🥜', endsAt: new Date(Date.now() - 1000).toISOString() },
+  ],
+};
+const now = new Date();
+
+// expiry
+assert.deepEqual(m.activeOffers(store, now).map((o) => o.id), ['o1', 'o2'], 'expired offers are hidden');
+assert.equal(m.untilLabel(null, now), 'بدون تاريخ انتهاء');
+assert.equal(m.untilLabel(new Date(now.getTime() - 1).toISOString(), now), 'انتهى');
+assert.equal(m.untilLabel(new Date(now.getTime() + 3600e3).toISOString(), now), 'ينتهي اليوم');
+assert.equal(m.untilLabel(new Date(now.getTime() + 1.5 * 86400e3).toISOString(), now), 'ينتهي بكرا');
+assert.equal(m.untilLabel(new Date(now.getTime() + 5 * 86400e3 - 1000).toISOString(), now), 'ينتهي بعد 5 أيام');
+assert.equal(m.untilLabel(new Date(now.getTime() + 14 * 86400e3 - 1000).toISOString(), now), 'ينتهي بعد 14 يوم');
+
+// titles and progress
+assert.equal(m.offerTitle(store, store.offers[0]), 'اطلب 2 × سمنة عربية وخد هدية');
+assert.equal(m.offerTitle(store, store.offers[1]), 'اطلب زيت زيتون وخد ربع كيلو بزر هدية');
+assert.deepEqual(m.offerProgress(store.offers[0], {}), { have: 0, need: 2, earned: false, left: 2 });
+assert.deepEqual(m.offerProgress(store.offers[0], { i1: 1 }), { have: 1, need: 2, earned: false, left: 1 });
+assert.equal(m.offerProgress(store.offers[0], { i1: 2 }).earned, true);
+assert.equal(m.offerProgress(store.offers[0], { i1: 5 }).left, 0);
+
+// the line under an item
+const item1 = store.items[0];
+assert.equal(m.perkText(item1, store.offers[0], {}).text, '🎁 اشتري 2 وخد هدية');
+assert.equal(m.perkText(item1, store.offers[0], { i1: 1 }).text, 'ناقصك 1 علبة لتاخد هدية');
+assert.deepEqual(m.perkText(item1, store.offers[0], { i1: 2 }), { text: '✓ حصلت على هدية 🎁', earned: true });
+
+// earned offers ignore expired ones even if the quantity matches
+assert.deepEqual(m.earnedOffers(store, { i3: 9 }, now).map((o) => o.id), [], 'expired offer never earns');
+assert.deepEqual(m.earnedOffers(store, { i1: 2, i2: 1 }, now).map((o) => o.id).sort(), ['o1', 'o2']);
+
+// ---------- the order text ----------
+const none = m.buildOrderBlock(store, {}, now); assert.equal(none.text, ''); assert.equal(none.count, 0);
+const one = m.buildOrderBlock(store, { i1: 1 }, now);
+assert.equal(one.text, '1 × سمنة عربية (علبة)\n'); assert.equal(one.gifts.length, 0);
+const full = m.buildOrderBlock(store, { i1: 2, i3: 1 }, now);
+assert.equal(full.text, '2 × سمنة عربية (علبة)\n1 × لوز (كيلو)\n🎁 هدية (عرض: اطلب 2 × سمنة عربية وخد هدية)\n');
+assert.equal(full.count, 3); assert.equal(full.gifts.length, 1);
+assert.equal(m.buildOrderBlock(store, { i1: 0, ghost: 4 }, now).text, '', 'zero quantities and unknown items are ignored');
+assert.equal(m.stripOrderBlock(full.text + 'ربطة خبز', full.text), 'ربطة خبز');
+assert.equal(m.stripOrderBlock('كتبت شي ثاني', full.text), 'كتبت شي ثاني', 'a block that is no longer at the start stays untouched');
+assert.equal(m.stripOrderBlock('abc', ''), 'abc');
+
+// ---------- search ----------
+const stores = [store, { ...store, id: 's2', name: 'مأكولات خلفية', kind: 'restaurant', area: 'باب توما', tags: ['شورما'], items: [{ id: 'k1', category: 'شورما', name: 'ساندويش شورما', unit: 'ساندويش', description: null, emoji: '🌯', sortOrder: 0 }], offers: [] }];
+assert.equal(m.filterStores(stores, 'all', '').length, 2);
+assert.deepEqual(m.filterStores(stores, 'restaurant', '').map((s) => s.id), ['s2']);
+assert.deepEqual(m.filterStores(stores, 'all', 'شورما').map((s) => s.id), ['s2'], 'matches tags and item names');
+assert.deepEqual(m.filterStores(stores, 'all', 'لَوز').map((s) => s.id), ['s1'], 'diacritics are ignored');
+assert.deepEqual(m.filterStores(stores, 'all', 'سمنه').map((s) => s.id), ['s1'], 'ة and ه are treated the same');
+assert.equal(m.filterStores(stores, 'bakery', '').length, 0);
+assert.equal(m.filterStores(stores, 'all', 'لا يوجد').length, 0);
+
+// ---------- database rows ----------
+const mapped = m.mapStoreRows([{ id: 'x', name: 'محل', kind: 'weird', area: 'دمشق', open_hour: 8, close_hour: 20, tags: null, icon: 'rocket', tone: 'pink',
+  store_items: [{ id: 'b', category: 'ب', name: 'ثاني', unit: 'قطعة', description: null, emoji: '🍎', sort_order: 2 }, { id: 'a', category: 'أ', name: 'أول', unit: 'قطعة', description: null, emoji: '🍌', sort_order: 1 }],
+  store_offers: [{ id: 'o', item_id: 'a', need: 2, reward: 'هدية', emoji: '🎁', ends_at: null }] }]);
+assert.equal(mapped[0].kind, 'other'); assert.equal(mapped[0].icon, 'storefront'); assert.equal(mapped[0].tone, 'lime'); assert.deepEqual(mapped[0].tags, []);
+assert.deepEqual(mapped[0].items.map((i) => i.id), ['a', 'b'], 'items follow sort_order');
+assert.equal(mapped[0].offers[0].itemId, 'a'); assert.equal(m.mapStoreRows([{ id: 'y', name: 'ن', kind: 'bakery', area: 'ا', open_hour: 1, close_hour: 2, tags: ['خبز'], icon: 'icecream', tone: 'mint' }])[0].items.length, 0, 'missing relations are empty');
+assert.deepEqual(m.groupItems(mapped[0].items).map((g) => g.category), ['أ', 'ب']);
+assert.deepEqual(m.groupItems(store.items).map((g) => [g.category, g.items.length]), [['سمنة وزيوت', 2], ['مكسرات', 1]]);
+
+console.log('stores: all checks passed');

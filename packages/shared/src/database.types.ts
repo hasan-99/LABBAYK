@@ -917,6 +917,152 @@ export type Database = {
         }
         Relationships: []
       }
+      store_items: {
+        Row: {
+          category: string
+          created_at: string
+          description: string | null
+          emoji: string
+          id: string
+          name: string
+          sort_order: number
+          store_id: string
+          unit: string
+        }
+        Insert: {
+          category: string
+          created_at?: string
+          description?: string | null
+          emoji: string
+          id?: string
+          name: string
+          sort_order?: number
+          store_id: string
+          unit: string
+        }
+        Update: {
+          category?: string
+          created_at?: string
+          description?: string | null
+          emoji?: string
+          id?: string
+          name?: string
+          sort_order?: number
+          store_id?: string
+          unit?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "store_items_store_id_fkey"
+            columns: ["store_id"]
+            isOneToOne: false
+            referencedRelation: "stores"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      store_offers: {
+        Row: {
+          active: boolean
+          created_at: string
+          emoji: string
+          ends_at: string | null
+          id: string
+          item_id: string
+          need: number
+          reward: string
+          store_id: string
+        }
+        Insert: {
+          active?: boolean
+          created_at?: string
+          emoji?: string
+          ends_at?: string | null
+          id?: string
+          item_id: string
+          need: number
+          reward: string
+          store_id: string
+        }
+        Update: {
+          active?: boolean
+          created_at?: string
+          emoji?: string
+          ends_at?: string | null
+          id?: string
+          item_id?: string
+          need?: number
+          reward?: string
+          store_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "store_offers_item_id_fkey"
+            columns: ["item_id"]
+            isOneToOne: false
+            referencedRelation: "store_items"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "store_offers_store_id_fkey"
+            columns: ["store_id"]
+            isOneToOne: false
+            referencedRelation: "stores"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      stores: {
+        Row: {
+          area: string
+          close_hour: number
+          created_at: string
+          created_by: string | null
+          icon: string
+          id: string
+          kind: string
+          name: string
+          open_hour: number
+          sort_order: number
+          tags: string[]
+          tone: string
+          updated_at: string
+          visible: boolean
+        }
+        Insert: {
+          area: string
+          close_hour?: number
+          created_at?: string
+          created_by?: string | null
+          icon?: string
+          id?: string
+          kind: string
+          name: string
+          open_hour?: number
+          sort_order?: number
+          tags?: string[]
+          tone?: string
+          updated_at?: string
+          visible?: boolean
+        }
+        Update: {
+          area?: string
+          close_hour?: number
+          created_at?: string
+          created_by?: string | null
+          icon?: string
+          id?: string
+          kind?: string
+          name?: string
+          open_hour?: number
+          sort_order?: number
+          tags?: string[]
+          tone?: string
+          updated_at?: string
+          visible?: boolean
+        }
+        Relationships: []
+      }
       service_zones: {
         Row: {
           active: boolean

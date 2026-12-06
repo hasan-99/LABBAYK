@@ -55,7 +55,7 @@
     "typecheck": "tsc --noEmit",
     "test:network": "node scripts/test-network-health.mjs",
     "test:countdown": "node scripts/test-delivery-countdown.mjs",
-    "test": "node scripts/test-app-growth.mjs && node scripts/test-store-listing.mjs && node scripts/test-delivery-countdown.mjs && node scripts/test-network-health.mjs"
+    "test": "node scripts/test-stores.mjs && node scripts/test-app-growth.mjs && node scripts/test-store-listing.mjs && node scripts/test-delivery-countdown.mjs && node scripts/test-network-health.mjs"
   },
   "private": true
 }

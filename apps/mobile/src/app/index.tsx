@@ -31,6 +31,10 @@ import { DeliveryArrivalCard, DeliveryCountdownCard, DeliveryCountdownChip } fro
 import { hasCountdown } from '@/lib/delivery-countdown';
 import { ToastProvider, useAppToast, useToastMessage } from '@/components/Toast';
 import { OnboardingFlow } from '@/components/Onboarding';
+import { StoreBasket, StoreCelebration, StoreCirclesRow, StoresFlow, type Celebration } from '@/components/Stores';
+import { useStores } from '@/lib/stores-data';
+import { AdminStoresCard } from '@/components/AdminStores';
+import { buildOrderBlock, earnedOffers, stripOrderBlock, type Cart, type Store } from '@/lib/stores';
 import { AppExtrasSection } from '@/components/AppExtrasSection';
 import { isOnboardingDone, markOnboardingDone, maybeRequestInAppReview, noteAppSeen } from '@/lib/app-growth-device';
 import { isNewAccount, type OnboardingRole } from '@/lib/app-growth';
@@ -2619,6 +2623,7 @@ function AdminMoreTab({ email, theme, onToggleTheme, onSignOut, feedbackUnread =
     <AdminFeedbackSection unreadCount={feedbackUnread} openSignal={feedbackOpenSignal} onSeen={onFeedbackSeen} />
     <AdminInvitesSection />
     <AdminOffersSection />
+    <AdminStoresCard theme={theme} />
     <View>{sectionHeading('إعدادات التطبيق', 'تحكم بالمظهر والجلسة', 'slider.horizontal.3', 'tune')}
     <View style={box}>
       {row('المظهر', `الوضع ${theme === 'dark' ? 'الداكن' : 'الفاتح'} · اضغط للتبديل`, 'circle.lefthalf.filled', 'contrast', onToggleTheme, undefined, <View style={{ width: 46, height: 27, borderRadius: 14, backgroundColor: theme === 'dark' ? color.primary : color.border, justifyContent: 'center', paddingHorizontal: 3 }}><View style={{ alignSelf: theme === 'dark' ? 'flex-start' : 'flex-end', width: 21, height: 21, borderRadius: 11, backgroundColor: '#F5F5F5' }} /></View>)}
@@ -3389,6 +3394,13 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [homeTimedOut, setHomeTimedOut] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setHomeTimedOut(true), 2500); return () => clearTimeout(timer); }, []);
   const [pickup, setPickup] = useState('');
+  // ----- partner stores: the stores tab, one open store, its basket, and the order the basket filled in -----
+  const storesData = useStores(userId);
+  const [openStoreId, setOpenStoreId] = useState<string | null>(null);
+  const [storeCart, setStoreCart] = useState<{ storeId: string | null; qty: Cart }>({ storeId: null, qty: {} });
+  const [celebration, setCelebration] = useState<Celebration | null>(null);
+  const celebrationSeq = useRef(0);
+  const [storeOrder, setStoreOrder] = useState<{ block: string; store: string; summary: string } | null>(null);
   const [tab, setTab] = useState(() => inviteToken ? 'profile' : 'home');
   const [tabHistory, setTabHistory] = useState<string[]>([]);
   const handledOpenOrderId = useRef<string | null>(null);
@@ -3431,6 +3443,42 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     tabScale.setValue(0.82);
     Animated.spring(tabScale, { toValue: 1, useNativeDriver: true, speed: 22, bounciness: 7 }).start();
   }, [tab, tabScale]);
+  const openStoreObj = storesData.stores?.find((store) => store.id === openStoreId) ?? null;
+  const cartForOpenStore: Cart = storeCart.storeId === openStoreId ? storeCart.qty : {};
+  const changeStoreQty = (store: Store, itemId: string, delta: 1 | -1) => {
+    const base = storeCart.storeId === store.id ? storeCart.qty : {};
+    const next = Math.max(0, (base[itemId] ?? 0) + delta);
+    const qty: Cart = { ...base }; if (next) qty[itemId] = next; else delete qty[itemId];
+    const before = earnedOffers(store, base).map((offer) => offer.id);
+    const fresh = earnedOffers(store, qty).find((offer) => !before.includes(offer.id));
+    setStoreCart({ storeId: store.id, qty });
+    if (fresh) { celebrationSeq.current += 1; setCelebration({ id: celebrationSeq.current, reward: fresh.reward }); }
+  };
+  // Takes the order lines (and the store name) the basket wrote away again, leaving whatever the person typed.
+  const dropStoreOrder = (nextPickup?: string) => {
+    if (!storeOrder) return;
+    const block = storeOrder.block;
+    setRequest((current) => stripOrderBlock(current, block));
+    if (nextPickup !== undefined) setPickup(nextPickup);
+    else if (pickup === storeOrder.store) setPickup('');
+    setStoreOrder(null);
+  };
+  const changeRequestText = (value: string) => {
+    draftDirty.current = true; setRequest(value);
+    if (storeOrder && !value.startsWith(storeOrder.block)) { if (pickup === storeOrder.store) setPickup(''); setStoreOrder(null); }
+  };
+  const continueStoreOrder = () => {
+    const store = openStoreObj; if (!store) return;
+    const { text, count, gifts } = buildOrderBlock(store, cartForOpenStore);
+    if (!text) return;
+    const previous = storeOrder?.block ?? '';
+    draftDirty.current = true;
+    setRequest((current) => text + stripOrderBlock(current, previous));
+    setPickup(store.name);
+    setStoreOrder({ block: text, store: store.name, summary: `${count} ${count === 1 ? 'صنف' : 'أصناف'}${gifts.length ? ' + ' + gifts.map((gift) => `${gift.emoji} ${gift.reward}`).join('، ') : ''}` });
+    setStoreCart({ storeId: null, qty: {} }); setOpenStoreId(null);
+    navigate('home');
+  };
   useEffect(() => {
     if (!openOrderId) { handledOpenOrderId.current = null; return; }
     if (handledOpenOrderId.current === openOrderId) return;
@@ -3724,7 +3772,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     await clearCustomerOrderDraft(userId);
     forgetOrderImages('order-images', orderId);
     refreshOrdersRef.current?.();
-    requestKey.current = newRequestKey(); setRequest(''); setLoyaltyPointsSelected(0); setUrgent(false); setPickup(''); setOrderImages([]); setPendingOrderId(''); setRequestMessage('وصلنا طلبك! الإدارة رح تحدد أجرة التوصيل وتتابع إسناده لسائق.'); navigate('orders');
+    requestKey.current = newRequestKey(); setRequest(''); setLoyaltyPointsSelected(0); setUrgent(false); setPickup(''); setStoreOrder(null); setOrderImages([]); setPendingOrderId(''); setRequestMessage('وصلنا طلبك! الإدارة رح تحدد أجرة التوصيل وتتابع إسناده لسائق.'); navigate('orders');
   };
   const pickOrderImages = async () => {
     if (sending) return;
@@ -3783,7 +3831,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (!online && !(await recheckBackend())) { setOrderActionMessage('التحديث يحتاج اتصالاً بالإنترنت.'); return; }
     setPullRefreshing(true);
     setNotificationsRefreshKey((value) => value + 1);
-    try { const rows = await fetchCustomerOrders(); if (rows) applyCustomerOrders(rows); } finally { setPullRefreshing(false); }
+    try { const [rows] = await Promise.all([fetchCustomerOrders(), tab === 'stores' || tab === 'home' ? storesData.refresh(true) : Promise.resolve()]); if (rows) applyCustomerOrders(rows); } finally { setPullRefreshing(false); }
   };
   const bodyScrollRef = useRef<ScrollHandle>(null);
   useEffect(() => { bodyScrollRef.current?.scrollTo({ y: 0, animated: false }); }, [tab]);
@@ -3798,7 +3846,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       <View style={s.header}><View style={s.brand}><View style={s.brandMark}><Image source={require('../../assets/images/labbayk-delivery-logo.png')} style={s.brandLogo} contentFit="contain" accessibilityLabel="شعار لَبّيك"/></View><View><Text style={s.brandName}>لَبّيك</Text><Text style={s.brandTag}>اطلب، والباقي علينا.</Text></View></View><View style={s.headerActions}><Pressable onPress={() => navigate('profile')} style={s.accountAvatar} accessibilityRole="button" accessibilityLabel="فتح حسابي">{profileAvatarUrl ? <Image source={avatarSource(profileAvatarUrl, profileAvatarPath)} cachePolicy="memory-disk" style={s.avatarImage} contentFit="cover" accessibilityLabel="صورة الحساب"/> : <Text style={s.accountAvatarText}>{accountInitial}</Text>}</Pressable></View></View>
       <KeyboardScroll ref={bodyScrollRef} style={s.bodyScroll} contentContainerStyle={s.content} refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={() => void pullRefresh()} tintColor={c.primary} colors={[c.primary]} progressBackgroundColor={c.surface} />}>
       <StaggeredSections transitionKey={`${tab}-${tab === 'orders' && ordersLoading ? 'loading' : 'ready'}`}>
-      {tab === 'offers' ? <EntranceSection transitionKey={tab}><OffersScreen balance={loyaltyBalance} lifetime={lifetimePointsEarned} enabled={offerEnabled} onBack={goBack} /></EntranceSection> : tab === 'addresses' ? <EntranceSection transitionKey={tab}><AddressBook userId={userId} onBack={goBack} backLabel={`العودة إلى ${tabHistory[tabHistory.length - 1] === 'profile' ? 'حسابي' : 'الرئيسية'}`} onAddressSaved={(address) => { addressIdRef.current = address.id; setAddressId(address.id); setAddressSummary(`${address.label} · ${address.neighborhood}`); setSelectedAddress(address); }} /></EntranceSection> : tab === 'home' && !homeSettled ? <CustomerHomeSkeleton /> : tab === 'home' ? <>
+      {tab === 'stores' ? <EntranceSection transitionKey={tab}><StoresFlow stores={storesData.stores} loading={storesData.loading} failed={storesData.failed} online={online} theme={theme} openStoreId={openStoreId} onOpenStore={setOpenStoreId} cart={cartForOpenStore} onChangeQty={changeStoreQty} onRefresh={() => void storesData.refresh(true)} onAnywhere={() => navigate('home')} scrollRef={bodyScrollRef} /></EntranceSection> : tab === 'offers' ? <EntranceSection transitionKey={tab}><OffersScreen balance={loyaltyBalance} lifetime={lifetimePointsEarned} enabled={offerEnabled} onBack={goBack} /></EntranceSection> : tab === 'addresses' ? <EntranceSection transitionKey={tab}><AddressBook userId={userId} onBack={goBack} backLabel={`العودة إلى ${tabHistory[tabHistory.length - 1] === 'profile' ? 'حسابي' : 'الرئيسية'}`} onAddressSaved={(address) => { addressIdRef.current = address.id; setAddressId(address.id); setAddressSummary(`${address.label} · ${address.neighborhood}`); setSelectedAddress(address); }} /></EntranceSection> : tab === 'home' && !homeSettled ? <CustomerHomeSkeleton /> : tab === 'home' ? <>
       {tab === 'home' && showArrival && arrivalOrder && <DeliveryArrivalCard deliveredAt={arrivalOrder.delivered_at} online={online} onPress={() => { setSeenArrivals((ids) => [...ids, arrivalOrder.id]); setNotificationOrderId(arrivalOrder.id); navigate('orders'); }} />}
       {tab === 'home' && countdownOrder && <DeliveryCountdownCard acceptedAt={countdownOrder.accepted_at} status={countdownOrder.status} online={online} onPress={() => { setOrderFilter('live'); navigate('orders'); }} />}
       {tab === 'home' && !countdownOrder && activeCustomerOrders.length > 0 && <Pressable onPress={() => { setOrderFilter('live'); navigate('orders'); }} accessibilityRole="button" accessibilityLabel={activeCustomerOrders.length === 1 ? `${bannerLabels[activeCustomerOrders[0].status] ?? 'طلبك جارٍ'}. تتبّع الطلب` : `لديك ${activeCustomerOrders.length} طلبات جارية. عرض`} style={{ backgroundColor: c.surface, borderColor: '#3F6A2E', borderWidth: 1, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 10, gap: 8, marginBottom: 10 }}>
@@ -3812,9 +3860,11 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       </Pressable>}
       {selectedAddress && <Pressable style={s.address} onPress={() => navigate('addresses')} accessibilityRole="button" accessibilityLabel={`تغيير عنوان التوصيل: ${addressSummary}`} accessibilityHint="يفتح تفاصيل العنوان لتعديله"><View style={s.pin}><SymbolView name={{ios:'house.fill',android:'home',web:'home'}} tintColor={theme === 'light' ? '#385616' : c.primary} size={17}/></View><View style={s.addressCopy}><Text style={s.addressEyebrow}>عنوان التوصيل الحالي</Text><Text style={s.addressName} numberOfLines={1}>{addressSummary}</Text></View><View style={s.addressChangeButton}><SymbolView name={{ios:'pencil',android:'edit',web:'edit'}} tintColor="#0B1411" size={14}/><Text numberOfLines={1} style={s.addressChange}>تغيير</Text></View></Pressable>}
       <View style={[s.heroImageWrap, sending && { opacity: 0.45 }]}><Image source={require('../../assets/images/labbayk-hero.jpg')} style={s.heroImage} contentFit="cover" contentPosition={{ top: '12%' }} accessibilityLabel="لَبّيك لتلبية احتياجاتك اليومية. كل شي ناقصك، بطلب واحد. اطلب منتجاتك الآن واستلمها بسرعة وأمان."/></View>
+      <StoreCirclesRow stores={storesData.stores} loading={storesData.loading} theme={theme} onOpenStore={(id) => { setOpenStoreId(id); navigate('stores'); }} onSeeAll={() => { setOpenStoreId(null); navigate('stores'); }} />
       <View pointerEvents={sending ? 'none' : 'auto'} style={[s.formCard, sending && { opacity: 0.45 }]}><View style={s.formHeader}><View style={{ width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(183,255,48,0.1)', borderWidth: 1, borderColor: 'rgba(183,255,48,0.28)' }}><SymbolView name={{ ios: 'bag', android: 'shopping_bag', web: 'shopping_bag' }} tintColor="#B7FF30" size={15}/></View><View style={s.formHeaderCopy}><Text style={s.formTitle}>شو بدك نجيبلك؟</Text></View></View>{draftSaveError ? <Text style={s.formMessage}>تعذّر حفظ المسودة على هذا الجهاز.</Text> : null}
-        <View style={s.formSection}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}><Text style={s.label}>تفاصيل الطلب</Text><UrgentChip on={urgent} disabled={!!pendingOrderId || sending} onPress={() => setUrgent((value) => !value)} /></View><TextInput editable={draftReady && !pendingOrderId} value={request} onChangeText={(value) => { draftDirty.current = true; setRequest(value); }} maxLength={4000} multiline textAlignVertical="top" placeholder="مثال: ربطة خبز، كيلو بندورة، وعلبة حليب." placeholderTextColor="#809087" onFocus={() => setFocusedField('request')} onBlur={() => setFocusedField((current) => current === 'request' ? null : current)} style={[s.input,s.orderRequestInput,fieldBorder('request', request.trim().length > 0),urgent&&{borderColor:'#F5A623'}]} accessibilityLabel="اكتب تفاصيل طلبك" /></View>
-        <View style={s.formSection}><TextInput editable={draftReady && !pendingOrderId} value={pickup} onChangeText={(value) => setPickup(value.slice(0, 120))} maxLength={120} placeholder="عندك محلّ مفضّل نشتري منه؟ (اختياري)" placeholderTextColor="#809087" onFocus={() => setFocusedField('pickup')} onBlur={() => setFocusedField((current) => current === 'pickup' ? null : current)} style={[s.input, { minHeight: 54, paddingVertical: 0, borderRadius: 16, textAlign: 'right', writingDirection: 'rtl' }, fieldBorder('pickup', pickup.trim().length > 0)]} accessibilityLabel="مكان الشراء"/></View>
+        {storeOrder ? <View accessibilityRole="summary" style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(183,255,48,0.35)', backgroundColor: 'rgba(183,255,48,0.1)' }}><Text style={{ fontSize: 22 }}>🎁</Text><View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: c.text, fontSize: 13, fontWeight: '900' }}>طلب من {storeOrder.store}</Text><Text numberOfLines={2} style={{ color: c.muted, fontSize: 11.5, lineHeight: 18 }}>{storeOrder.summary}</Text></View><Pressable onPress={() => dropStoreOrder()} hitSlop={6} accessibilityRole="button" accessibilityLabel="إلغاء الطلب من المحل" style={{ width: 32, height: 32, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(11,20,17,0.8)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' }}><Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>✕</Text></Pressable></View> : null}
+        <View style={s.formSection}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}><Text style={s.label}>تفاصيل الطلب</Text><UrgentChip on={urgent} disabled={!!pendingOrderId || sending} onPress={() => setUrgent((value) => !value)} /></View><TextInput editable={draftReady && !pendingOrderId} value={request} onChangeText={changeRequestText} maxLength={4000} multiline textAlignVertical="top" placeholder="مثال: ربطة خبز، كيلو بندورة، وعلبة حليب." placeholderTextColor="#809087" onFocus={() => setFocusedField('request')} onBlur={() => setFocusedField((current) => current === 'request' ? null : current)} style={[s.input,s.orderRequestInput,fieldBorder('request', request.trim().length > 0),urgent&&{borderColor:'#F5A623'}]} accessibilityLabel="اكتب تفاصيل طلبك" /></View>
+        <View style={[s.formSection, { position: 'relative' }]}><TextInput editable={draftReady && !pendingOrderId} value={pickup} onChangeText={(value) => { const next = value.slice(0, 120); if (storeOrder && next !== storeOrder.store) dropStoreOrder(next); else setPickup(next); }} maxLength={120} placeholder="عندك محلّ مفضّل نشتري منه؟ (اختياري)" placeholderTextColor="#809087" onFocus={() => setFocusedField('pickup')} onBlur={() => setFocusedField((current) => current === 'pickup' ? null : current)} style={[s.input, { minHeight: 54, paddingVertical: 0, borderRadius: 16, textAlign: 'right', writingDirection: 'rtl' }, pickup ? { paddingLeft: 52 } : null, fieldBorder('pickup', pickup.trim().length > 0)]} accessibilityLabel="مكان الشراء"/>{pickup && !pendingOrderId ? <Pressable onPress={() => { if (storeOrder) dropStoreOrder(''); else setPickup(''); }} hitSlop={6} accessibilityRole="button" accessibilityLabel="مسح مكان الشراء" style={{ position: 'absolute', left: 10, top: 10, width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' }}><Text style={{ color: c.text, fontSize: 13, fontWeight: '900' }}>✕</Text></Pressable> : null}</View>
         {offerEnabled && <View style={{ marginTop: 14, marginBottom: 8, gap: 5 }}>
           {(() => { const bestTier = bestLoyaltyTier(loyaltyBalance); const canUse = bestTier > 0; const on = loyaltyPointsSelected > 0 && canUse; const locked = sending || !!pendingOrderId; return <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, borderColor: on ? c.primary : c.border, backgroundColor: c.raised }}>
             <View accessibilityLabel={`رصيدك ${loyaltyBalance} نقطة`} style={{ minWidth: 48, height: 36, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 8, borderRadius: 11, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border }}><SymbolView name={{ ios: 'star.fill', android: 'stars', web: 'stars' }} tintColor={c.primary} size={12} /><Text style={{ color: c.primary, fontSize: 13, fontWeight: '900' }}>{numberFormatter.format(loyaltyBalance)}</Text></View>
@@ -3967,9 +4017,10 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         <NotificationInbox userId={userId} refreshKey={notificationsRefreshKey} standalone={tab === 'notifications'} active={tab === 'notifications'} onUnreadCountChange={setNotificationCount} onOpenOrder={(orderId) => { setNotificationOrderId(orderId); navigate('orders'); }}/>
       </View>
       </KeyboardScroll>
+      {tab === 'stores' && openStoreObj ? <StoreBasket store={openStoreObj} cart={cartForOpenStore} theme={theme} onContinue={continueStoreOrder} onCancel={() => setStoreCart({ storeId: null, qty: {} })} /> : null}
       <View style={s.footer}>
-        {[{ key: 'home', label: 'الرئيسية', symbol: 'house.fill' }, { key: 'orders', label: 'طلباتي', symbol: 'list.bullet.rectangle' }, { key: 'notifications', label: 'التنبيهات', symbol: 'bell.fill' }, { key: 'profile', label: 'حسابي', symbol: 'person.crop.circle.fill' }].map(({ key, label, symbol }) => {
-          const materialSymbol = (key === 'home' ? 'home' : key === 'orders' ? 'receipt_long' : key === 'notifications' ? 'notifications' : 'person') as AndroidSymbol;
+        {[{ key: 'home', label: 'الرئيسية', symbol: 'house.fill' }, { key: 'stores', label: 'المتاجر', symbol: 'storefront.fill' }, { key: 'orders', label: 'طلباتي', symbol: 'list.bullet.rectangle' }, { key: 'notifications', label: 'التنبيهات', symbol: 'bell.fill' }, { key: 'profile', label: 'حسابي', symbol: 'person.crop.circle.fill' }].map(({ key, label, symbol }) => {
+          const materialSymbol = (key === 'home' ? 'home' : key === 'stores' ? 'storefront' : key === 'orders' ? 'receipt_long' : key === 'notifications' ? 'notifications' : 'person') as AndroidSymbol;
           const selected = tab === key || (((tab === 'addresses' || tab === 'profile-edit') && key === 'profile') || (tab === 'offers' && key === (tabHistory[tabHistory.length - 1] === 'profile' ? 'profile' : 'home')));
           return <Pressable key={key} accessibilityRole="button" accessibilityLabel={key === 'notifications' && notificationCount > 0 ? `${label}، ${notificationCount} غير مقروء` : label} accessibilityState={{ selected }} onPress={() => navigate(key)} style={[s.footerButton, selected && s.footerButtonActive]}>
             <View style={s.footerIconWrap}><Animated.View style={[s.footerIcon, { transform: [{ scale: activeTabAnimation === key ? tabScale : 1 }] }]}><SymbolView name={{ ios: symbol as SFSymbol, android: materialSymbol, web: materialSymbol }} tintColor={selected ? (theme === 'light' ? '#17210F' : c.background) : c.muted} size={21}/></Animated.View>{key === 'notifications' && notificationCount > 0 ? <View style={s.navigationNotificationBadge}><Text style={s.navigationNotificationBadgeText}>{notificationCount > 99 ? '99+' : notificationCount}</Text></View> : null}{key === 'orders' && activeCustomerOrders.length > 0 ? <View style={[s.navigationNotificationBadge, { backgroundColor: '#B7FF30', borderColor: theme === 'light' ? '#FFFFFF' : '#0B1411' }]}><Text style={[s.navigationNotificationBadgeText, { color: '#0B1411' }]}>{activeCustomerOrders.length}</Text></View> : null}</View>
@@ -3977,6 +4028,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           </Pressable>;
         })}
       </View>
+      <StoreCelebration event={celebration} />
     </View>
   </SafeAreaView>;
 }

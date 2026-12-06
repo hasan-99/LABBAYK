@@ -1,0 +1,48 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { supabase } from '@/lib/supabase';
+import { cacheKey, isFresh, readMemory, readPersisted, writePersisted } from '@/lib/data-cache';
+import { mapStoreRows, type Store, type StoreRow } from '@/lib/stores';
+
+// One request returns every visible store with its items and active offers (RLS hides the rest).
+// The result is cached (memory + disk), so the home circles and the stores tab open instantly,
+// also on a weak connection, and refresh in the background at most every few minutes.
+const FRESH_MS = 3 * 60 * 1000;
+const STALE_OK_MS = 24 * 60 * 60 * 1000;
+const COLUMNS = 'id,name,kind,area,open_hour,close_hour,tags,icon,tone,sort_order,created_at,store_items(id,category,name,unit,description,emoji,sort_order,created_at),store_offers(id,item_id,need,reward,emoji,ends_at,created_at)';
+
+export async function fetchStores(): Promise<Store[]> {
+  if (!supabase) throw new Error('not configured');
+  const { data, error } = await supabase.from('stores').select(COLUMNS).eq('visible', true).order('sort_order', { ascending: true }).order('created_at', { ascending: true });
+  if (error) throw error;
+  return mapStoreRows((data ?? []) as unknown as StoreRow[]);
+}
+
+export type StoresState = { stores: Store[] | null; loading: boolean; failed: boolean; refresh: (force?: boolean) => Promise<void> };
+
+export function useStores(userId: string, enabled = true): StoresState {
+  const key = cacheKey(userId, 'stores');
+  const [stores, setStores] = useState<Store[] | null>(() => readMemory<Store[]>(key)?.value ?? null);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const running = useRef(false);
+  const refresh = useCallback(async (force = false) => {
+    if (running.current || !supabase) return;
+    if (!force && isFresh(key, FRESH_MS)) return;
+    running.current = true; setLoading(true);
+    try {
+      const next = await fetchStores();
+      writePersisted(key, next); setStores(next); setFailed(false);
+    } catch {
+      // keep whatever is on screen; only say so when there is nothing to show
+      setFailed(true);
+    } finally { running.current = false; setLoading(false); }
+  }, [key]);
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    void readPersisted<Store[]>(key, STALE_OK_MS).then((entry) => { if (active && entry) setStores((current) => current ?? entry.value); });
+    void refresh();
+    return () => { active = false; };
+  }, [enabled, key, refresh]);
+  return { stores, loading, failed, refresh };
+}
