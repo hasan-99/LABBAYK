@@ -1147,7 +1147,8 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
             </View>
             <View style={{ alignItems: 'flex-start' }}><Text style={{ color: c.primary, fontSize: 15.5, fontWeight: '900' }}>{numberFormatter.format(order.delivery_fee_minor)}</Text><Text style={{ color: c.accent, fontSize: 11, fontWeight: '800', marginTop: 2 }}>{order.status === 'settled' ? '✅ تمت التسوية' : '✅ تم التوصيل'}</Text></View>
           </Pressable>
-          {open && <OrderReceipt data={{ id: order.id, createdAt: order.created_at, deliveredAt: order.delivered_at, deliveryProofPath: order.delivery_proof_path, request: order.request_text, address: addr ?? null, purchase: order.purchase_amount_minor, fee: order.delivery_fee_minor, loyaltyDiscount: order.loyalty_discount_minor, collected: extra?.cash ?? null, note: extra?.note ?? null }} />}
+          <Pressable onPress={() => setHistoryOpen(order.id)} accessibilityRole="button" accessibilityLabel={`شوف فاتورة الطلب ${order.id.slice(0, 6)}`} style={{ minHeight: 40, borderRadius: 13, borderWidth: 1.5, borderColor: '#3D5A45', backgroundColor: '#1F2E24', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#B7FF30', fontSize: 13, fontWeight: '900' }}>🧾 شوف الفاتورة</Text></Pressable>
+          <ReceiptModal visible={open} onClose={() => setHistoryOpen(null)} data={{ id: order.id, createdAt: order.created_at, deliveredAt: order.delivered_at, deliveryProofPath: order.delivery_proof_path, request: order.request_text, address: addr ?? null, purchase: order.purchase_amount_minor, fee: order.delivery_fee_minor, loyaltyDiscount: order.loyalty_discount_minor, collected: extra?.cash ?? null, note: extra?.note ?? null }} />
         </View>; })}
       </View>)}
       {entries.length > historyVisible ? <Pressable onPress={() => setHistoryVisible((count) => count + 20)} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: c.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: c.primary, fontSize: 13.5, fontWeight: '800' }}>عرض المزيد ({entries.length - historyVisible})</Text></Pressable> : null}
@@ -1919,6 +1920,30 @@ function OrderReceipt({ data, admin = false, customer = false }: { data: Receipt
       {data.note ? <Text style={{ color: muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>ملاحظة: {data.note}</Text> : null}
     </View>
   </View>;
+}
+/** The full paper receipt of an order in a sheet. One look for every role; each passes its own data. */
+function ReceiptModal({ visible, onClose, data, admin = false, customer = false }: { visible: boolean; onClose: () => void; data: ReceiptData; admin?: boolean; customer?: boolean }) {
+  if (!visible) return null;
+  return <Modal transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
+    <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(5,12,8,0.72)' }}>
+      <Pressable onPress={onClose} accessibilityLabel="إغلاق الفاتورة" style={{ flex: 1 }} />
+      <View style={{ maxHeight: '92%', backgroundColor: '#0F1A13', borderTopLeftRadius: 26, borderTopRightRadius: 26, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 18 }}>
+        <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: '#2C4034', marginBottom: 10 }} />
+        <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: 6 }}>
+          <OrderReceipt data={data} admin={admin} customer={customer} />
+          <Pressable onPress={onClose} accessibilityRole="button" style={{ minHeight: 50, borderRadius: 16, backgroundColor: '#B7FF30', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#0B1411', fontSize: 15.5, fontWeight: '900' }}>تمام</Text></Pressable>
+        </ScrollView>
+      </View>
+    </View>
+  </Modal>;
+}
+/** «🧾 شوف الفاتورة»: opens the receipt sheet. */
+function ReceiptButton({ data, admin = false, customer = false, compact = false }: { data: ReceiptData; admin?: boolean; customer?: boolean; compact?: boolean }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <Pressable onPress={() => setOpen(true)} accessibilityRole="button" accessibilityLabel={`شوف فاتورة الطلب ${data.id.slice(0, 6)}`} style={{ minHeight: compact ? 40 : 50, borderRadius: compact ? 13 : 15, borderWidth: 1.5, borderColor: '#3D5A45', backgroundColor: '#1F2E24', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 }}><Text style={{ color: '#B7FF30', fontSize: compact ? 13 : 14.5, fontWeight: '900' }}>🧾 شوف الفاتورة</Text></Pressable>
+    <ReceiptModal visible={open} onClose={() => setOpen(false)} data={data} admin={admin} customer={customer} />
+  </>;
 }
 function AdminOrderThumb({ orderId, bucket = 'order-images', proofPath }: { orderId: string; bucket?: 'order-images' | 'delivery-proofs'; proofPath?: string | null }) {
   const { colors: c } = useMobileTheme();
@@ -3105,10 +3130,10 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
             {sheetStore.status === 'rejected' ? <Text selectable style={{ color: color.text, fontSize: 14, lineHeight: 22, textAlign: 'right', writingDirection: 'rtl' }}>السبب: {sheetStore.reason ?? 'ما انكتب سبب'}</Text> : null}
             {sheetStore.price !== null && sheetStore.status !== 'rejected' ? <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>سعر المحل: <Text style={{ color: color.text, fontWeight: '900' }}>{numberFormatter.format(sheetStore.price)} ل.س</Text>{sheetStore.prep ? ` · تحضير ${sheetStore.prep} دقيقة` : ''}</Text> : null}
           </View> : null}
+          {delivered && <ReceiptButton admin data={{ id: sheet.id, createdAt: sheet.created_at, deliveredAt: sheet.delivered_at, deliveryProofPath: sheet.delivery_proof_path, request: sheet.request_text, address: sheet.address_id ? addresses[sheet.address_id] ?? null : null, purchase: sheet.purchase_amount_minor, fee: sheet.delivery_fee_minor, loyaltyDiscount: sheet.loyalty_discount_minor, collected: cashCollected[sheet.id] ?? null, note: deliveryNotes[sheet.id] ?? null, driverName: nameOf(sheet.driver_id), customerName: customerLabel(sheet) }} />}
           {delivered && <View style={[card, { borderColor: color.accent, gap: 9 }]}>
-            <Text style={{ color: color.accent, fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>✅ إيصال الطلب</Text>
-            <OrderReceipt admin data={{ id: sheet.id, createdAt: sheet.created_at, deliveredAt: sheet.delivered_at, deliveryProofPath: sheet.delivery_proof_path, request: sheet.request_text, address: sheet.address_id ? addresses[sheet.address_id] ?? null : null, purchase: sheet.purchase_amount_minor, fee: sheet.delivery_fee_minor, loyaltyDiscount: sheet.loyalty_discount_minor, collected: cashCollected[sheet.id] ?? null, note: deliveryNotes[sheet.id] ?? null, driverName: nameOf(sheet.driver_id), customerName: customerLabel(sheet) }} />
-            {sheet.driver_id && driverPhones[sheet.driver_id] ? <Pressable onPress={() => void Linking.openURL(`tel:${driverPhones[sheet.driver_id!]}`)} accessibilityRole="button" accessibilityLabel="اتصال بالسائق" style={{ minHeight: 44, borderRadius: 13, borderWidth: 1, borderColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.primary, fontSize: 14, fontWeight: '900' }}>📞 اتصال بالسائق · {ltrPhone(driverPhones[sheet.driver_id])}</Text></Pressable> : null}
+            <Text style={{ color: color.accent, fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>✅ تم تسليم الطلب</Text>
+                        {sheet.driver_id && driverPhones[sheet.driver_id] ? <Pressable onPress={() => void Linking.openURL(`tel:${driverPhones[sheet.driver_id!]}`)} accessibilityRole="button" accessibilityLabel="اتصال بالسائق" style={{ minHeight: 44, borderRadius: 13, borderWidth: 1, borderColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.primary, fontSize: 14, fontWeight: '900' }}>📞 اتصال بالسائق · {ltrPhone(driverPhones[sheet.driver_id])}</Text></Pressable> : null}
           </View>}
           {(sheet.status === 'disputed' || openDisputes[sheet.id]) && <View style={[card, { borderColor: '#C98A2B', gap: 8 }]}>
             <Text style={{ color: '#F0CC83', fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>⚠️ بلاغ من {dispute ? dispute.opened_by === userId ? 'الإدارة' : (dispute.opened_by === sheet.customer_id ? 'العميل' : 'السائق') + ' ' + nameOf(dispute.opened_by) : '…'}</Text>
@@ -3299,6 +3324,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
               {declinedNames.length ? <View style={{ backgroundColor: 'rgba(255,138,138,0.12)', borderRadius: 12, paddingHorizontal: 11, paddingVertical: 8 }}><Text style={{ color: '#FF8A8A', fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>⚠️ اعتذر {declinedNames.length} ({declinedNames.join('، ')})</Text></View> : null}
               {silent ? <View style={{ backgroundColor: 'rgba(240,204,131,0.12)', borderRadius: 12, paddingHorizontal: 11, paddingVertical: 8 }}><Text style={{ color: '#F0CC83', fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>⏰ ما حدا من السائقين رد من {Math.floor((clock - Date.parse(order.delivery_quote_set_at ?? order.created_at)) / 60000)} دقيقة. أعد الإرسال للكل أو أسنده لسائق.</Text></View> : null}
               {order.status === 'searching' && pendingOffers.length ? <View style={{ backgroundColor: 'rgba(240,204,131,0.12)', borderRadius: 12, paddingHorizontal: 11, paddingVertical: 8 }}><Text style={{ color: '#F0CC83', fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{pendingOffers.length === 1 ? `⏳ ${nameOf(pendingOffers[0].driver_id)} · باقي ${minutesLeft(pendingOffers[0].expires_at)} د للرد` : `⏳ بانتظار رد ${pendingOffers.length} سائقين`}</Text></View> : null}
+              {['delivered', 'settled'].includes(order.status) ? <ReceiptButton admin compact data={{ id: order.id, createdAt: order.created_at, deliveredAt: order.delivered_at, deliveryProofPath: order.delivery_proof_path, request: order.request_text, address: order.address_id ? addresses[order.address_id] ?? null : null, purchase: order.purchase_amount_minor, fee: order.delivery_fee_minor, loyaltyDiscount: order.loyalty_discount_minor, collected: cashCollected[order.id] ?? null, note: deliveryNotes[order.id] ?? null, driverName: nameOf(order.driver_id), customerName: customerLabel(order) }} /> : null}
               {needs ? <View style={{ minHeight: 42, borderRadius: 14, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.background, fontSize: 14, fontWeight: '900' }}>{order.status === 'searching' ? 'إعادة الإرسال أو إسناد سائق ←' : order.delivery_quote_set_at ? 'إرسال الطلب للسائقين ←' : 'تحديد الأجرة وإرسال ←'}</Text></View> : null}
             </Pressable>;
           })}
@@ -3465,7 +3491,6 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [, setProfileMessage] = useToastMessage();
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   // What the partner store says about each order that was placed with one (a separate query: older databases lack the columns).
-  const [receiptOpen, setReceiptOpen] = useState<string | null>(null);
   const [storeInfo, setStoreInfo] = useState<Record<string, { storeId: string; status: string | null; prep: number | null; price: number | null; reason: string | null }>>({});
   const [ordersLoading, setOrdersLoading] = useState(false);
   const ordersLoaded = useRef(false);
@@ -4029,9 +4054,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
             <Text style={{ color: c.muted, fontSize: 12, textAlign: 'right' }}>{order.delivery_quote_set_at ? `أجرة التوصيل ${numberFormatter.format(order.delivery_fee_minor)} − خصم النقاط ${numberFormatter.format(disc)} ل.س` : `استخدمت ${numberFormatter.format(order.loyalty_points_redeemed)} نقاط. الخصم بينحسب بعد ما نحدد الأجرة.`}</Text>
             {order.delivery_quote_set_at && order.purchase_amount_minor !== null ? <Text style={{ color: c.text, fontSize: 14, fontWeight: '900', textAlign: 'right' }}>المتوقع تدفعه: {numberFormatter.format(order.purchase_amount_minor + order.delivery_fee_minor - disc)} ل.س</Text> : null}
           </View>; })() : null}
-          {done && !ordersAreStale ? <Pressable onPress={() => setReceiptOpen(receiptOpen === order.id ? null : order.id)} accessibilityRole="button" accessibilityState={{ expanded: receiptOpen === order.id }} style={{ minHeight: 50, borderRadius: 15, borderWidth: 1.5, borderColor: '#3D5A45', backgroundColor: '#1F2E24', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#B7FF30', fontSize: 14.5, fontWeight: '900' }}>{receiptOpen === order.id ? 'إخفاء الفاتورة' : '🧾 شوف الفاتورة'}</Text></Pressable> : null}
-          {done && !ordersAreStale && receiptOpen === order.id ? <OrderReceipt customer data={{ id: order.id, createdAt: order.created_at, deliveredAt: order.delivered_at ?? null, deliveryProofPath: order.delivery_proof_path ?? null, request: order.request_text, address: null, purchase: order.purchase_amount_minor, fee: order.delivery_fee_minor, loyaltyDiscount: order.loyalty_discount_minor, collected: null, note: null, driverName: driverContactCache.get(order.id)?.display_name, storeName: storeInfo[order.id] ? storesData.stores?.find((store) => store.id === storeInfo[order.id].storeId)?.name : undefined }} /> : null}
-          {done && !ordersAreStale && receiptOpen !== order.id && <AdminImageStrip orderId={order.id} bucket="delivery-proofs" proofPath={order.delivery_proof_path} emptyText="ما في صورة تسليم لهذا الطلب." compact />}
+          {done && !ordersAreStale ? <ReceiptButton customer data={{ id: order.id, createdAt: order.created_at, deliveredAt: order.delivered_at ?? null, deliveryProofPath: order.delivery_proof_path ?? null, request: order.request_text, address: null, purchase: order.purchase_amount_minor, fee: order.delivery_fee_minor, loyaltyDiscount: order.loyalty_discount_minor, collected: null, note: null, driverName: driverContactCache.get(order.id)?.display_name, storeName: storeInfo[order.id] ? storesData.stores?.find((store) => store.id === storeInfo[order.id].storeId)?.name : undefined }} /> : null}
+          {done && !ordersAreStale && <AdminImageStrip orderId={order.id} bucket="delivery-proofs" proofPath={order.delivery_proof_path} emptyText="ما في صورة تسليم لهذا الطلب." compact />}
           {(['requested','quoted','searching','accepted','assigned','awaiting_approval'].includes(order.status) || (order.status === 'shopping' && order.purchase_amount_minor === null)) && <Pressable disabled={orderActionBusy === order.id || !online || ordersAreStale} onPress={() => setCancelTarget({ id: order.id, label: `طلب #${order.id.slice(0, 6)} · ${splitPickup(order.request_text).body}` })} style={[s.cancelOrder, (orderActionBusy === order.id || !online || ordersAreStale) && s.disabled]} accessibilityRole="button"><Text style={s.cancelOrderText}>{orderActionBusy === order.id ? 'عم نلغي الطلب…' : 'إلغاء الطلب'}</Text></Pressable>}
           <SupportIssueForm orderId={order.id} status={order.status} disabled={ordersAreStale} userId={userId} compactLink={done}/>
         </View>; }) : <View style={s.empty}>
