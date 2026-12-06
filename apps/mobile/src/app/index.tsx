@@ -2795,6 +2795,23 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   // Settled and cancelled orders show as one compact row; tapping opens the full card (one at a time).
   const [openFinished, setOpenFinished] = useState<string | null>(null);
   const [sheet, setSheet] = useState<AdminMobileOrder | null>(null);
+  // A partner-store order shows what the store did (answer, price, and the reason when it rejected).
+  const [sheetStore, setSheetStore] = useState<{ orderId: string; name: string; status: string | null; prep: number | null; price: number | null; reason: string | null } | null>(null);
+  const sheetOrderId = sheet?.id ?? null;
+  useEffect(() => {
+    if (!sheetOrderId || !supabase) return;
+    let active = true;
+    void (async () => {
+      let r = await supabase!.from('orders').select('store_id,store_status,store_prep_minutes,store_price_minor,store_reject_reason').eq('id', sheetOrderId).maybeSingle();
+      if (r.error) r = await supabase!.from('orders').select('store_id,store_status,store_prep_minutes').eq('id', sheetOrderId).maybeSingle() as unknown as typeof r;
+      const row = r.data;
+      if (!active) return;
+      if (!row || !row.store_id) { setSheetStore(null); return; }
+      const named = await supabase!.from('stores').select('name').eq('id', row.store_id).maybeSingle();
+      if (active) setSheetStore({ orderId: sheetOrderId, name: named.data?.name ?? 'المحل', status: row.store_status, prep: row.store_prep_minutes, price: row.store_price_minor ?? null, reason: row.store_reject_reason ?? null });
+    })();
+    return () => { active = false; };
+  }, [sheetOrderId]);
   const [fee, setFee] = useState('');
   const [reason, setReason] = useState('');
   const [mode, setMode] = useState<'all' | 'driver'>('all');
@@ -3082,6 +3099,11 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
             <View style={{ direction: 'rtl', flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{[...(pickup ? [tag('الشراء من', pickup)] : [])]}</View>
             <AdminImageStrip orderId={sheet.id} />
           </View>
+          {sheetStore && sheetStore.orderId === sheet.id ? <View style={[card, { gap: 6, borderColor: sheetStore.status === 'rejected' ? '#FF8A8A' : color.border }]}>
+            <Text style={{ color: sheetStore.status === 'rejected' ? '#FF8A8A' : color.text, fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>🏪 {sheetStore.name} · {sheetStore.status === 'rejected' ? 'رفض الطلب' : sheetStore.status === 'preparing' ? 'عم يجهّزه' : sheetStore.status === 'ready' ? 'الطلب جاهز' : sheetStore.status === 'picked' ? 'السائق استلم الطلب' : 'بانتظار رد المحل'}</Text>
+            {sheetStore.status === 'rejected' ? <Text selectable style={{ color: color.text, fontSize: 14, lineHeight: 22, textAlign: 'right', writingDirection: 'rtl' }}>السبب: {sheetStore.reason ?? 'ما انكتب سبب'}</Text> : null}
+            {sheetStore.price !== null && sheetStore.status !== 'rejected' ? <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>سعر المحل: <Text style={{ color: color.text, fontWeight: '900' }}>{numberFormatter.format(sheetStore.price)} ل.س</Text>{sheetStore.prep ? ` · تحضير ${sheetStore.prep} دقيقة` : ''}</Text> : null}
+          </View> : null}
           {delivered && <View style={[card, { borderColor: color.accent, gap: 9 }]}>
             <Text style={{ color: color.accent, fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>✅ إيصال الطلب</Text>
             <OrderReceipt admin data={{ id: sheet.id, createdAt: sheet.created_at, deliveredAt: sheet.delivered_at, deliveryProofPath: sheet.delivery_proof_path, request: sheet.request_text, address: sheet.address_id ? addresses[sheet.address_id] ?? null : null, purchase: sheet.purchase_amount_minor, fee: sheet.delivery_fee_minor, loyaltyDiscount: sheet.loyalty_discount_minor, collected: cashCollected[sheet.id] ?? null, note: deliveryNotes[sheet.id] ?? null, driverName: nameOf(sheet.driver_id), customerName: customerLabel(sheet) }} />
