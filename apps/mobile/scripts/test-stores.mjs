@@ -125,4 +125,21 @@ assert.ok(m.buildOrderBlock(withOut, { i1: 2, i2: 1 }, at(8)).text.includes('ز�
 const rows = m.mapStoreRows([{ id: 'p', name: 'م', kind: 'bakery', area: 'ا', open_hour: 1, close_hour: 2, tags: [], icon: 'storefront', tone: 'lime', paused_until: '2026-12-07T05:00:00Z', store_items: [{ id: 'z', category: 'ج', name: 'خ', unit: 'ق', description: null, emoji: '🍞', sort_order: 0, sold_out_until: '2026-12-07T02:00:00Z' }], store_offers: [] }]);
 assert.equal(rows[0].pausedUntil, '2026-12-07T05:00:00Z'); assert.equal(rows[0].items[0].soldOutUntil, '2026-12-07T02:00:00Z');
 
+// ---------- owner screens ----------
+assert.equal(m.pauseUntil('hour', at(8)), at(9).toISOString());
+assert.equal(m.pauseUntil('tomorrow', at(8)), '2026-12-07T04:00:00.000Z', 'tomorrow 07:00 Damascus = 04:00 UTC');
+assert.equal(m.pauseUntil('tomorrow', at(22)), '2026-12-08T04:00:00.000Z', '01:00 local already on Dec 7: next morning is Dec 8');
+assert.ok(Date.parse(m.pauseUntil('tomorrow', at(8))) - at(8).getTime() < 2 * 24 * 3600 * 1000, 'within the 2-day server limit');
+assert.equal(m.ownerOrderGroup({ orderId: 'a', storeStatus: 'new', status: 'searching' }), 'new');
+assert.equal(m.ownerOrderGroup({ orderId: 'a', storeStatus: null, status: 'searching' }), 'new');
+assert.equal(m.ownerOrderGroup({ orderId: 'a', storeStatus: 'preparing', status: 'accepted' }), 'preparing');
+assert.equal(m.ownerOrderGroup({ orderId: 'a', storeStatus: 'ready', status: 'assigned' }), 'ready');
+assert.equal(m.ownerOrderGroup({ orderId: 'a', storeStatus: 'picked', status: 'delivering' }), 'done');
+assert.equal(m.ownerOrderGroup({ orderId: 'a', storeStatus: 'rejected', status: 'cancelled' }), 'done');
+assert.equal(m.ownerOrderGroup({ orderId: 'a', storeStatus: 'new', status: 'cancelled' }), 'done', 'cancelled by the customer or admin');
+assert.equal(m.agoLabel(at(8, 0).toISOString(), at(8, 0)), 'هلأ'); assert.equal(m.agoLabel(at(8, 0).toISOString(), at(8, 2)), 'قبل دقيقتين');
+assert.equal(m.agoLabel(at(8, 0).toISOString(), at(8, 30)), 'قبل 30 دقيقة'); assert.equal(m.agoLabel(at(6, 0).toISOString(), at(8, 5)), 'قبل ساعتين');
+assert.equal(m.parseAmount('45000'), 45000); assert.equal(m.parseAmount('٤٥٬٠٠٠'), 45000, 'Arabic-Indic digits and separators'); assert.equal(m.parseAmount('45,000 ل.س'), 45000);
+assert.equal(m.parseAmount(''), null); assert.equal(m.parseAmount('abc'), null); assert.equal(m.parseAmount('999999999999'), null, 'over the limit');
+
 console.log('stores: all checks passed');

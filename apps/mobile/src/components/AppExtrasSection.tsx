@@ -8,6 +8,8 @@ import { FEEDBACK_MAX, feedbackErrorText, newClientKey, validateFeedback, type F
 import { copyStoreLink, openStoreListing, shareApp, submitAppFeedback } from '@/lib/app-growth-device';
 import { SUPPORT_EMAIL } from '@/lib/legal-contact';
 import { useSupportContact, whatsappUrl } from '@/lib/support-contact';
+import { supabase } from '@/lib/supabase';
+import { requestRoleRefresh } from '@/lib/role-refresh';
 
 // «التطبيق» card in every account screen: how-to guide, rate, share, and feedback.
 // direction: 'rtl' keeps the rows right-to-left even before Android's forced RTL applies.
@@ -36,6 +38,7 @@ export function AppExtrasSection({ theme, role, onShowGuide }: { theme: 'dark' |
   const showToast = useAppToast();
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
 
   const rate = async () => {
     const opened = await openStoreListing();
@@ -76,6 +79,8 @@ export function AppExtrasSection({ theme, role, onShowGuide }: { theme: 'dark' |
         <Sym ios="doc.on.doc" android="content_copy" size={14} color={p.muted} /><Text style={{ color: p.muted, fontSize: 11.5, fontWeight: '800' }}>نسخ الرابط</Text>
       </Pressable>, sharing)}
     {row('feedback', 'اقتراح أو الإبلاغ عن مشكلة', 'رسالتك بتوصل مباشرة لفريق لَبّيك', { ios: 'bubble.left.and.exclamationmark.bubble.right.fill', android: 'feedback' }, () => setFeedbackOpen(true))}
+    {role === 'customer' ? row('store', 'عندي رمز محل', 'إذا عندك رمز من الإدارة لتدير محلك على لَبّيك', { ios: 'storefront.fill', android: 'storefront' }, () => setInviteOpen(true)) : null}
+    {inviteOpen ? <StoreInviteSheet theme={theme} onClose={() => setInviteOpen(false)} /> : null}
     <FeedbackSheet visible={feedbackOpen} theme={theme} role={role} onClose={() => setFeedbackOpen(false)} />
   </View>;
 }
@@ -161,6 +166,43 @@ function FeedbackSheet({ visible, theme, role, onClose }: { visible: boolean; th
             <Text style={{ color: p.muted, fontSize: 11, lineHeight: 17, textAlign: 'center' }}>منرسل مع رسالتك نوع الحساب ونسخة التطبيق ونوع الجهاز فقط، حتى نقدر نتابعها.</Text>
           </>}
         </ScrollView>
+      </View>
+    </KeyboardAvoidingView>
+  </Modal>;
+}
+
+/** A store owner types the invite code the admin gave them; the account becomes the store's owner. */
+function StoreInviteSheet({ theme, onClose }: { theme: 'dark' | 'light'; onClose: () => void }) {
+  const p = palettes[theme];
+  const showToast = useAppToast();
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const clean = code.replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+  const submit = async () => {
+    if (busy || clean.length < 12 || !supabase) return;
+    setBusy(true); setError('');
+    const { data, error: failure } = await supabase.rpc('redeem_store_invite', { p_code: clean });
+    setBusy(false);
+    if (failure) {
+      const m = failure.message;
+      setError(m.includes('invalid, expired') ? 'الرمز غلط أو منتهي أو مستخدم من قبل. اطلب رمز جديد من الإدارة.' : m.includes('Administrator') || m.includes('Driver') ? 'هالحساب ما بيقدر يدير محل (حساب إدارة أو سائق). استخدم حساب زبون عادي.' : 'ما زبطت العملية. تأكد من الاتصال وحاول مرة ثانية.');
+      return;
+    }
+    showToast(`تم ربط حسابك بمحل ${data ?? ''}. عم نفتحلك شاشة المحل.`, 'success');
+    onClose();
+    requestRoleRefresh();
+  };
+  return <Modal transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
+      <Pressable onPress={onClose} accessibilityLabel="إغلاق" style={{ flex: 1, backgroundColor: p.overlay }} />
+      <View style={{ direction: 'rtl', width: '100%', maxWidth: 560, alignSelf: 'center', backgroundColor: p.sheet, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: p.border, paddingHorizontal: 18, paddingTop: 10, paddingBottom: 24, gap: 12 }}>
+        <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: p.border, marginBottom: 4 }} />
+        <Text style={{ color: p.text, fontSize: 19, fontWeight: '900', textAlign: 'right' }}>رمز المحل</Text>
+        <Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'right' }}>اكتب الرمز اللي أعطتك إياه الإدارة (12 خانة). بعدها بتشوف طلبات محلك وبتدير القائمة من نفس الحساب.</Text>
+        <TextInput value={clean} onChangeText={(v) => { setCode(v.slice(0, 20)); setError(''); }} autoCapitalize="characters" autoCorrect={false} placeholder="XXXXXXXXXXXX" placeholderTextColor={p.muted} accessibilityLabel="رمز المحل" style={{ color: p.text, backgroundColor: p.field, borderColor: error ? p.danger : p.border, borderWidth: 1, borderRadius: 16, paddingHorizontal: 16, minHeight: 58, textAlign: 'left', writingDirection: 'ltr', fontSize: 22, fontWeight: '900', letterSpacing: 2 }} />
+        {error ? <Text accessibilityRole="alert" style={{ color: p.danger, fontSize: 13, lineHeight: 20, textAlign: 'right' }}>{error}</Text> : null}
+        <Pressable disabled={busy || clean.length < 12} onPress={() => void submit()} accessibilityRole="button" style={{ minHeight: 54, borderRadius: 16, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center', opacity: busy || clean.length < 12 ? 0.45 : 1 }}>{busy ? <ActivityIndicator color={INK} /> : <Text style={{ color: INK, fontSize: 15.5, fontWeight: '900' }}>ربط الحساب بالمحل</Text>}</Pressable>
       </View>
     </KeyboardAvoidingView>
   </Modal>;

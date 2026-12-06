@@ -1,0 +1,302 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Alert, AppState, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Switch, TextInput, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { SymbolView, type AndroidSymbol } from 'expo-symbols';
+import type { Database } from '@labbayk/shared/database.types';
+import { AppText as Text } from '@/components/AppText';
+import { useAppToast } from '@/components/Toast';
+import { supabase } from '@/lib/supabase';
+import { agoLabel, formatHour, groupItems, hoursLabel, isPaused, isSoldOut, kindLabel, ownerOrderGroup, parseAmount, pauseEndLabel, pauseUntil, type StoreItem, type StoreKind } from '@/lib/stores';
+
+// The restaurant-owner app: three tabs (الطلبات / القائمة / المحل). The owner answers new orders with a
+// preparation time, types the purchase total when the order is ready, sees the driver's name and phone once one
+// is assigned, can stop receiving orders for a while and mark items as sold out for the day.
+// The owner never sees the customer's address or phone: orders come from the store_list_orders function.
+
+type Theme = 'dark' | 'light';
+type Palette = { bg: string; surface: string; raised: string; border: string; text: string; muted: string; accent: string; onAccent: string; danger: string; dangerBg: string; goldBg: string; goldFg: string; okBg: string; okFg: string; scrim: string; sheet: string };
+const palettes: Record<Theme, Palette> = {
+  dark: { bg: '#0B1411', surface: '#142119', raised: '#1B2C21', border: '#2C4034', text: '#F3F7F3', muted: '#A9B9B0', accent: '#B7FF30', onAccent: '#0B1411', danger: '#FF8A8A', dangerBg: '#2A1C1D', goldBg: '#3A2D18', goldFg: '#F0CC83', okBg: '#16301F', okFg: '#7FE3A8', scrim: 'rgba(5,12,8,0.72)', sheet: '#142119' },
+  light: { bg: '#F4F8F1', surface: '#FFFFFF', raised: '#EFF5E8', border: '#DCE4D8', text: '#20241F', muted: '#5D645B', accent: '#287A55', onAccent: '#FFFFFF', danger: '#B42318', dangerBg: '#FBE9E7', goldBg: '#FFF1D6', goldFg: '#8A5A00', okBg: '#E3F4EA', okFg: '#1D6B45', scrim: 'rgba(20,30,24,0.45)', sheet: '#FFFFFF' },
+};
+const rtl = { direction: 'rtl' } as const;
+const money = new Intl.NumberFormat('en-US');
+
+type OStore = { id: string; name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; paused_until: string | null };
+type OItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; sold_out_until: string | null };
+type OOrder = Database['public']['Functions']['store_list_orders']['Returns'][number];
+type Sheet = { kind: 'accept' | 'reject' | 'ready'; order: OOrder } | null;
+
+const PREP_OPTIONS = [10, 20, 30, 45];
+const REJECT_REASONS = ['خلص صنف من الطلب', 'المحل مشغول هلأ', 'المحل رح يسكّر', 'ما بنقدر نجهّز هالطلب'];
+
+function Sym({ name, size = 18, color }: { name: AndroidSymbol; size?: number; color: string }) {
+  return <SymbolView name={{ ios: 'circle', android: name, web: name }} tintColor={color} size={size} />;
+}
+function ask(title: string, message: string, label: string): Promise<boolean> {
+  if (Platform.OS === 'web') return Promise.resolve(typeof window !== 'undefined' ? window.confirm(`${title}\n\n${message}`) : true);
+  return new Promise((resolve) => Alert.alert(title, message, [{ text: 'رجوع', style: 'cancel', onPress: () => resolve(false) }, { text: label, onPress: () => resolve(true) }], { cancelable: true, onDismiss: () => resolve(false) }));
+}
+const errorText = (message: string) =>
+  message.includes('already answered') ? 'تم الرد على هالطلب من قبل.' : message.includes('closed') ? 'هالطلب انتهى أو انلغى.' : message.includes('not being prepared') ? 'لازم تقبل الطلب أول.'
+    : message.includes('Purchase already recorded') ? 'سعر هالطلب مسجّل من قبل.' : message.includes('Invalid price') ? 'اكتب مبلغ صحيح.' : message.includes('Preparation time') ? 'اختار وقت التجهيز.'
+      : message.includes('not ready') ? 'الطلب لسا مو جاهز.' : message.includes('Invalid pause') ? 'مدة غير صحيحة.' : 'ما زبطت العملية. تأكد من الاتصال وحاول مرة ثانية.';
+
+function Sheet_({ p, title, onClose, children }: { p: Palette; title: string; onClose: () => void; children: ReactNode }) {
+  return <Modal transparent animationType="slide" onRequestClose={onClose}>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: p.scrim }}>
+      <Pressable onPress={onClose} accessibilityLabel="إغلاق" style={{ flex: 1 }} />
+      <View style={{ ...rtl, maxHeight: '90%', backgroundColor: p.sheet, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: p.border, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 22 }}>
+        <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: p.border, marginBottom: 12 }} />
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14, paddingBottom: 8 }}><Text style={{ color: p.text, fontSize: 19, fontWeight: '900', textAlign: 'right' }}>{title}</Text>{children}</ScrollView>
+      </View>
+    </KeyboardAvoidingView>
+  </Modal>;
+}
+function Btn({ p, label, onPress, tone = 'primary', disabled, busy, flex }: { p: Palette; label: string; onPress: () => void; tone?: 'primary' | 'quiet' | 'danger'; disabled?: boolean; busy?: boolean; flex?: boolean }) {
+  const bg = tone === 'primary' ? p.accent : tone === 'danger' ? p.dangerBg : p.raised; const fg = tone === 'primary' ? p.onAccent : tone === 'danger' ? p.danger : p.text;
+  return <Pressable disabled={disabled || busy} onPress={onPress} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!(disabled || busy), busy: !!busy }}
+    style={{ flex: flex ? 1 : undefined, minHeight: 50, borderRadius: 16, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: bg, borderWidth: tone === 'primary' ? 0 : 1, borderColor: tone === 'danger' ? p.danger : p.border, opacity: disabled || busy ? 0.45 : 1 }}>
+    {busy ? <ActivityIndicator color={fg} /> : <Text style={{ color: fg, fontSize: 15, fontWeight: '900' }}>{label}</Text>}
+  </Pressable>;
+}
+function Chip({ p, label, on, onPress }: { p: Palette; label: string; on: boolean; onPress: () => void }) {
+  return <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ paddingHorizontal: 16, minHeight: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? p.accent : p.raised, borderWidth: 1, borderColor: on ? p.accent : p.border }}>
+    <Text style={{ color: on ? p.onAccent : p.text, fontSize: 14, fontWeight: '800' }}>{label}</Text></Pressable>;
+}
+
+async function loadAll(): Promise<{ stores: OStore[]; items: OItem[]; orders: OOrder[] } | null> {
+  if (!supabase) return null;
+  const [s, i, o] = await Promise.all([
+    supabase.from('stores').select('id,name,kind,area,open_hour,close_hour,paused_until').order('created_at'),
+    supabase.from('store_items').select('id,store_id,category,name,unit,description,emoji,sort_order,sold_out_until').order('sort_order').order('created_at'),
+    supabase.rpc('store_list_orders'),
+  ]);
+  if (s.error || i.error || o.error) return null;
+  return { stores: s.data as unknown as OStore[], items: i.data as unknown as OItem[], orders: o.data ?? [] };
+}
+
+export function StoreOwnerWorkspace({ theme, onToggleTheme, onSignOut }: { userId: string; theme: Theme; onToggleTheme: () => void; onSignOut: () => void }) {
+  const p = palettes[theme];
+  const toast = useAppToast();
+  const [tab, setTab] = useState<'orders' | 'menu' | 'store'>('orders');
+  const [data, setData] = useState<{ stores: OStore[]; items: OItem[]; orders: OOrder[] } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [storeId, setStoreId] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<Sheet>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [now, setNow] = useState(() => new Date());
+  const seenNew = useRef<Set<string> | null>(null);
+
+  const refresh = useCallback(async () => {
+    const next = await loadAll();
+    if (!next) { setFailed(true); return; }
+    setFailed(false); setData(next); setNow(new Date());
+    // A toast for every order that arrived since the last look (not for the ones that were already there).
+    const fresh = next.orders.filter((order) => ownerOrderGroup({ orderId: order.order_id, storeStatus: order.store_status, status: order.status }) === 'new').map((order) => order.order_id);
+    const known = seenNew.current;
+    if (known) { const added = fresh.filter((id) => !known.has(id)); if (added.length) toast(added.length === 1 ? '🔔 وصلك طلب جديد' : `🔔 وصلك ${added.length} طلبات جديدة`); }
+    seenNew.current = new Set(fresh);
+  }, [toast]);
+  useEffect(() => { void Promise.resolve().then(refresh); }, [refresh]);
+  useEffect(() => {
+    const timer = setInterval(() => { if (AppState.currentState === 'active') void refresh(); }, 15000);
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') void refresh(); });
+    return () => { clearInterval(timer); sub.remove(); };
+  }, [refresh]);
+
+  const store = useMemo(() => data?.stores.find((s) => s.id === storeId) ?? data?.stores[0] ?? null, [data, storeId]);
+  const orders = useMemo(() => (data?.orders ?? []).filter((o) => !store || o.store_id === store.id), [data, store]);
+  const items = useMemo(() => (data?.items ?? []).filter((i) => !store || i.store_id === store.id), [data, store]);
+  const newCount = orders.filter((o) => ownerOrderGroup({ orderId: o.order_id, storeStatus: o.store_status, status: o.status }) === 'new').length;
+  const pausedNow = store ? isPaused({ pausedUntil: store.paused_until }, now) : false;
+
+  const run = async (key: string, action: () => PromiseLike<{ error: { message: string } | null }>, okMessage?: string) => {
+    if (busy) return false;
+    setBusy(key);
+    const { error } = await action();
+    setBusy(null);
+    if (error) { toast(errorText(error.message)); void refresh(); return false; }
+    if (okMessage) toast(okMessage);
+    await refresh();
+    return true;
+  };
+
+  const header = <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, paddingTop: 10, paddingBottom: 12 }}>
+    <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Sym name="storefront" size={24} color={p.accent} /></View>
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Text numberOfLines={1} style={{ color: p.text, fontSize: 18, fontWeight: '900', textAlign: 'right' }}>{store?.name ?? 'محلّي'}</Text>
+      <Text style={{ color: pausedNowColor(p, pausedNow), fontSize: 12, fontWeight: '800', textAlign: 'right' }}>{!store ? 'صاحب محل' : pausedNow ? `⏸️ موقّف الطلبات ${pauseEndLabel(store.paused_until, now)}` : '🟢 عم يستقبل طلبات'}</Text>
+    </View>
+    <Pressable onPress={onToggleTheme} accessibilityRole="button" accessibilityLabel="تبديل المظهر" style={{ width: 42, height: 42, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Sym name={theme === 'dark' ? 'light_mode' : 'dark_mode'} size={20} color={p.text} /></Pressable>
+  </View>;
+
+  let body: ReactNode;
+  if (!data) {
+    body = <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 30 }}>
+      {failed ? <><Text style={{ color: p.text, fontSize: 16, fontWeight: '900', textAlign: 'center' }}>ما قدرنا نحمّل بيانات المحل</Text><Text style={{ color: p.muted, fontSize: 13, textAlign: 'center' }}>تأكد من الاتصال وحاول مرة ثانية.</Text><Btn p={p} label="إعادة المحاولة" onPress={() => void refresh()} /></> : <ActivityIndicator color={p.accent} />}
+    </View>;
+  } else if (!store) {
+    body = <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 30 }}>
+      <Text style={{ color: p.text, fontSize: 16, fontWeight: '900', textAlign: 'center' }}>ما في محل مرتبط بحسابك</Text>
+      <Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'center' }}>إذا الإدارة فكّت ارتباطك بالمحل، تواصل معهم.</Text>
+      <Btn p={p} label="تسجيل الخروج" tone="quiet" onPress={onSignOut} />
+    </View>;
+  } else {
+    body = <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void refresh().finally(() => setRefreshing(false)); }} tintColor={p.accent} />} contentContainerStyle={{ ...rtl, paddingHorizontal: 18, paddingBottom: 24, gap: 12 }}>
+      {data.stores.length > 1 ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, flexDirection: 'row' }}>{data.stores.map((s) => <Chip key={s.id} p={p} label={s.name} on={s.id === store.id} onPress={() => setStoreId(s.id)} />)}</ScrollView> : null}
+      {failed ? <View style={{ padding: 10, borderRadius: 14, backgroundColor: p.goldBg }}><Text style={{ color: p.goldFg, fontSize: 12.5, textAlign: 'right' }}>ما في اتصال: عم نعرض آخر نسخة، وفيك تسحب لتحديثها.</Text></View> : null}
+      {tab === 'orders' ? <OrdersTab p={p} orders={orders} now={now} busy={busy} paused={pausedNow} onSheet={setSheet}
+        onPicked={(order) => void run(`pick-${order.order_id}`, () => supabase!.rpc('store_mark_order_picked', { p_order_id: order.order_id }), 'تمام، سجّلنا إنو السائق استلم الطلب')} />
+        : tab === 'menu' ? <MenuTab p={p} items={items} now={now} busy={busy} onToggle={(item, available) => void run(`item-${item.id}`, () => supabase!.rpc('store_set_item_available', { p_item_id: item.id, p_available: available }), available ? `${item.name} رجع متوفر` : `${item.name} خلص لليوم`)} />
+          : <StoreTab p={p} store={store} now={now} busy={busy} paused={pausedNow} onSignOut={onSignOut}
+            onPause={(kind) => void run('pause', () => supabase!.rpc('store_set_paused', { p_store_id: store.id, p_until: pauseUntil(kind) }), 'وقّفنا استقبال الطلبات. الزباين بيشوفوا المحل معلّق')}
+            onResume={() => void run('pause', () => supabase!.rpc('store_set_paused', { p_store_id: store.id, p_until: null }), 'رجع المحل يستقبل طلبات')} />}
+    </ScrollView>;
+  }
+
+  const tabs: { key: 'orders' | 'menu' | 'store'; label: string; icon: AndroidSymbol; badge?: number }[] = [
+    { key: 'orders', label: 'الطلبات', icon: 'receipt_long', badge: newCount }, { key: 'menu', label: 'القائمة', icon: 'restaurant_menu' }, { key: 'store', label: 'المحل', icon: 'storefront' },
+  ];
+  return <SafeAreaView style={{ flex: 1, backgroundColor: p.bg }}>
+    {header}
+    <View style={{ flex: 1 }}>{body}</View>
+    <View style={{ ...rtl, flexDirection: 'row', borderTopWidth: 1, borderTopColor: p.border, backgroundColor: p.surface, paddingTop: 6, paddingBottom: 6 }}>
+      {tabs.map((t) => { const on = tab === t.key; return <Pressable key={t.key} onPress={() => setTab(t.key)} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={t.badge ? `${t.label}، ${t.badge} جديد` : t.label} style={{ flex: 1, alignItems: 'center', gap: 2, minHeight: 54, justifyContent: 'center' }}>
+        <View><Sym name={t.icon} size={24} color={on ? p.accent : p.muted} />{t.badge ? <View style={{ position: 'absolute', top: -6, right: -10, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: p.danger, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 }}><Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>{t.badge}</Text></View> : null}</View>
+        <Text style={{ color: on ? p.accent : p.muted, fontSize: 11.5, fontWeight: '800' }}>{t.label}</Text>
+      </Pressable>; })}
+    </View>
+    {sheet?.kind === 'accept' ? <AcceptSheet p={p} order={sheet.order} busy={busy === `resp-${sheet.order.order_id}`} onClose={() => setSheet(null)}
+      onAccept={(minutes) => void run(`resp-${sheet.order.order_id}`, () => supabase!.rpc('store_respond_order', { p_order_id: sheet.order.order_id, p_accept: true, p_prep_minutes: minutes }), `قبلنا الطلب · جاهز بعد ${minutes} دقيقة`).then((ok) => { if (ok) setSheet(null); })} /> : null}
+    {sheet?.kind === 'reject' ? <RejectSheet p={p} order={sheet.order} busy={busy === `resp-${sheet.order.order_id}`} onClose={() => setSheet(null)}
+      onReject={(reason) => void run(`resp-${sheet.order.order_id}`, () => supabase!.rpc('store_respond_order', { p_order_id: sheet.order.order_id, p_accept: false, p_reason: reason }), 'رفضنا الطلب وبلّغنا الإدارة').then((ok) => { if (ok) setSheet(null); })} /> : null}
+    {sheet?.kind === 'ready' ? <PriceSheet p={p} order={sheet.order} busy={busy === `ready-${sheet.order.order_id}`} onClose={() => setSheet(null)}
+      onReady={async (price) => { if (await ask('تأكيد المبلغ', `مجموع المشتريات ${money.format(price)} ل.س. ما بتقدر تعدّله بعدين.`, 'تأكيد')) void run(`ready-${sheet.order.order_id}`, () => supabase!.rpc('store_mark_order_ready', { p_order_id: sheet.order.order_id, p_price_minor: price }), 'الطلب جاهز وبلّغنا السائق والزبون').then((ok) => { if (ok) setSheet(null); }); }} /> : null}
+  </SafeAreaView>;
+}
+const pausedNowColor = (p: Palette, paused: boolean) => (paused ? p.goldFg : p.okFg);
+
+// ---------------------------------------------------------------- orders
+function OrdersTab({ p, orders, now, busy, paused, onSheet, onPicked }: { p: Palette; orders: OOrder[]; now: Date; busy: string | null; paused: boolean; onSheet: (s: Sheet) => void; onPicked: (o: OOrder) => void }) {
+  const groupOf = (o: OOrder) => ownerOrderGroup({ orderId: o.order_id, storeStatus: o.store_status, status: o.status });
+  const sections: { key: 'new' | 'preparing' | 'ready' | 'done'; title: string }[] = [{ key: 'new', title: 'طلبات جديدة' }, { key: 'preparing', title: 'عم نجهّزها' }, { key: 'ready', title: 'جاهزة' }, { key: 'done', title: 'انتهت' }];
+  if (!orders.length) return <View style={{ alignItems: 'center', gap: 8, paddingVertical: 50 }}>
+    <Text style={{ fontSize: 44 }}>🍽️</Text><Text style={{ color: p.text, fontSize: 16, fontWeight: '900' }}>ما في طلبات هلأ</Text>
+    <Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'center' }}>{paused ? 'استقبال الطلبات موقّف. فعّله من تبويب «المحل».' : 'أول ما يطلب حدا، رح يوصلك إشعار وبيظهر الطلب هون.'}</Text></View>;
+  return <>{sections.map((section) => {
+    const list = orders.filter((o) => groupOf(o) === section.key).slice(0, section.key === 'done' ? 12 : 50);
+    if (!list.length) return null;
+    return <View key={section.key} style={{ gap: 10 }}>
+      <Text style={{ color: p.muted, fontSize: 13, fontWeight: '900', textAlign: 'right', marginTop: 6 }}>{section.title} · {list.length}</Text>
+      {list.map((order) => <OrderCard key={order.order_id} p={p} order={order} group={section.key} now={now} busy={busy} onSheet={onSheet} onPicked={onPicked} />)}
+    </View>;
+  })}</>;
+}
+
+function OrderCard({ p, order, group, now, busy, onSheet, onPicked }: { p: Palette; order: OOrder; group: 'new' | 'preparing' | 'ready' | 'done'; now: Date; busy: string | null; onSheet: (s: Sheet) => void; onPicked: (o: OOrder) => void }) {
+  const num = `#${order.order_id.slice(0, 6)}`;
+  const cancelled = order.status === 'cancelled'; const rejected = order.store_status === 'rejected';
+  const lines = order.request_text.replace(/^الشراء من: .*\n/, '').trim();
+  const accent = group === 'new' ? p.accent : p.border;
+  return <View style={{ ...rtl, backgroundColor: p.surface, borderRadius: 22, borderWidth: group === 'new' ? 2 : 1, borderColor: accent, padding: 14, gap: 12, opacity: group === 'done' ? 0.8 : 1 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ paddingHorizontal: 11, height: 30, borderRadius: 11, backgroundColor: p.raised, justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 15, fontWeight: '900' }}>{num}</Text></View>
+        <Text style={{ color: p.muted, fontSize: 12 }}>{agoLabel(order.created_at, now)}</Text>
+      </View>
+      <StatusBadge p={p} group={group} order={order} cancelled={cancelled} rejected={rejected} />
+    </View>
+    <View style={{ backgroundColor: p.raised, borderRadius: 16, padding: 12 }}><Text selectable style={{ color: p.text, fontSize: 15, lineHeight: 25, textAlign: 'right' }}>{lines || order.request_text}</Text></View>
+    {order.price_minor !== null ? <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><Text style={{ color: p.muted, fontSize: 13 }}>مجموع المشتريات</Text><Text style={{ color: p.text, fontSize: 16, fontWeight: '900' }}>{money.format(order.price_minor)} ل.س</Text></View> : null}
+    {order.driver_name && !cancelled ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 11, borderRadius: 16, backgroundColor: p.okBg }}>
+      <Text style={{ fontSize: 22 }}>🛵</Text>
+      <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: p.okFg, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>السائق</Text><Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{order.driver_name}</Text>{order.driver_phone ? <Text style={{ color: p.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'ltr' }}>{order.driver_phone}</Text> : null}</View>
+      {order.driver_phone ? <Pressable onPress={() => void Linking.openURL(`tel:${order.driver_phone}`)} accessibilityRole="button" accessibilityLabel={`اتصال بالسائق ${order.driver_name}`} style={{ width: 46, height: 46, borderRadius: 16, backgroundColor: p.accent, alignItems: 'center', justifyContent: 'center' }}><Sym name="call" size={22} color={p.onAccent} /></Pressable> : null}
+    </View> : group !== 'done' && group !== 'new' ? <Text style={{ color: p.muted, fontSize: 12.5, textAlign: 'right' }}>لسا ما انحدد سائق. رح تشوف اسمه ورقمه هون أول ما يقبل.</Text> : null}
+    {group === 'new' ? <View style={{ flexDirection: 'row', gap: 10 }}>
+      <Btn p={p} flex label="قبول" onPress={() => onSheet({ kind: 'accept', order })} />
+      <Btn p={p} flex tone="danger" label="رفض" onPress={() => onSheet({ kind: 'reject', order })} />
+    </View> : null}
+    {group === 'preparing' ? <Btn p={p} label="الطلب جاهز" onPress={() => onSheet({ kind: 'ready', order })} /> : null}
+    {group === 'ready' ? <Btn p={p} tone="quiet" label="السائق استلم الطلب" busy={busy === `pick-${order.order_id}`} onPress={() => onPicked(order)} /> : null}
+  </View>;
+}
+function StatusBadge({ p, group, order, cancelled, rejected }: { p: Palette; group: string; order: OOrder; cancelled: boolean; rejected: boolean }) {
+  const [text, bg, fg] = cancelled ? ['ملغي', p.dangerBg, p.danger] : rejected ? ['مرفوض', p.dangerBg, p.danger] : group === 'new' ? ['جديد', p.accent, p.onAccent] : group === 'preparing' ? [`عم يتجهّز${order.prep_minutes ? ` · ${order.prep_minutes} د` : ''}`, p.goldBg, p.goldFg] : group === 'ready' ? ['جاهز', p.okBg, p.okFg] : ['خلص', p.raised, p.muted];
+  return <View style={{ paddingHorizontal: 11, height: 28, borderRadius: 14, backgroundColor: bg, justifyContent: 'center' }}><Text style={{ color: fg, fontSize: 12.5, fontWeight: '900' }}>{text}</Text></View>;
+}
+
+function AcceptSheet({ p, order, busy, onClose, onAccept }: { p: Palette; order: OOrder; busy: boolean; onClose: () => void; onAccept: (minutes: number) => void }) {
+  const [minutes, setMinutes] = useState(20);
+  return <Sheet_ p={p} title={`قبول الطلب #${order.order_id.slice(0, 6)}`} onClose={onClose}>
+    <Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'right' }}>بعد قد إيش بيكون الطلب جاهز؟ بنبلّغ الزبون والسائق.</Text>
+    <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{PREP_OPTIONS.map((m) => <Chip key={m} p={p} label={`${m} دقيقة`} on={minutes === m} onPress={() => setMinutes(m)} />)}</View>
+    <Btn p={p} label={`قبول · جاهز بعد ${minutes} دقيقة`} busy={busy} onPress={() => onAccept(minutes)} />
+  </Sheet_>;
+}
+function RejectSheet({ p, order, busy, onClose, onReject }: { p: Palette; order: OOrder; busy: boolean; onClose: () => void; onReject: (reason: string) => void }) {
+  const [reason, setReason] = useState(REJECT_REASONS[0]); const [custom, setCustom] = useState('');
+  const text = (custom.trim() || reason).slice(0, 200);
+  return <Sheet_ p={p} title={`رفض الطلب #${order.order_id.slice(0, 6)}`} onClose={onClose}>
+    <Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'right' }}>شو السبب؟ الإدارة رح تتواصل مع الزبون.</Text>
+    <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{REJECT_REASONS.map((r) => <Chip key={r} p={p} label={r} on={!custom.trim() && reason === r} onPress={() => { setReason(r); setCustom(''); }} />)}</View>
+    <TextInput value={custom} onChangeText={(v) => setCustom(v.slice(0, 200))} placeholder="سبب ثاني (اختياري)" placeholderTextColor={p.muted} accessibilityLabel="سبب الرفض" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, minHeight: 50, textAlign: 'right', writingDirection: 'rtl', fontSize: 15 }} />
+    <Btn p={p} tone="danger" label="رفض الطلب" busy={busy} onPress={() => onReject(text)} />
+  </Sheet_>;
+}
+function PriceSheet({ p, order, busy, onClose, onReady }: { p: Palette; order: OOrder; busy: boolean; onClose: () => void; onReady: (price: number) => void }) {
+  const [text, setText] = useState('');
+  const price = parseAmount(text);
+  return <Sheet_ p={p} title={`الطلب #${order.order_id.slice(0, 6)} جاهز`} onClose={onClose}>
+    <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>كم مجموع المشتريات؟</Text>
+    <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>سعر الأصناف بس، بدون أجرة التوصيل. السائق بيدفعه للمحل والزبون بيدفعه مع أجرة التوصيل.</Text>
+    <TextInput value={text} onChangeText={(v) => setText(v.replace(/[^0-9٠-٩]/g, '').slice(0, 9))} keyboardType="number-pad" autoFocus placeholder="مثال: 45000" placeholderTextColor={p.muted} accessibilityLabel="مجموع المشتريات" style={{ color: p.accent, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 16, paddingHorizontal: 16, minHeight: 62, textAlign: 'left', writingDirection: 'ltr', fontSize: 26, fontWeight: '900' }} />
+    {price !== null ? <Text style={{ color: p.muted, fontSize: 13, textAlign: 'right' }}>{money.format(price)} ل.س</Text> : null}
+    <Btn p={p} label="تأكيد: الطلب جاهز" disabled={price === null} busy={busy} onPress={() => { if (price !== null) onReady(price); }} />
+  </Sheet_>;
+}
+
+// ---------------------------------------------------------------- menu
+function MenuTab({ p, items, now, busy, onToggle }: { p: Palette; items: OItem[]; now: Date; busy: string | null; onToggle: (item: OItem, available: boolean) => void }) {
+  const asStoreItems: (StoreItem & { raw: OItem })[] = items.map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until, raw: i }));
+  const groups = groupItems(asStoreItems) as { category: string; items: (StoreItem & { raw: OItem })[] }[];
+  const outCount = asStoreItems.filter((i) => isSoldOut(i, now)).length;
+  if (!items.length) return <View style={{ alignItems: 'center', gap: 8, paddingVertical: 50 }}><Text style={{ fontSize: 44 }}>🍽️</Text><Text style={{ color: p.text, fontSize: 16, fontWeight: '900' }}>القائمة فاضية</Text><Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'center' }}>الإدارة بتضيف أصناف المحل. تواصل معهم إذا بدك تعدّل القائمة.</Text></View>;
+  return <>
+    <View style={{ padding: 12, borderRadius: 16, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border }}><Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>اطفي الصنف إذا خلص. بيختفي عند الزباين وبيرجع لحاله الساعة 5 الصبح.{outCount ? `\nخالص حالياً: ${outCount}` : ''}</Text></View>
+    {groups.map((group) => <View key={group.category} style={{ gap: 2 }}>
+      <Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right', marginTop: 8, marginBottom: 4 }}>{group.category}</Text>
+      <View style={{ backgroundColor: p.surface, borderRadius: 18, borderWidth: 1, borderColor: p.border, overflow: 'hidden' }}>
+        {group.items.map((item, index) => { const out = isSoldOut(item, now);
+          return <View key={item.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 11, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
+            <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', opacity: out ? 0.45 : 1 }}><Text style={{ fontSize: 25 }}>{item.emoji}</Text></View>
+            <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: out ? p.muted : p.text, fontSize: 15, fontWeight: '800', textAlign: 'right' }}>{item.name}</Text><Text style={{ color: out ? p.danger : p.muted, fontSize: 12, fontWeight: out ? '800' : '400', textAlign: 'right' }}>{out ? 'خلص لليوم' : item.unit}</Text></View>
+            <Switch value={!out} disabled={busy === `item-${item.id}`} onValueChange={(next) => onToggle(item.raw, next)} accessibilityLabel={`${item.name}: ${out ? 'خالص' : 'متوفر'}`} trackColor={{ true: p.accent, false: p.border }} />
+          </View>; })}
+      </View>
+    </View>)}
+  </>;
+}
+
+// ---------------------------------------------------------------- the store
+function StoreTab({ p, store, now, busy, paused, onPause, onResume, onSignOut }: { p: Palette; store: OStore; now: Date; busy: string | null; paused: boolean; onPause: (kind: 'hour' | 'tomorrow') => void; onResume: () => void; onSignOut: () => void }) {
+  const confirmPause = async (kind: 'hour' | 'tomorrow') => { if (await ask('توقيف استقبال الطلبات؟', kind === 'hour' ? 'المحل رح يظهر معلّق عند الزباين لمدة ساعة.' : 'المحل رح يظهر معلّق عند الزباين لبكرا الصبح.', 'توقيف')) onPause(kind); };
+  return <>
+    <View style={{ backgroundColor: paused ? p.goldBg : p.surface, borderRadius: 22, borderWidth: 1, borderColor: paused ? p.goldFg : p.border, padding: 16, gap: 12 }}>
+      <Text style={{ color: paused ? p.goldFg : p.text, fontSize: 17, fontWeight: '900', textAlign: 'right' }}>{paused ? `⏸️ استقبال الطلبات موقّف ${pauseEndLabel(store.paused_until, now)}` : '🟢 عم نستقبل طلبات'}</Text>
+      <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{paused ? 'الزباين بيشوفوا المحل «معلّق» وما بيقدروا يطلبوا. الطلبات اللي وصلت قبل بتضل معك.' : 'إذا المحل مزدحم أو بدك ترتاح، وقّف الطلبات. بيظهر معلّق عند الزباين فوراً.'}</Text>
+      {paused ? <Btn p={p} label="رجّع استقبال الطلبات" busy={busy === 'pause'} onPress={onResume} />
+        : <View style={{ flexDirection: 'row', gap: 10 }}><Btn p={p} flex tone="quiet" label="وقّف ساعة" busy={busy === 'pause'} onPress={() => void confirmPause('hour')} /><Btn p={p} flex tone="quiet" label="وقّف لبكرا الصبح" busy={busy === 'pause'} onPress={() => void confirmPause('tomorrow')} /></View>}
+    </View>
+    <View style={{ backgroundColor: p.surface, borderRadius: 22, borderWidth: 1, borderColor: p.border, paddingHorizontal: 16 }}>
+      {[['🏪', 'المحل', `${store.name} · ${kindLabel(store.kind)}`], ['📍', 'الموقع', store.area], ['🕐', 'ساعات العمل', hoursLabel({ openHour: store.open_hour, closeHour: store.close_hour }) + (store.open_hour === store.close_hour ? '' : ` (${formatHour(store.open_hour)} → ${formatHour(store.close_hour)})`)]].map(([icon, title, text], index) => <View key={title} style={{ ...rtl, flexDirection: 'row', gap: 12, paddingVertical: 13, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
+        <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 19 }}>{icon}</Text></View>
+        <View style={{ flex: 1 }}><Text style={{ color: p.muted, fontSize: 11.5, textAlign: 'right' }}>{title}</Text><Text style={{ color: p.text, fontSize: 14, fontWeight: '800', textAlign: 'right' }}>{text}</Text></View>
+      </View>)}
+    </View>
+    <Text style={{ color: p.muted, fontSize: 12, lineHeight: 20, textAlign: 'right' }}>لتعديل الاسم أو ساعات العمل أو الأصناف، تواصل مع الإدارة.</Text>
+    <Btn p={p} tone="quiet" label="تسجيل الخروج" onPress={onSignOut} />
+  </>;
+}

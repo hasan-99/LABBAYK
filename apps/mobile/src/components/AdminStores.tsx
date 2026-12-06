@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ComponentType, type ReactNode } 
 import * as ImagePicker from 'expo-image-picker';
 import { Image } from 'expo-image';
 import { shrinkPhoto } from '@/lib/image-compress';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Switch, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Share, Switch, TextInput, View } from 'react-native';
 import { SymbolView, type AndroidSymbol } from 'expo-symbols';
 import { AppText as Text } from '@/components/AppText';
 import { useAppToast } from '@/components/Toast';
@@ -23,6 +23,7 @@ const palettes: Record<'dark' | 'light', Palette> = {
 type AStore = { id: string; name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logo_path: string | null; visible: boolean; sort_order: number };
 type AItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number };
 type AOffer = { id: string; store_id: string; item_id: string; need: number; reward: string; emoji: string; ends_at: string | null; active: boolean };
+type AOwner = { store_id: string; user_id: string; name: string };
 type Write = PromiseLike<{ error: { message: string } | null }>;
 
 const DURATIONS: { key: string; label: string; days: number | null }[] = [
@@ -52,7 +53,16 @@ async function fetchAll() {
     supabase.from('store_offers').select('id,store_id,item_id,need,reward,emoji,ends_at,active').order('created_at', { ascending: false }),
   ]);
   if (s.error || i.error || o.error) return null;
-  return { stores: s.data as unknown as AStore[], items: i.data as unknown as AItem[], offers: o.data as unknown as AOffer[] };
+  // Owners: older databases lack the table, then every store simply shows without an owner section.
+  const ow = await supabase.from('store_owners').select('store_id,user_id');
+  const ownerRows = ow.error ? null : (ow.data ?? []);
+  let owners: AOwner[] = [];
+  if (ownerRows?.length) {
+    const names = await supabase.from('profiles').select('id,display_name').in('id', ownerRows.map((r) => r.user_id));
+    const byId = new Map((names.data ?? []).map((r) => [r.id, r.display_name as string | null]));
+    owners = ownerRows.map((r) => ({ store_id: r.store_id, user_id: r.user_id, name: byId.get(r.user_id)?.trim() || 'صاحب المحل' }));
+  }
+  return { stores: s.data as unknown as AStore[], items: i.data as unknown as AItem[], offers: o.data as unknown as AOffer[], owners, ownersSupported: !!ownerRows };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -84,7 +94,7 @@ type Sheet = { kind: 'item'; id: string | null } | { kind: 'offer'; id: string |
 export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'light'; Shell: ComponentType<ShellProps>; onBack: () => void }) {
   const p = palettes[theme];
   const toast = useAppToast();
-  const [data, setData] = useState<{ stores: AStore[]; items: AItem[]; offers: AOffer[] } | null>(null);
+  const [data, setData] = useState<{ stores: AStore[]; items: AItem[]; offers: AOffer[]; owners: AOwner[]; ownersSupported: boolean } | null>(null);
   const [failed, setFailed] = useState(false);
   const [view, setView] = useState<PageView>({ kind: 'list' });
   const [sheet, setSheet] = useState<Sheet>(null);
@@ -121,7 +131,10 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
       <View style={{ alignItems: 'center', padding: 30, gap: 12 }}>{failed ? <><Text style={{ color: p.muted, textAlign: 'center', lineHeight: 22 }}>ما قدرنا نحمّل المتاجر. إذا ما انطبقت هجرة المتاجر على قاعدة البيانات بعد، لازم تتطبّق أولاً.</Text><Pressable onPress={() => void load()} accessibilityRole="button" style={{ paddingHorizontal: 18, minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontWeight: '800' }}>إعادة المحاولة</Text></Pressable></> : <ActivityIndicator color={p.accent} />}</View>
     </Shell>;
   }
-  const { stores, items, offers } = data;
+  const { stores, items, offers, owners, ownersSupported } = data;
+  const ownersOf = (storeId: string) => owners.filter((o) => o.store_id === storeId);
+  // A store can only be shown to customers once someone owns it: orders have to reach somebody.
+  const needsOwner = (storeId: string) => ownersSupported && ownersOf(storeId).length === 0;
   const activeCount = (storeId: string) => offers.filter((o) => o.store_id === storeId && o.active && !isEnded(o.ends_at)).length;
 
   // ---------- list ----------
@@ -138,10 +151,10 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
             <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
               <Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900' }}>{store.name}</Text>
               <Text style={{ color: p.muted, fontSize: 11.5 }}>{kindLabel(store.kind)} · {store.area}</Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{chip(store.visible ? 'ظاهر' : 'مخفي', store.visible ? 'ok' : 'mute')}{activeCount(store.id) ? chip(`🎁 ${activeCount(store.id)} عروض`, 'gold') : chip('بدون عروض', 'mute')}{chip(`${items.filter((i) => i.store_id === store.id).length} أصناف`, 'mute')}</View>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{chip(store.visible ? 'ظاهر' : 'مخفي', store.visible ? 'ok' : 'mute')}{needsOwner(store.id) ? chip('بدون صاحب', 'gold') : null}{activeCount(store.id) ? chip(`🎁 ${activeCount(store.id)} عروض`, 'gold') : chip('بدون عروض', 'mute')}{chip(`${items.filter((i) => i.store_id === store.id).length} أصناف`, 'mute')}</View>
             </View>
           </Pressable>
-          <Switch value={store.visible} disabled={busy} onValueChange={(v) => void run(() => supabase!.from('stores').update({ visible: v }).eq('id', store.id), v ? 'صار المحل ظاهر للزبائن.' : 'انخفى المحل عن الزبائن.')} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={`إظهار ${store.name}`} />
+          <Switch value={store.visible} disabled={busy || (needsOwner(store.id) && !store.visible)} onValueChange={(v) => void run(() => supabase!.from('stores').update({ visible: v }).eq('id', store.id), v ? 'صار المحل ظاهر للزبائن.' : 'انخفى المحل عن الزبائن.')} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={`إظهار ${store.name}`} />
           {trash(`حذف ${store.name}`, () => void del(`حذف ${store.name}؟`, 'رح تنحذف كل أصنافه وعروضه، وما فينا نرجّعهن.', () => supabase!.from('stores').delete().eq('id', store.id), 'انحذف المحل.'))}
         </View>;
       })}</View> : null}
@@ -157,11 +170,14 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
     const groups: { category: string; rows: AItem[] }[] = [];
     for (const item of myItems) { const g = groups.find((x) => x.category === item.category); if (g) g.rows.push(item); else groups.push({ category: item.category, rows: [item] }); }
     content = <Shell title={store?.name ?? 'محل جديد'} subtitle={store ? `${kindLabel(store.kind)} · ${store.area}` : 'اكتب معلومات المحل وبعدين أضف أصنافه'} headerActionLeft headerAction={backBtn(toList)} onRefresh={() => void refresh()} refreshing={refreshing}>
-      {store ? <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{chip(store.visible ? 'ظاهر للزبائن' : 'مخفي', store.visible ? 'ok' : 'mute')}{chip(`${myItems.length} أصناف`, 'mute')}{activeCount(store.id) ? chip(`🎁 ${activeCount(store.id)} عروض فعّالة`, 'gold') : null}</View> : null}
+      {store ? <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{chip(store.visible ? 'ظاهر للزبائن' : 'مخفي', store.visible ? 'ok' : 'mute')}{needsOwner(store.id) ? chip('بدون صاحب', 'gold') : null}{chip(`${myItems.length} أصناف`, 'mute')}{activeCount(store.id) ? chip(`🎁 ${activeCount(store.id)} عروض فعّالة`, 'gold') : null}</View> : null}
       <View style={{ ...rtl, flexDirection: 'row', padding: 4, borderRadius: 18, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, opacity: store ? 1 : 0.5 }}>
         {tabs.map((t) => { const on = tab === t.key; return <Pressable key={t.key} disabled={!store} onPress={() => store && setView({ kind: 'store', id: store.id, tab: t.key })} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ flex: 1, minHeight: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? p.accent : 'transparent' }}><Text style={{ color: on ? p.onAccent : p.muted, fontSize: 14, fontWeight: '900' }}>{t.label}</Text></Pressable>; })}
       </View>
 
+      {store && tab === 'info' && ownersSupported ? <OwnerCard p={p} store={store} owners={ownersOf(store.id)} busy={busy}
+        onVisible={(v) => void run(() => supabase!.from('stores').update({ visible: v }).eq('id', store.id), v ? 'صار المحل ظاهر للزبائن.' : 'انخفى المحل عن الزبائن.')}
+        onUnlink={(owner) => void del(`فك ربط ${owner.name}؟`, 'ما رح يقدر يشوف طلبات المحل بعدها، والمحل رح ينخفي عن الزبائن إذا ما ضل إلو صاحب.', () => supabase!.from('store_owners').delete().eq('store_id', owner.store_id).eq('user_id', owner.user_id), 'انفك الربط.')} /> : null}
       {tab === 'info' ? <StoreForm key={store?.id ?? 'new'} p={p} busy={busy} initial={store}
         onSave={(v, logo) => void run(async () => {
           let logo_path: string | null | undefined;
@@ -193,7 +209,7 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
             {pencil(`تعديل ${item.name}`, () => setSheet({ kind: 'item', id: item.id }))}
           </View>)}</View>
         </View>)}
-        <View style={{ ...rtl, flexDirection: 'row', gap: 8, padding: 12, borderRadius: 14, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border }}><Sym name="info" size={16} color={p.muted} /><Text style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 19 }}>ما في أسعار: السعر بيتحدد وقت الشراء والسائق بيسجّل المبلغ الفعلي.</Text></View>
+        <View style={{ ...rtl, flexDirection: 'row', gap: 8, padding: 12, borderRadius: 14, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border }}><Sym name="info" size={16} color={p.muted} /><Text style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 19 }}>ما في أسعار: صاحب المحل بيسجّل مجموع المشتريات لما يجهّز الطلب، وما بنعرض أسعار الأصناف.</Text></View>
       </> : null}
 
       {store && tab === 'offers' ? <>
@@ -348,4 +364,52 @@ function OfferSheet({ p, busy, items, initial, onSave, onClose }: { p: Palette; 
     <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right' }}>الزبون بيشوف: «اطلب {need > 1 ? `${need} × ` : ''}{item?.name ?? '…'} وخد {reward || '…'}». الهدية بتنكتب بنص الطلب وعلى حساب المحل.</Text>
     <SaveBtn p={p} label="حفظ العرض" disabled={!itemId || !reward.trim()} busy={busy} onPress={() => { const base = { item_id: itemId, need, reward: reward.trim(), emoji: emoji.trim() || '🎁' }; onSave(duration === 'keep' ? base : { ...base, ends_at: endsIn(DURATIONS.find((d) => d.key === duration)?.days ?? null) }); }} />
   </Sheet_>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// «صاحب المحل»: who owns the store, an invite code for a new owner, and the visibility switch
+// (it stays off until an owner is linked, because every order has to reach somebody).
+function OwnerCard({ p, store, owners, busy, onVisible, onUnlink }: { p: Palette; store: AStore; owners: AOwner[]; busy: boolean; onVisible: (v: boolean) => void; onUnlink: (owner: AOwner) => void }) {
+  const toast = useAppToast();
+  const [code, setCode] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const linked = owners.length > 0;
+  const makeCode = async () => {
+    if (creating || !supabase) return;
+    if (code && !(await ask('رمز جديد؟', 'الرمز القديم رح يبطل يشتغل.', 'رمز جديد'))) return;
+    setCreating(true);
+    const { data, error } = await supabase.rpc('admin_create_store_invite', { p_store_id: store.id });
+    setCreating(false);
+    if (error || !data) { toast('ما قدرنا ننشئ الرمز. تأكد من الاتصال وأنو هجرة صاحب المحل منطبقة.'); return; }
+    setCode(data);
+  };
+  const message = code ? `رمز محل ${store.name} على لَبّيك: ${code}\nحمّل تطبيق لَبّيك، سجّل حساب، وروح لـ «حسابي» ← «عندي رمز محل» واكتب الرمز. الرمز صالح 7 أيام ولمرة وحدة.` : '';
+  const copy = async () => {
+    try { const clipboard = await import('expo-clipboard'); await clipboard.setStringAsync(code ?? ''); toast('اننسخ الرمز.'); } catch { toast('ما قدرنا ننسخ الرمز. شاركه بدالها.'); }
+  };
+  return <View style={{ ...rtl, borderRadius: 19, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, padding: 14, gap: 12 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <View style={{ width: 40, height: 40, borderRadius: 13, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Sym name="person" size={21} color={p.accent} /></View>
+      <View style={{ flex: 1 }}><Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right' }}>صاحب المحل</Text><Text style={{ color: p.muted, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>{linked ? 'الطلبات بتوصله، وبيدير القائمة وبيوقّف الطلبات.' : 'لازم يكون للمحل صاحب حتى يظهر للزبائن.'}</Text></View>
+    </View>
+    {owners.map((owner) => <View key={owner.user_id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: 14, backgroundColor: p.okBg }}>
+      <Text style={{ flex: 1, color: p.okFg, fontSize: 14.5, fontWeight: '900', textAlign: 'right' }}>✓ {owner.name}</Text>
+      <Pressable disabled={busy} onPress={() => onUnlink(owner)} accessibilityRole="button" accessibilityLabel={`فك ربط ${owner.name}`} style={{ minHeight: 36, paddingHorizontal: 12, borderRadius: 11, borderWidth: 1, borderColor: p.danger, justifyContent: 'center' }}><Text style={{ color: p.danger, fontSize: 12.5, fontWeight: '800' }}>فك الربط</Text></Pressable>
+    </View>)}
+    {code ? <View style={{ gap: 10, padding: 12, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.raised }}>
+      <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>رمز الدعوة (7 أيام، لمرة وحدة)</Text>
+      <Text selectable style={{ color: p.text, fontSize: 26, fontWeight: '900', letterSpacing: 3, textAlign: 'center', writingDirection: 'ltr' }}>{code}</Text>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <Pressable onPress={() => void copy()} accessibilityRole="button" style={{ flex: 1, minHeight: 46, borderRadius: 14, borderWidth: 1, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 14, fontWeight: '800' }}>نسخ</Text></Pressable>
+        <Pressable onPress={() => void Share.share({ message }).catch(() => undefined)} accessibilityRole="button" style={{ flex: 1, minHeight: 46, borderRadius: 14, backgroundColor: p.accent, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.onAccent, fontSize: 14, fontWeight: '900' }}>مشاركة</Text></Pressable>
+      </View>
+    </View> : null}
+    <Pressable disabled={creating} onPress={() => void makeCode()} accessibilityRole="button" style={{ minHeight: 50, borderRadius: 16, backgroundColor: linked ? p.raised : p.accent, borderWidth: linked ? 1 : 0, borderColor: p.border, alignItems: 'center', justifyContent: 'center', opacity: creating ? 0.5 : 1 }}>
+      {creating ? <ActivityIndicator color={linked ? p.text : p.onAccent} /> : <Text style={{ color: linked ? p.text : p.onAccent, fontSize: 15, fontWeight: '900' }}>{code ? 'رمز دعوة جديد' : linked ? 'إضافة صاحب آخر' : 'إنشاء رمز دعوة للصاحب'}</Text>}
+    </Pressable>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, borderTopWidth: 1, borderTopColor: p.border, paddingTop: 12 }}>
+      <View style={{ flex: 1 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>ظاهر للزبائن</Text>{!linked && !store.visible ? <Text style={{ color: p.goldFg, fontSize: 12, textAlign: 'right' }}>بيتفعّل بعد ما يربط الصاحب حسابه</Text> : null}</View>
+      <Switch value={store.visible} disabled={busy || (!linked && !store.visible)} onValueChange={onVisible} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={`إظهار ${store.name} للزبائن`} />
+    </View>
+  </View>;
 }

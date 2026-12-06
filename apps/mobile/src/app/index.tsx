@@ -34,6 +34,8 @@ import { OnboardingFlow } from '@/components/Onboarding';
 import { StoreBasket, StoreCelebration, StoreCirclesRow, StoresFlow, type Celebration } from '@/components/Stores';
 import { useStores } from '@/lib/stores-data';
 import { AdminStoresCard, AdminStoresPage } from '@/components/AdminStores';
+import { StoreOwnerWorkspace } from '@/components/StoreOwner';
+import { onRoleRefresh } from '@/lib/role-refresh';
 import { buildOrderBlock, earnedOffers, stripOrderBlock, type Cart, type Store } from '@/lib/stores';
 import { AppExtrasSection } from '@/components/AppExtrasSection';
 import { isOnboardingDone, markOnboardingDone, maybeRequestInAppReview, noteAppSeen } from '@/lib/app-growth-device';
@@ -1639,6 +1641,9 @@ function SignedInHome({ userId, email, accountCreatedAt, inviteToken, openOrderI
   const online = useInternetAvailable();
   const [reviewStatus, setReviewStatus] = useState<string | null>(null);
   const [roles, setRoles] = useState<string[]>([]);
+  const [isOwner, setIsOwner] = useState(false);
+  const [roleTick, setRoleTick] = useState(0);
+  useEffect(() => onRoleRefresh(() => setRoleTick((tick) => tick + 1)), []);
   const [checked, setChecked] = useState(false);
   const serverChecked = useRef(false);
   // The role this account had on this device before this launch (null = first sign-in here). Used only to
@@ -1651,17 +1656,17 @@ function SignedInHome({ userId, email, accountCreatedAt, inviteToken, openOrderI
     void AsyncStorage.getItem(`labbayk-role-${userId}`).then((raw) => {
       let previous: OnboardingRole | 'admin' | null = null;
       try {
-        const cached = raw ? JSON.parse(raw) as { reviewStatus?: string | null; roles?: string[] } : null;
+        const cached = raw ? JSON.parse(raw) as { reviewStatus?: string | null; roles?: string[]; owner?: boolean } : null;
         if (cached && Array.isArray(cached.roles)) {
           previous = cached.roles.includes('super_admin') ? 'admin' : cached.reviewStatus === 'approved' ? 'driver' : 'customer';
-          if (active && !serverChecked.current) { setReviewStatus(cached.reviewStatus ?? null); setRoles(cached.roles); setChecked(true); }
+          if (active && !serverChecked.current) { setReviewStatus(cached.reviewStatus ?? null); setRoles(cached.roles); setIsOwner(!!cached.owner); setChecked(true); }
         }
       } catch { /* ignore a corrupt cache */ }
       if (active) setPriorRole({ loaded: true, role: previous });
     }).catch(() => { if (active) setPriorRole({ loaded: true, role: null }); });
     return () => { active = false; };
   }, [userId]);
-  const currentRole: OnboardingRole | 'admin' | null = !checked ? null : roles.includes('super_admin') ? 'admin' : reviewStatus === 'approved' ? 'driver' : 'customer';
+  const currentRole: OnboardingRole | 'admin' | null = !checked || (isOwner && reviewStatus !== 'approved' && !roles.includes('super_admin')) ? null : roles.includes('super_admin') ? 'admin' : reviewStatus === 'approved' ? 'driver' : 'customer';
   // The intro shows once, right after sign-in, to people it is new for:
   // - customers whose account was just created (within ACCOUNT_IS_NEW_DAYS), not existing customers on a new phone;
   // - drivers the first time they open the driver space after approval.
@@ -1698,22 +1703,26 @@ function SignedInHome({ userId, email, accountCreatedAt, inviteToken, openOrderI
     let active = true;
     void (async () => {
       try {
-        const [{ data: driver }, { data: roleRows }] = await Promise.all([
+        const [{ data: driver }, { data: roleRows }, ownerResult] = await Promise.all([
           supabase!.from('driver_profiles').select('review_status').eq('user_id', userId).maybeSingle(),
           supabase!.from('user_roles').select('role').eq('user_id', userId),
+          // A store owner is a customer account linked to a store; older databases lack the table (then: not an owner).
+          supabase!.from('store_owners').select('store_id').eq('user_id', userId).limit(1),
         ]);
+        const owner = !ownerResult.error && (ownerResult.data?.length ?? 0) > 0;
         if (active) {
           const nextRoles = roleRows?.map((row) => row.role) ?? [];
           serverChecked.current = true;
-          setReviewStatus(driver?.review_status ?? null); setRoles(nextRoles);
-          void AsyncStorage.setItem(`labbayk-role-${userId}`, JSON.stringify({ reviewStatus: driver?.review_status ?? null, roles: nextRoles })).catch(() => undefined);
+          setReviewStatus(driver?.review_status ?? null); setRoles(nextRoles); setIsOwner(owner);
+          void AsyncStorage.setItem(`labbayk-role-${userId}`, JSON.stringify({ reviewStatus: driver?.review_status ?? null, roles: nextRoles, owner })).catch(() => undefined);
         }
       } finally { if (active) setChecked(true); }
     })();
     return () => { active = false; };
-  }, [online, userId]);
+  }, [online, userId, roleTick]);
   if (supabase && online && !checked) return <AppShellSkeleton />;
   if (roles.includes('super_admin')) return <AdminWorkspace userId={userId} email={email} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme}/>;
+  if (isOwner && reviewStatus !== 'approved') return <StoreOwnerWorkspace userId={userId} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} />;
   const guide = guideRole ? <OnboardingFlow key={guideRole} role={guideRole} visible theme={theme} onDone={closeGuide} /> : null;
   if (reviewStatus !== 'approved') return <><CustomerHome key={inviteToken ?? 'customer-home'} userId={userId} email={email} inviteToken={inviteToken} openOrderId={openOrderId} showDriverFlow={!!inviteToken || !!reviewStatus} driverStatus={reviewStatus} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme} onShowGuide={() => setGuideRole('customer')}/>{guide}</>;
   return <><DriverWorkspace userId={userId} email={email} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme} onShowGuide={() => setGuideRole('driver')}/>{guide}</>;

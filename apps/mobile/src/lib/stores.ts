@@ -151,3 +151,33 @@ export function groupItems(items: StoreItem[]): { category: string; items: Store
   for (const item of items) { const group = groups.find((g) => g.category === item.category); if (group) group.items.push(item); else groups.push({ category: item.category, items: [item] }); }
   return groups;
 }
+
+// ---------- Restaurant-owner screens ----------
+/** When a «pause» ends: an hour from now, or tomorrow at 7 am Damascus time (the server accepts at most 2 days). */
+export function pauseUntil(kind: 'hour' | 'tomorrow', now: Date = new Date()): string {
+  if (kind === 'hour') return new Date(now.getTime() + 60 * 60 * 1000).toISOString();
+  const OFFSET = 3 * 60 * 60 * 1000; // Syria has used UTC+3 year-round since 2022
+  const local = new Date(now.getTime() + OFFSET);
+  return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + 1, 7) - OFFSET).toISOString();
+}
+export type OwnerOrder = { orderId: string; storeStatus: string | null; status: string };
+/** Which list an order sits in on the owner's orders tab. */
+export function ownerOrderGroup(order: OwnerOrder): 'new' | 'preparing' | 'ready' | 'done' {
+  if (order.status === 'cancelled' || order.status === 'delivered' || order.status === 'settled' || order.storeStatus === 'rejected' || order.storeStatus === 'picked') return 'done';
+  if (order.storeStatus === 'preparing') return 'preparing';
+  if (order.storeStatus === 'ready') return 'ready';
+  return 'new';
+}
+/** «قبل 5 دقائق» style label for how long ago something happened. */
+export function agoLabel(iso: string, now: Date = new Date()): string {
+  const minutes = Math.floor((now.getTime() - Date.parse(iso)) / 60000);
+  if (!Number.isFinite(minutes) || minutes < 1) return 'هلأ';
+  if (minutes < 60) return minutes === 1 ? 'قبل دقيقة' : minutes === 2 ? 'قبل دقيقتين' : minutes <= 10 ? `قبل ${minutes} دقائق` : `قبل ${minutes} دقيقة`;
+  const hours = Math.floor(minutes / 60);
+  return hours === 1 ? 'قبل ساعة' : hours === 2 ? 'قبل ساعتين' : hours <= 10 ? `قبل ${hours} ساعات` : `قبل ${hours} ساعة`;
+}
+/** Digits only (also Arabic-Indic), capped; the owner types the purchase total with a number pad. */
+export const parseAmount = (text: string): number | null => {
+  const latin = text.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/\D/g, '');
+  if (!latin) return null; const n = Number(latin); return Number.isSafeInteger(n) && n <= 100000000 ? n : null;
+};
