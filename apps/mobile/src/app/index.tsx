@@ -2827,6 +2827,10 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const [finishedShown, setFinishedShown] = useState(12);
   const [filterDriver, setFilterDriver] = useState('');
   const [filterPeriod, setFilterPeriod] = useState<AdminPeriod>('all');
+  // Where an order came from: everything, ordinary orders, or one partner store.
+  const [filterSource, setFilterSource] = useState<string>('all');
+  const [storeOrders, setStoreOrders] = useState<Record<string, { storeId: string; status: string | null }>>({});
+  const [storeNames, setStoreNames] = useState<Record<string, string>>({});
   const [openFilter, setOpenFilter] = useState<'driver' | 'period' | 'status' | null>(null);
   const [visible, setVisible] = useState(25);
   // Settled and cancelled orders show as one compact row; tapping opens the full card (one at a time).
@@ -2901,12 +2905,17 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       const searchingIds = rows.filter((order) => order.status === 'searching').map((order) => order.id);
       const driverIds = [...new Set(rows.flatMap((order) => order.driver_id ? [order.driver_id] : []))];
       const addressIds = [...new Set(rows.flatMap((order) => order.address_id ? [order.address_id] : []))];
-      const [declineResult, offerResult, phoneResult, addressResult] = await Promise.all([
+      const [declineResult, offerResult, phoneResult, addressResult, storeOrderResult, storeNameResult] = await Promise.all([
         searchingIds.length ? supabase.from('order_events').select('order_id,actor_id').eq('event_type', 'driver_declined_offer').in('order_id', searchingIds) : Promise.resolve(null),
         searchingIds.length ? supabase.from('order_offers').select('order_id,driver_id,expires_at').eq('status', 'pending').in('order_id', searchingIds) : Promise.resolve(null),
         driverIds.length ? supabase.from('driver_profiles').select('user_id,phone_e164').in('user_id', driverIds) : Promise.resolve(null),
         addressIds.length ? supabase.from('addresses').select('id,label,street,city,neighborhood,building,landmark,contact_phone').in('id', addressIds) : Promise.resolve(null),
+        // Databases without the store columns just answer with an error: then every order counts as an ordinary one.
+        supabase.from('orders').select('id,store_id,store_status').not('store_id', 'is', null).order('created_at', { ascending: false }).limit(200),
+        supabase.from('stores').select('id,name'),
       ]);
+      if (!storeOrderResult.error) setStoreOrders(Object.fromEntries((storeOrderResult.data ?? []).map((row) => [row.id, { storeId: row.store_id ?? '', status: row.store_status }])));
+      if (!storeNameResult.error) setStoreNames(Object.fromEntries((storeNameResult.data ?? []).map((row) => [row.id, row.name])));
       const declineMap: Record<string, string[]> = {};
       for (const row of declineResult?.data ?? []) if (row.actor_id) declineMap[row.order_id] = [...new Set([...(declineMap[row.order_id] ?? []), row.actor_id])];
       const pendingMap: Record<string, { driver_id: string; expires_at: string }[]> = {};
@@ -2967,7 +2976,15 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   // 10 minutes after the order was sent with nobody left who can still answer: it needs the admin.
   const noResponse = useCallback((order: AdminMobileOrder) => order.status === 'searching' && !order.driver_id && !!order.delivery_quote_set_at
     && clock - Date.parse(order.delivery_quote_set_at) >= 15 * 60 * 1000 && liveOffers(order.id).length === 0, [clock, liveOffers]);
-  const groupOf = useCallback((order: AdminMobileOrder) => openDisputes[order.id] ? 'action' : order.status === 'searching' && ((declines[order.id]?.length ?? 0) > 0 || noResponse(order)) ? 'action' : adminStatusGroup(order.status), [openDisputes, declines, noResponse]);
+  // A store that has not answered 5 minutes after the order was sent needs a phone call from the admin.
+  const storeSilent = useCallback((order: AdminMobileOrder) => storeOrders[order.id]?.status === 'new' && !['cancelled', 'delivered', 'settled'].includes(order.status) && !!order.delivery_quote_set_at && clock - Date.parse(order.delivery_quote_set_at) >= 5 * 60 * 1000, [storeOrders, clock]);
+  const groupOf = useCallback((order: AdminMobileOrder) => openDisputes[order.id] ? 'action' : storeSilent(order) ? 'action' : order.status === 'searching' && ((declines[order.id]?.length ?? 0) > 0 || noResponse(order)) ? 'action' : adminStatusGroup(order.status), [openDisputes, declines, noResponse, storeSilent]);
+  const storeTag = (order: AdminMobileOrder): { text: string; bg: string; fg: string } | null => {
+    const info = storeOrders[order.id]; if (!info) return null;
+    const name = storeNames[info.storeId] ?? 'محل';
+    const [what, tone] = storeSilent(order) ? ['ما رد', adminTone.bad] : info.status === 'new' ? ['بانتظار رد المحل', adminTone.warn] : info.status === 'preparing' ? ['عم يجهّز', adminTone.warn] : info.status === 'ready' ? ['الطلب جاهز', adminTone.ok] : info.status === 'picked' ? ['انستلم', adminTone.ok] : info.status === 'rejected' ? ['رفض الطلب', adminTone.bad] : ['', adminTone.ok];
+    return { text: `🏪 ${name}${what ? ' · ' + what : ''}`, bg: tone.bg, fg: tone.fg };
+  };
   const statusLabel = (order: AdminMobileOrder) => noResponse(order) ? 'ما حدا رد على الطلب' : order.status === 'searching' && liveOffers(order.id).length === 1 ? 'بانتظار رد السائق' : (orderStatus[order.status] ?? order.status);
   const nameOf = (id: string | null) => id ? (names[id] ?? '#' + id.slice(0, 6)) : '—';
   // Customers who never set a name only have an email on file: show their phone number instead, which is
@@ -2987,8 +3004,13 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const list = useMemo(() => {
     const term = search.trim().toLowerCase();
     const matchesStatus = (order: AdminMobileOrder) => { const group = groupOf(order); return filter === 'all' || (filter === 'action' ? group === 'action' : filter === 'active' ? group === 'active' || group === 'searching' : filter === 'done' ? adminStatusGroup(order.status) === 'done' : order.status === 'cancelled'); };
-    return orders.filter((order) => matchesStatus(order) && (!filterDriver || order.driver_id === filterDriver) && inAdminPeriod(order.created_at, filterPeriod) && (!term || order.id.toLowerCase().includes(term) || order.request_text.toLowerCase().includes(term) || (names[order.customer_id ?? ''] ?? '').toLowerCase().includes(term)));
-  }, [orders, filter, filterDriver, filterPeriod, search, names, groupOf]);
+    return orders.filter((order) => matchesStatus(order) && (!filterDriver || order.driver_id === filterDriver) && (filterSource === 'all' || (filterSource === 'normal' ? !storeOrders[order.id] : storeOrders[order.id]?.storeId === filterSource)) && inAdminPeriod(order.created_at, filterPeriod) && (!term || order.id.toLowerCase().includes(term) || order.request_text.toLowerCase().includes(term) || (names[order.customer_id ?? ''] ?? '').toLowerCase().includes(term)));
+  }, [orders, filter, filterDriver, filterPeriod, filterSource, storeOrders, search, names, groupOf]);
+  const sourceChips = useMemo(() => {
+    const perStore: Record<string, number> = {}; let normal = 0;
+    for (const order of orders) { const info = storeOrders[order.id]; if (info) perStore[info.storeId] = (perStore[info.storeId] ?? 0) + 1; else normal += 1; }
+    return { normal, stores: Object.entries(perStore).sort((a, b) => b[1] - a[1]) };
+  }, [orders, storeOrders]);
   const driverCounts = useMemo(() => { const map: Record<string, number> = {}; for (const order of orders) if (order.driver_id) map[order.driver_id] = (map[order.driver_id] ?? 0) + 1; return map; }, [orders]);
   const isFinished = useCallback((order: AdminMobileOrder) => (adminStatusGroup(order.status) === 'done' || order.status === 'cancelled') && !openDisputes[order.id] && order.status !== 'disputed', [openDisputes]);
   const activeList = useMemo(() => list.filter((order) => !isFinished(order)).sort((a, b) => Number(!!b.is_urgent) - Number(!!a.is_urgent) || Date.parse(b.created_at) - Date.parse(a.created_at)), [list, isFinished]);
@@ -3230,8 +3252,8 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     </SafeAreaView>;
   }
   const cancelledCount = orders.filter((order) => order.status === 'cancelled').length;
-  const filtersOn = !!filterDriver || filterPeriod !== 'all' || filter !== 'all';
-  const clearFilters = () => { setFilter('all'); setFilterDriver(''); setFilterPeriod('all'); setVisible(25); setFinishedShown(12); };
+  const filtersOn = !!filterDriver || filterPeriod !== 'all' || filter !== 'all' || filterSource !== 'all';
+  const clearFilters = () => { setFilter('all'); setFilterDriver(''); setFilterPeriod('all'); setFilterSource('all'); setVisible(25); setFinishedShown(12); };
   const filterPill = (key: 'driver' | 'period' | 'status', label: string, on: boolean) => <Pressable key={key} onPress={() => setOpenFilter(key)} accessibilityRole="button" accessibilityLabel={label} style={{ flex: 1, minWidth: 0, minHeight: 42, borderRadius: 12, borderWidth: 1, borderColor: on ? color.primary : color.border, backgroundColor: on ? 'rgba(183,255,48,0.14)' : color.surface, direction: 'rtl', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 8 }}>
     <Text numberOfLines={1} ellipsizeMode="tail" style={{ flexShrink: 1, color: on ? color.primary : color.text, fontSize: 14, fontWeight: on ? '900' : '700' }}>{label}</Text>
     <Text style={{ color: on ? color.primary : color.muted, fontSize: 10 }}>⌄</Text>
@@ -3250,7 +3272,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
           <Text numberOfLines={1} style={{ color: color.text, fontSize: 16.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{parsed.body}</Text>
           <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 7 }}>
             <View style={{ backgroundColor: tone.bg, borderRadius: 10, paddingHorizontal: 9, minHeight: 22, justifyContent: 'center' }}><Text style={{ color: tone.fg, fontSize: 12, fontWeight: '900' }}>{statusLabel(order)}</Text></View>
-            <Text numberOfLines={1} style={{ flexShrink: 1, color: color.muted, fontSize: 12.5 }}>{timeAgo(order.created_at)} · #{order.id.slice(0, 6)}</Text>
+            <Text numberOfLines={1} style={{ flexShrink: 1, color: color.muted, fontSize: 12.5 }}>{timeAgo(order.created_at)} · #{order.id.slice(0, 6)}{storeOrders[order.id] ? ` · 🏪 ${storeNames[storeOrders[order.id].storeId] ?? 'محل'}` : ''}</Text>
           </View>
         </View>
         <View style={{ alignItems: 'flex-start' }}>{total === null ? <Text style={{ color: color.muted, fontSize: 16, fontWeight: '900' }}>—</Text> : <><Text style={{ color: color.text, fontSize: 16, fontWeight: '900', textAlign: 'left', writingDirection: 'ltr' }}>{numberFormatter.format(total)}</Text><Text style={{ color: color.muted, fontSize: 11.5, textAlign: 'left' }}>ل.س</Text></>}</View>
@@ -3296,6 +3318,9 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
         {filterPill('period', filterPeriod === 'all' ? 'الفترة' : adminPeriodLabels[filterPeriod], filterPeriod !== 'all')}
         {filterPill('driver', filterDriver ? nameOf(filterDriver).split(' ')[0] : 'السائق', !!filterDriver)}
       </View>
+      {sourceChips.stores.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ direction: 'rtl', flexDirection: 'row', gap: 8, paddingVertical: 2 }}>
+        {([['all', `الكل · ${orders.length}`], ['normal', `🛵 عادي · ${sourceChips.normal}`], ...sourceChips.stores.map(([id, count]) => [id, `🏪 ${storeNames[id] ?? 'محل'} · ${count}`])] as [string, string][]).map(([key, label]) => { const on = filterSource === key; return <Pressable key={key} onPress={() => { setFilterSource(key); setVisible(25); setFinishedShown(12); }} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ minHeight: 38, paddingHorizontal: 14, borderRadius: 19, borderWidth: 1, borderColor: on ? color.primary : color.border, backgroundColor: on ? color.primary : color.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: on ? color.background : color.text, fontSize: 13, fontWeight: '800' }}>{label}</Text></Pressable>; })}
+      </ScrollView> : null}
       {filtersOn ? <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><Text style={{ color: color.muted, fontSize: 13, textAlign: 'right' }}><Text style={{ color: color.text, fontWeight: '900' }}>{list.length}</Text> طلب</Text><Pressable onPress={clearFilters} hitSlop={8} accessibilityRole="button"><Text style={{ color: color.primary, fontSize: 13, fontWeight: '900' }}>مسح الفلاتر</Text></Pressable></View> : null}
       {openFilter === 'driver' ? <FilterSheet title="السائق" value={filterDriver} options={[{ key: '', label: 'كل السائقين', sub: String(orders.filter((order) => order.driver_id).length) }, ...Object.keys(driverCounts).map((id) => ({ key: id, label: nameOf(id), sub: String(driverCounts[id]), initial: nameOf(id).slice(0, 1) }))]} onSelect={(key) => { setFilterDriver(key); setVisible(25); setFinishedShown(12); }} onClose={() => setOpenFilter(null)} /> : null}
       {openFilter === 'period' ? <FilterSheet title="الفترة" value={filterPeriod} options={(Object.keys(adminPeriodLabels) as AdminPeriod[]).map((key) => ({ key, label: adminPeriodLabels[key] }))} onSelect={(key) => { setFilterPeriod(key as AdminPeriod); setVisible(25); setFinishedShown(12); }} onClose={() => setOpenFilter(null)} /> : null}
@@ -3316,6 +3341,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
                 <View style={{ backgroundColor: tone.bg, borderRadius: 12, paddingHorizontal: 10, minHeight: 26, justifyContent: 'center' }}><Text style={{ color: tone.fg, fontSize: 12, fontWeight: '900' }}>{statusLabel(order)}</Text></View>
                 <Text style={{ color: color.muted, fontSize: 11.5 }}>{timeAgo(order.created_at)} · #{order.id.slice(0, 6)}</Text>
               </View>
+              {(() => { const tag = storeTag(order); return tag ? <View style={{ alignSelf: 'flex-end', backgroundColor: tag.bg, borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5 }}><Text style={{ color: tag.fg, fontSize: 12, fontWeight: '900' }}>{tag.text}</Text></View> : null; })()}
               {delayLabel ? <View style={{ alignSelf: 'flex-end', backgroundColor: '#451E21', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5 }}><Text style={{ color: '#FF8A8A', fontSize: 11.5, fontWeight: '900' }}>{delayLabel}</Text></View> : null}
               <View style={{ direction: 'rtl', flexDirection: 'row', gap: 11, alignItems: 'flex-start' }}>
                 <AdminOrderThumb orderId={order.id} bucket={adminStatusGroup(order.status) === 'done' ? 'delivery-proofs' : 'order-images'} proofPath={order.delivery_proof_path} />
