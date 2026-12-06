@@ -1772,7 +1772,7 @@ function useOrderImages(bucket: 'order-images' | 'delivery-proofs', orderId: str
   return images;
 }
 
-type ReceiptData = { id: string; createdAt: string | null; deliveredAt: string | null; deliveryProofPath?: string | null; request: string; address: Pick<Address, 'label' | 'contact_phone' | 'neighborhood' | 'city'> | null; purchase: number | null; fee: number; loyaltyDiscount?: number; collected: number | null; note: string | null; driverName?: string; customerName?: string };
+type ReceiptData = { storeName?: string; id: string; createdAt: string | null; deliveredAt: string | null; deliveryProofPath?: string | null; request: string; address: Pick<Address, 'label' | 'contact_phone' | 'neighborhood' | 'city'> | null; purchase: number | null; fee: number; loyaltyDiscount?: number; collected: number | null; note: string | null; driverName?: string; customerName?: string };
 // A paper-style receipt for a finished order. Commission is read here (admins from the settlement, drivers from their own wallet).
 function CustomerHomeSkeleton() {
   return <View style={{ gap: 14, marginTop: 4 }} accessibilityLabel="عم نحمّل الصفحة">
@@ -1851,17 +1851,17 @@ function UrgentChip({ on, onPress, disabled }: { on: boolean; onPress: () => voi
   </Pressable>;
 }
 
-function OrderReceipt({ data, admin = false }: { data: ReceiptData; admin?: boolean }) {
+function OrderReceipt({ data, admin = false, customer = false }: { data: ReceiptData; admin?: boolean; customer?: boolean }) {
   const [commission, setCommission] = useState<number | null>(null);
   useEffect(() => {
-    if (!supabase) return;
+    if (!supabase || customer) return;
     let alive = true;
     const load = admin
       ? supabase.from('cash_settlements').select('commission_amount_minor').eq('order_id', data.id).order('created_at', { ascending: false }).limit(1).then(({ data: rows }) => rows?.[0]?.commission_amount_minor ?? null)
       : supabase.from('driver_wallet_ledger').select('amount_minor').eq('order_id', data.id).eq('entry_type', 'delivery_commission').then(({ data: rows }) => rows?.length ? rows.reduce((sum, row) => sum + -row.amount_minor, 0) : null);
     void load.then((value) => { if (alive) setCommission(value); });
     return () => { alive = false; };
-  }, [admin, data.id]);
+  }, [admin, customer, data.id]);
   const ink = '#1B241E'; const muted = '#6B756D'; const line = '#DAD8CC'; const good = '#0F7A52'; const bad = '#B3341F';
   const rowDirection = 'row' as const;
   const textSide = 'right' as const;
@@ -1892,19 +1892,20 @@ function OrderReceipt({ data, admin = false }: { data: ReceiptData; admin?: bool
     </View> : null}
     <View style={section}>
       <Text style={{ color: ink, fontSize: 14.5, fontWeight: '800', lineHeight: 22, textAlign: textSide }}>{body}</Text>
-      <Text style={{ color: muted, fontSize: 12.5, textAlign: textSide }}>من: {pickup || 'أقرب محل للسائق'}</Text>
-      <Text style={{ color: muted, fontSize: 12.5, textAlign: textSide }}>إلى: {data.address ? `${data.address.neighborhood}، ${data.address.city}` : '—'}</Text>
+      <Text style={{ color: muted, fontSize: 12.5, textAlign: textSide }}>من: {data.storeName ? `🏪 ${data.storeName}` : pickup || 'أقرب محل للسائق'}</Text>
+      {!customer ? <Text style={{ color: muted, fontSize: 12.5, textAlign: textSide }}>إلى: {data.address ? `${data.address.neighborhood}، ${data.address.city}` : '—'}</Text> : null}
+      {customer && data.driverName ? <Text style={{ color: muted, fontSize: 12.5, textAlign: textSide }}>السائق: {data.driverName}</Text> : null}
       {admin && (data.driverName || data.customerName) ? <View style={{ direction: 'rtl', flexDirection: 'row', justifyContent: 'space-between', gap: 8, marginTop: 4 }}><Text style={{ color: muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>الزبون: <Text style={{ color: good, fontWeight: '900' }}>{data.customerName ?? '—'}</Text></Text><Text style={{ color: muted, fontSize: 12.5, textAlign: 'left', writingDirection: 'rtl' }}>السائق: {data.driverName ?? '—'}</Text></View> : null}
     </View>
     <View style={section}>
-      {row('المشتريات (دفعها السائق)', data.purchase === null ? '—' : numberFormatter.format(data.purchase))}
+      {row(customer ? 'قيمة المشتريات' : 'المشتريات (دفعها السائق)', data.purchase === null ? '—' : numberFormatter.format(data.purchase))}
       {row('أجرة التوصيل قبل الخصم', numberFormatter.format(data.fee))}
       {loyaltyDiscount > 0 ? row('خصم نقاط لَبّيك', '− ' + numberFormatter.format(loyaltyDiscount), { tint: good }) : null}
       {loyaltyDiscount > 0 ? row('أجرة التوصيل بعد الخصم', numberFormatter.format(data.fee - loyaltyDiscount)) : null}
-      {row('المطلوب من الزبون', money(expected), { big: true })}
-      {row('المستلم فعلياً', data.collected === null ? 'لم يُسجَّل' : money(data.collected))}
-      {data.collected !== null && diff > 0 ? row('إكرامية', '+ ' + money(diff), { tint: good }) : null}
-      {data.collected !== null && diff < 0 ? row('نقص عن المطلوب', '− ' + money(-diff), { tint: bad }) : null}
+      {row(customer ? 'المجموع' : 'المطلوب من الزبون', money(expected), { big: true })}
+      {!customer ? row('المستلم فعلياً', data.collected === null ? 'لم يُسجَّل' : money(data.collected)) : null}
+      {!customer && data.collected !== null && diff > 0 ? row('إكرامية', '+ ' + money(diff), { tint: good }) : null}
+      {!customer && data.collected !== null && diff < 0 ? row('نقص عن المطلوب', '− ' + money(-diff), { tint: bad }) : null}
     </View>
     {commission !== null && net !== null ? <View style={section}>
       {row('عمولة الشركة', '− ' + numberFormatter.format(commission))}
@@ -3464,6 +3465,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [, setProfileMessage] = useToastMessage();
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   // What the partner store says about each order that was placed with one (a separate query: older databases lack the columns).
+  const [receiptOpen, setReceiptOpen] = useState<string | null>(null);
   const [storeInfo, setStoreInfo] = useState<Record<string, { storeId: string; status: string | null; prep: number | null; price: number | null; reason: string | null }>>({});
   const [ordersLoading, setOrdersLoading] = useState(false);
   const ordersLoaded = useRef(false);
@@ -4027,7 +4029,9 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
             <Text style={{ color: c.muted, fontSize: 12, textAlign: 'right' }}>{order.delivery_quote_set_at ? `أجرة التوصيل ${numberFormatter.format(order.delivery_fee_minor)} − خصم النقاط ${numberFormatter.format(disc)} ل.س` : `استخدمت ${numberFormatter.format(order.loyalty_points_redeemed)} نقاط. الخصم بينحسب بعد ما نحدد الأجرة.`}</Text>
             {order.delivery_quote_set_at && order.purchase_amount_minor !== null ? <Text style={{ color: c.text, fontSize: 14, fontWeight: '900', textAlign: 'right' }}>المتوقع تدفعه: {numberFormatter.format(order.purchase_amount_minor + order.delivery_fee_minor - disc)} ل.س</Text> : null}
           </View>; })() : null}
-          {done && !ordersAreStale && <AdminImageStrip orderId={order.id} bucket="delivery-proofs" proofPath={order.delivery_proof_path} emptyText="ما في صورة تسليم لهذا الطلب." compact />}
+          {done && !ordersAreStale ? <Pressable onPress={() => setReceiptOpen(receiptOpen === order.id ? null : order.id)} accessibilityRole="button" accessibilityState={{ expanded: receiptOpen === order.id }} style={{ minHeight: 50, borderRadius: 15, borderWidth: 1.5, borderColor: '#3D5A45', backgroundColor: '#1F2E24', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#B7FF30', fontSize: 14.5, fontWeight: '900' }}>{receiptOpen === order.id ? 'إخفاء الفاتورة' : '🧾 شوف الفاتورة'}</Text></Pressable> : null}
+          {done && !ordersAreStale && receiptOpen === order.id ? <OrderReceipt customer data={{ id: order.id, createdAt: order.created_at, deliveredAt: order.delivered_at, deliveryProofPath: order.delivery_proof_path ?? null, request: order.request_text, address: null, purchase: order.purchase_amount_minor, fee: order.delivery_fee_minor, loyaltyDiscount: order.loyalty_discount_minor, collected: null, note: null, driverName: driverContactCache.get(order.id)?.display_name, storeName: storeInfo[order.id] ? storesData.stores?.find((store) => store.id === storeInfo[order.id].storeId)?.name : undefined }} /> : null}
+          {done && !ordersAreStale && receiptOpen !== order.id && <AdminImageStrip orderId={order.id} bucket="delivery-proofs" proofPath={order.delivery_proof_path} emptyText="ما في صورة تسليم لهذا الطلب." compact />}
           {(['requested','quoted','searching','accepted','assigned','awaiting_approval'].includes(order.status) || (order.status === 'shopping' && order.purchase_amount_minor === null)) && <Pressable disabled={orderActionBusy === order.id || !online || ordersAreStale} onPress={() => setCancelTarget({ id: order.id, label: `طلب #${order.id.slice(0, 6)} · ${splitPickup(order.request_text).body}` })} style={[s.cancelOrder, (orderActionBusy === order.id || !online || ordersAreStale) && s.disabled]} accessibilityRole="button"><Text style={s.cancelOrderText}>{orderActionBusy === order.id ? 'عم نلغي الطلب…' : 'إلغاء الطلب'}</Text></Pressable>}
           <SupportIssueForm orderId={order.id} status={order.status} disabled={ordersAreStale} userId={userId} compactLink={done}/>
         </View>; }) : <View style={s.empty}>
