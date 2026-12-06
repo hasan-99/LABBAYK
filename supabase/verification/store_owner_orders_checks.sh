@@ -19,7 +19,7 @@ create function private.is_admin() returns boolean language sql stable security 
 grant execute on function private.is_admin() to authenticated;
 create table public.profiles(id uuid primary key, display_name text);
 create table public.driver_profiles(user_id uuid primary key, phone_e164 text, review_status text);
-create table public.orders(id uuid primary key default gen_random_uuid(), customer_id uuid, driver_id uuid, address_id uuid, request_text text, status text default 'requested', delivery_quote_set_at timestamptz, purchase_amount_minor bigint, budget_ceiling_minor bigint, created_at timestamptz default now());
+create table public.orders(id uuid primary key default gen_random_uuid(), customer_id uuid, driver_id uuid, address_id uuid, request_text text, status text default 'requested', delivery_quote_set_at timestamptz, purchase_amount_minor bigint, budget_ceiling_minor bigint, purchase_approved_at timestamptz, purchased_at timestamptz, created_at timestamptz default now());
 create table public.order_events(id bigint generated always as identity primary key, order_id uuid references public.orders(id) on delete cascade, actor_id uuid, event_type text not null, details jsonb not null default '{}', created_at timestamptz default now());
 create table public.notifications(id bigint generated always as identity primary key, recipient_id uuid not null, order_id uuid, source_event_id bigint, source_offer_id uuid, event_type text not null, title text not null, body text not null, read_at timestamptz);
 create unique index n_u on public.notifications(recipient_id, source_event_id) where source_event_id is not null;
@@ -28,11 +28,13 @@ create function private.create_customer_order(p_key uuid, p_addr uuid, p_text te
 declare v uuid; begin insert into public.orders(customer_id,address_id,request_text) values (auth.uid(),p_addr,p_text) returning id into v; return v; end $f$;
 create function private.record_order_purchase(p_order_id uuid,p_purchase_amount_minor bigint) returns text language plpgsql security definer set search_path='' as $f$ begin return 'old'; end $f$;
 -- generic notifier stub: customer + driver get a generic row for every event (like the real one)
-create function private.generic_notify() returns trigger language plpgsql security definer set search_path='' as $f$
+create function private.notify_order_event() returns trigger language plpgsql security definer set search_path='' as $f$
 declare o public.orders%rowtype; begin select * into o from public.orders where id=new.order_id;
  insert into public.notifications(recipient_id,order_id,source_event_id,event_type,title,body)
  select r,new.order_id,new.id,new.event_type,'تحديث على الطلب','generic' from (select o.customer_id r union select o.driver_id) t where r is not null on conflict do nothing; return new; end $f$;
-create trigger a_generic after insert on public.order_events for each row execute function private.generic_notify();
+create trigger order_event_notification after insert on public.order_events for each row when (new.event_type not in ('store_unanswered')) execute function private.notify_order_event();
+create table public.order_offers(id uuid primary key default gen_random_uuid(), order_id uuid, driver_id uuid, status text, responded_at timestamptz, expires_at timestamptz);
+grant select on public.order_offers to authenticated;
 grant select, update on public.orders to authenticated;
 alter table public.orders enable row level security;
 create policy o_own on public.orders for select to authenticated using (customer_id=auth.uid() or driver_id=auth.uid());
@@ -44,6 +46,7 @@ insert into public.driver_profiles values ('44444444-4444-4444-4444-444444444444
 SQL
 $P -f "$here/../migrations/20261206120000_partner_stores.sql"
 $P -f "$here/../migrations/20261207100000_store_owner_orders.sql"
+$P -f "$here/../migrations/20261208100000_store_owner_followups.sql"
 $P -c "create view public.chk_orders as select * from public.orders; grant select on public.chk_orders to authenticated;"
 $P <<'SQL'
 set role authenticated;
@@ -106,10 +109,15 @@ do $$ begin begin perform public.store_respond_order((select id from ord), true,
   exception when raise_exception then if sqlerrm like 'stranger%' then raise; end if; end; end $$;
 -- owner accepts; price not allowed before preparing
 set request.jwt.claim.sub='22222222-2222-2222-2222-222222222222';
-do $$ begin begin perform public.store_mark_order_ready((select id from ord), 45000); assert false, 'ready before accept';
+do $$ begin begin perform public.store_mark_order_ready((select id from ord)); assert false, 'ready before accept';
   exception when raise_exception then if sqlerrm like 'ready before%' then raise; end if; end; end $$;
-select public.store_respond_order((select id from ord), true, 20::smallint, null);
+do $$ begin begin perform public.store_respond_order((select id from ord), true, 20::smallint, null, null); assert false, 'accepted without a price';
+  exception when raise_exception then if sqlerrm like 'accepted without%' then raise; end if; end; end $$;
+select public.store_respond_order((select id from ord), true, 20::smallint, null, 45000);
 do $$ begin
+  assert (select store_price_minor from public.chk_orders where id=(select id from ord))=45000, 'price saved when accepting';
+  assert (select body from public.notifications where recipient_id='33333333-3333-3333-3333-333333333333' and event_type='store_accepted') like '%45,000%', 'admin told the store accepted';
+  assert (select body from public.notifications where recipient_id='44444444-4444-4444-4444-444444444444' and event_type='store_accepted') is null, 'no driver yet';
   assert (select store_status from public.chk_orders where id=(select id from ord))='preparing', 'preparing';
   assert (select body from public.notifications where recipient_id='11111111-1111-1111-1111-111111111111' and event_type='store_accepted') like '%20 دقيقة%', 'customer told prep time';
   begin perform public.store_respond_order((select id from ord), false, null, 'x'); assert false, 'answered twice';
@@ -123,11 +131,12 @@ do $$ begin
   assert (select driver_name from public.store_list_orders())='أحمد', 'owner sees the driver name';
   assert (select driver_phone from public.store_list_orders())='+963944123456', 'owner sees the driver phone';
   assert exists (select 1 from public.notifications where recipient_id='22222222-2222-2222-2222-222222222222' and event_type='store_driver_assigned'), 'owner told a driver accepted';
+  assert (select title from public.notifications where recipient_id='33333333-3333-3333-3333-333333333333' and event_type='store_both_accepted' and order_id=(select id from ord)) like '%المحل والسائق%', 'admin told both accepted';
 end $$;
 -- owner enters the price and marks ready; driver + customer are told
-select public.store_mark_order_ready((select id from ord), 45000);
+select public.store_mark_order_ready((select id from ord));
 do $$ begin
-  assert (select store_price_minor from public.chk_orders where id=(select id from ord))=45000, 'price saved';
+  assert (select store_status from public.chk_orders where id=(select id from ord))='ready', 'ready';
   assert (select title from public.notifications where recipient_id='11111111-1111-1111-1111-111111111111' and event_type='store_ready')='طلبك جاهز', 'customer told ready';
   assert (select body from public.notifications where recipient_id='44444444-4444-4444-4444-444444444444' and event_type='store_ready') like '%45,000%', 'driver told the price';
 end $$;
@@ -154,12 +163,35 @@ set request.jwt.claim.sub='11111111-1111-1111-1111-111111111111';
 create temp table ord2(id uuid) on commit preserve rows; grant all on ord2 to authenticated;
 insert into ord2 select public.create_store_order('a0000000-0000-4000-8000-000000000001', gen_random_uuid(), gen_random_uuid(), 'x', false, 0);
 reset role; update public.orders set delivery_quote_set_at=now() where id=(select id from ord2);
+insert into public.order_offers(order_id,driver_id,status,expires_at) values ((select id from ord2),'44444444-4444-4444-4444-444444444444','pending',now()+interval '5 minutes');
 set role authenticated; set request.jwt.claim.sub='22222222-2222-2222-2222-222222222222';
 select public.store_respond_order((select id from ord2), false, null, 'خلص الصنف');
 do $$ begin
+  assert (select status from public.chk_orders where id=(select id from ord2))='cancelled', 'rejection cancels the order';
+  assert (select store_reject_reason from public.chk_orders where id=(select id from ord2))='خلص الصنف', 'reason saved on the order';
+  assert (select status from public.order_offers where order_id=(select id from ord2))='revoked', 'pending offer revoked';
+  assert exists (select 1 from public.notifications where recipient_id='44444444-4444-4444-4444-444444444444' and order_id=(select id from ord2) and event_type='store_rejected'), 'offered driver told';
   assert (select count(*) from public.notifications where recipient_id='33333333-3333-3333-3333-333333333333' and event_type='store_rejected')=1, 'admin told of rejection';
   assert (select body from public.notifications where recipient_id='11111111-1111-1111-1111-111111111111' and event_type='store_rejected') like '%خلص الصنف%', 'customer told the reason';
 end $$;
+-- an unanswered order nags the owner and every administrator every 2 minutes
+reset role;
+create temp table ord3(id uuid) on commit preserve rows; grant all on ord3 to authenticated;
+set role authenticated; set request.jwt.claim.sub='11111111-1111-1111-1111-111111111111';
+insert into ord3 select public.create_store_order('a0000000-0000-4000-8000-000000000001', gen_random_uuid(), gen_random_uuid(), 'y', false, 0);
+reset role;
+update public.orders set delivery_quote_set_at=now()-interval '4 minutes' where id=(select id from ord3);
+do $$ begin assert private.nag_unanswered_store_orders()=0, 'no nag before 5 minutes'; end $$;
+update public.orders set delivery_quote_set_at=now()-interval '6 minutes' where id=(select id from ord3);
+do $$ begin
+  assert private.nag_unanswered_store_orders()=1, 'nag after 5 minutes';
+  assert private.nag_unanswered_store_orders()=0, 'not again within 2 minutes';
+  assert (select count(*) from public.notifications where order_id=(select id from ord3) and event_type='store_unanswered' and recipient_id in ('22222222-2222-2222-2222-222222222222','33333333-3333-3333-3333-333333333333'))=2, 'owner and admin nagged';
+  assert not exists (select 1 from public.notifications where order_id=(select id from ord3) and recipient_id='11111111-1111-1111-1111-111111111111' and event_type='store_unanswered'), 'customer not nagged';
+end $$;
+update public.orders set store_last_nag_at=now()-interval '3 minutes' where id=(select id from ord3);
+do $$ begin assert private.nag_unanswered_store_orders()=1, 'nag again after 2 minutes'; end $$;
+set role authenticated; set request.jwt.claim.sub='33333333-3333-3333-3333-333333333333';
 -- unlinking the only owner hides the store
 set request.jwt.claim.sub='33333333-3333-3333-3333-333333333333';
 delete from public.store_owners where user_id='22222222-2222-2222-2222-222222222222';

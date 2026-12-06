@@ -44,6 +44,26 @@ function rememberPushStatus(userId: string, result: PushRegistrationResult) {
   });
 }
 
+/**
+ * Android notification channels. «urgent_ring» is for things somebody must answer (a store's new order, an unanswered
+ * store, a driver + store both accepted): maximum importance, the long ring sound and a strong vibration.
+ * «order_alerts» is the general channel, also at maximum importance. The sound file ships with the app build
+ * (expo-notifications plugin), so a device on an older build keeps the default channel until it updates.
+ */
+export async function ensureAndroidAlertChannels(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  try {
+    const Notifications = await import('expo-notifications');
+    const create = async (id: string, options: Parameters<typeof Notifications.setNotificationChannelAsync>[1], fallback: Parameters<typeof Notifications.setNotificationChannelAsync>[1]) => {
+      try { await Notifications.setNotificationChannelAsync(id, options); } catch { try { await Notifications.setNotificationChannelAsync(id, fallback); } catch { /* the system fallback channel is used */ } }
+    };
+    await create('order_alerts', { name: 'تنبيهات الطلبات', description: 'تحديثات الطلبات والتنبيهات المهمة', importance: Notifications.AndroidImportance.MAX, vibrationPattern: [0, 400, 200, 400, 200, 400], lightColor: '#B7FF30', lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC, enableVibrate: true, showBadge: true },
+      { name: 'تنبيهات الطلبات', importance: Notifications.AndroidImportance.MAX });
+    await create('urgent_ring', { name: 'تنبيهات عاجلة (رنين)', description: 'طلب جديد لمحلك، أو شي لازم تردّ عليه فوراً', importance: Notifications.AndroidImportance.MAX, sound: 'order_ring.wav', vibrationPattern: [0, 800, 400, 800, 400, 800, 400, 800], lightColor: '#B7FF30', lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC, enableVibrate: true, bypassDnd: true, audioAttributes: { usage: Notifications.AndroidAudioUsage.ALARM, contentType: Notifications.AndroidAudioContentType.SONIFICATION } },
+      { name: 'تنبيهات عاجلة (رنين)', importance: Notifications.AndroidImportance.MAX, sound: 'order_ring.wav' });
+  } catch { /* notifications are optional */ }
+}
+
 export function peekPushFailureStage(userId: string): PushFailureStage | null {
   return failureStages.get(userId) ?? null;
 }

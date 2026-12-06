@@ -18,7 +18,7 @@ import { readStoredSession, recheckBackend, supabase, supabaseConfigured } from 
 import { getBackendHealth, subscribeBackendHealth, type BackendHealth } from '@/lib/network-health';
 import { clearCustomerOrderDraft, clearCustomerOrdersSnapshot, loadCustomerOrderDraft, loadCustomerOrdersSnapshot, saveCustomerOrderDraft, saveCustomerOrdersSnapshot, type CustomerOrderImageDraft, type CustomerOrderSnapshot } from '@/lib/customer-order-draft';
 import { clearDriverOrdersSnapshot, loadDriverOrdersSnapshot, saveDriverOrdersSnapshot } from '@/lib/driver-orders-cache';
-import { checkPushStatus, enablePushNotifications, hasRegisteredPushToken, peekPushFailureStage, peekPushStatus, subscribePushStatus, unregisterPushNotifications, type PushFailureStage, type PushRegistrationResult } from '@/lib/push-notifications';
+import { checkPushStatus, ensureAndroidAlertChannels, enablePushNotifications, hasRegisteredPushToken, peekPushFailureStage, peekPushStatus, subscribePushStatus, unregisterPushNotifications, type PushFailureStage, type PushRegistrationResult } from '@/lib/push-notifications';
 import { AuthScreen, PasswordRecoveryScreen } from '@/components/AuthScreen';
 import { LegalLinksSection } from '@/components/LegalLinksSection';
 import { SUPPORT_EMAIL } from '@/lib/legal-contact';
@@ -1698,6 +1698,7 @@ function SignedInHome({ userId, email, accountCreatedAt, inviteToken, openOrderI
     if (guideRole) void markOnboardingDone(guideRole);
     setGuideRole(null);
   };
+  useEffect(() => { void ensureAndroidAlertChannels(); }, []);
   useEffect(() => {
     let active = true;
     void hasRegisteredPushToken(userId).then((registered) => {
@@ -2833,6 +2834,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       if (Date.now() - lastUnansweredOrderCheck.current >= 60_000) {
         lastUnansweredOrderCheck.current = Date.now();
         void supabase.rpc('flag_unanswered_orders').then(() => undefined, () => undefined);
+        void supabase.rpc('nag_unanswered_store_orders').then(() => undefined, () => undefined);
       }
       const [orderResult, driverResult, disputeResult, nameMap] = await Promise.all([
         supabase.from('orders').select('id,is_urgent,customer_id,address_id,accepted_at,delivered_at,delivery_proof_path,purchase_amount_minor,request_text,status,delivery_fee_minor,delivery_quote_set_at,driver_id,created_at,cash_collected_minor,delivery_note,loyalty_points_redeemed,loyalty_discount_minor,loyalty_discount_tier_points,shopping_admin_alerted_at,delivery_admin_alerted_at').order('created_at', { ascending: false }).limit(150),
@@ -3440,7 +3442,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [, setProfileMessage] = useToastMessage();
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   // What the partner store says about each order that was placed with one (a separate query: older databases lack the columns).
-  const [storeInfo, setStoreInfo] = useState<Record<string, { storeId: string; status: string | null; prep: number | null }>>({});
+  const [storeInfo, setStoreInfo] = useState<Record<string, { storeId: string; status: string | null; prep: number | null; price: number | null; reason: string | null }>>({});
   const [ordersLoading, setOrdersLoading] = useState(false);
   const ordersLoaded = useRef(false);
   const [notificationsRefreshKey, setNotificationsRefreshKey] = useState(0);
@@ -3654,10 +3656,14 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (!offer.error && offer.data) { setOfferEnabled(offer.data.loyalty_enabled); setOfferLoaded(true); }
     if (error) return null;
     const rows = data ?? [];
-    void supabase.from('orders').select('id,store_id,store_status,store_prep_minutes').not('store_id', 'is', null).order('created_at', { ascending: false }).limit(30).then(({ data: infoRows, error: infoError }) => {
-      if (infoError || !infoRows) return;
-      setStoreInfo(Object.fromEntries(infoRows.map((row) => [row.id, { storeId: row.store_id ?? '', status: row.store_status, prep: row.store_prep_minutes }])));
-    });
+    void (async () => {
+      const base = () => supabase!.from('orders');
+      let result: { data: { id: string; store_id: string | null; store_status: string | null; store_prep_minutes: number | null; store_price_minor?: number | null; store_reject_reason?: string | null }[] | null; error: unknown } = await base().select('id,store_id,store_status,store_prep_minutes,store_price_minor,store_reject_reason').not('store_id', 'is', null).order('created_at', { ascending: false }).limit(30);
+      // Before the follow-up migration is applied the newer columns are missing: ask for the older ones.
+      if (result.error) result = await base().select('id,store_id,store_status,store_prep_minutes').not('store_id', 'is', null).order('created_at', { ascending: false }).limit(30);
+      if (result.error || !result.data) return;
+      setStoreInfo(Object.fromEntries(result.data.map((row) => [row.id, { storeId: row.store_id ?? '', status: row.store_status, prep: row.store_prep_minutes, price: row.store_price_minor ?? null, reason: row.store_reject_reason ?? null }])));
+    })();
     const overdue = rows.some((order) => order.status === 'searching' && !!order.delivery_quote_set_at && Date.now() - Date.parse(order.delivery_quote_set_at) >= 15 * 60 * 1000);
     if (overdue && Date.now() - lastFlagCheck.current > 60 * 1000) { lastFlagCheck.current = Date.now(); void supabase.rpc('flag_unanswered_orders').then(() => undefined, () => undefined); }
     return rows;
@@ -3976,11 +3982,12 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
             <View style={{ flex: 1 }}><Text numberOfLines={3} style={{ color: c.text, fontSize: 15, fontWeight: '800', lineHeight: 23, textAlign: 'right' }}>{ordersAreStale ? 'تفاصيل الطلب تظهر عند رجوع الاتصال.' : splitPickup(order.request_text).body}</Text></View>
           </View>}
           {!cancelled && <OrderTrack status={order.status} />}
-          {!finished && storeInfo[order.id] ? (() => { const info = storeInfo[order.id]; const name = storesData.stores?.find((store) => store.id === info.storeId)?.name ?? 'المحل'; const total = order.purchase_amount_minor !== null && order.delivery_quote_set_at ? order.purchase_amount_minor + order.delivery_fee_minor - order.loyalty_discount_minor : null;
-            const line = info.status === 'rejected' ? `${name} ما قدر يجهّز طلبك. فريقنا بيتواصل معك.` : info.status === 'picked' ? `السائق استلم طلبك من ${name}.` : info.status === 'ready' ? `طلبك جاهز عند ${name}.` : info.status === 'preparing' ? `${name} عم يجهّز طلبك${info.prep ? ` · حوالي ${info.prep} دقيقة` : ''}.` : `عم ننتظر ${name} يأكّد طلبك.`;
+          {(!finished || storeInfo[order.id]?.status === 'rejected') && storeInfo[order.id] ? (() => { const info = storeInfo[order.id]; const name = storesData.stores?.find((store) => store.id === info.storeId)?.name ?? 'المحل'; const goods = order.purchase_amount_minor ?? info.price; const total = goods !== null && order.delivery_quote_set_at ? goods + order.delivery_fee_minor - order.loyalty_discount_minor : null;
+            const line = info.status === 'rejected' ? `${name} اعتذر عن طلبك وانلغى${info.reason ? `. السبب: ${info.reason}` : ''}.` : info.status === 'picked' ? `السائق استلم طلبك من ${name}.` : info.status === 'ready' ? `طلبك جاهز عند ${name}.` : info.status === 'preparing' ? `${name} عم يجهّز طلبك${info.prep ? ` · حوالي ${info.prep} دقيقة` : ''}.` : `عم ننتظر ${name} يأكّد طلبك.`;
             return <View style={{ backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, padding: 11, gap: 4 }}>
               <Text style={{ color: info.status === 'rejected' ? '#FF8A8A' : c.text, fontSize: 13, fontWeight: '900', textAlign: 'right' }}>🏪 {line}</Text>
-              {total !== null ? <Text style={{ color: c.muted, fontSize: 12.5, textAlign: 'right' }}>مشتريات {numberFormatter.format(order.purchase_amount_minor ?? 0)} + توصيل {numberFormatter.format(order.delivery_fee_minor)}{order.loyalty_discount_minor > 0 ? ` − خصم ${numberFormatter.format(order.loyalty_discount_minor)}` : ''} = <Text style={{ color: c.text, fontWeight: '900' }}>{numberFormatter.format(total)} ل.س</Text></Text> : null}
+              {total !== null ? <Text style={{ color: c.muted, fontSize: 12.5, textAlign: 'right' }}>مشتريات {numberFormatter.format(goods ?? 0)} + توصيل {numberFormatter.format(order.delivery_fee_minor)}{order.loyalty_discount_minor > 0 ? ` − خصم ${numberFormatter.format(order.loyalty_discount_minor)}` : ''} = <Text style={{ color: c.text, fontWeight: '900' }}>{numberFormatter.format(total)} ل.س</Text></Text> : null}
+              {total !== null && info.status !== 'rejected' ? <Text style={{ color: c.muted, fontSize: 11.5, textAlign: 'right' }}>إذا المبلغ مو صحيح، تواصل مع الإدارة من «مشكلة بالطلب» تحت.</Text> : null}
             </View>; })() : null}
           {order.status === 'searching' && <View style={{ backgroundColor: waitedLong(order) ? 'rgba(240,204,131,0.12)' : c.raised, borderColor: waitedLong(order) ? '#C98A2B' : c.border, borderWidth: 1, borderRadius: 14, padding: 11, gap: 3 }}>
             <Text style={{ color: waitedLong(order) ? '#F0CC83' : c.text, fontSize: 13.5, fontWeight: '900', textAlign: 'right' }}>{waitedLong(order) ? 'لسا ما لقينا سائق' : 'عم ندور على سائق لطلبك'}</Text>

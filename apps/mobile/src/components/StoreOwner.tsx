@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Alert, AppState, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Switch, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Switch, TextInput, Vibration, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SymbolView, type AndroidSymbol } from 'expo-symbols';
 import type { Database } from '@labbayk/shared/database.types';
@@ -25,7 +25,7 @@ const money = new Intl.NumberFormat('en-US');
 type OStore = { id: string; name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; paused_until: string | null };
 type OItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; sold_out_until: string | null };
 type OOrder = Database['public']['Functions']['store_list_orders']['Returns'][number];
-type Sheet = { kind: 'accept' | 'reject' | 'ready'; order: OOrder } | null;
+type Sheet = { kind: 'accept' | 'reject'; order: OOrder } | null;
 
 const PREP_OPTIONS = [10, 20, 30, 45];
 const REJECT_REASONS = ['خلص صنف من الطلب', 'المحل مشغول هلأ', 'المحل رح يسكّر', 'ما بنقدر نجهّز هالطلب'];
@@ -39,7 +39,7 @@ function ask(title: string, message: string, label: string): Promise<boolean> {
 }
 const errorText = (message: string) =>
   message.includes('already answered') ? 'تم الرد على هالطلب من قبل.' : message.includes('closed') ? 'هالطلب انتهى أو انلغى.' : message.includes('not being prepared') ? 'لازم تقبل الطلب أول.'
-    : message.includes('Purchase already recorded') ? 'سعر هالطلب مسجّل من قبل.' : message.includes('Invalid price') ? 'اكتب مبلغ صحيح.' : message.includes('Preparation time') ? 'اختار وقت التجهيز.'
+    : message.includes('Purchase already recorded') ? 'سعر هالطلب مسجّل من قبل.' : message.includes('Invalid price') ? 'اكتب سعر الطلب بشكل صحيح.' : message.includes('Preparation time') ? 'اختار وقت التجهيز.'
       : message.includes('not ready') ? 'الطلب لسا مو جاهز.' : message.includes('Invalid pause') ? 'مدة غير صحيحة.' : 'ما زبطت العملية. تأكد من الاتصال وحاول مرة ثانية.';
 
 function Sheet_({ p, title, onClose, children }: { p: Palette; title: string; onClose: () => void; children: ReactNode }) {
@@ -90,6 +90,8 @@ export function StoreOwnerWorkspace({ theme, onToggleTheme, onSignOut }: { userI
   const seenNew = useRef<Set<string> | null>(null);
 
   const refresh = useCallback(async () => {
+    // Fallback for databases without pg_cron: this also makes the unanswered-order reminders go out.
+    void supabase?.rpc('nag_unanswered_store_orders').then(() => undefined, () => undefined);
     const next = await loadAll();
     if (!next) { setFailed(true); return; }
     setFailed(false); setData(next); setNow(new Date());
@@ -111,6 +113,12 @@ export function StoreOwnerWorkspace({ theme, onToggleTheme, onSignOut }: { userI
   const items = useMemo(() => (data?.items ?? []).filter((i) => !store || i.store_id === store.id), [data, store]);
   const newCount = orders.filter((o) => ownerOrderGroup({ orderId: o.order_id, storeStatus: o.store_status, status: o.status }) === 'new').length;
   const pausedNow = store ? isPaused({ pausedUntil: store.paused_until }, now) : false;
+  // While an order waits for an answer the phone keeps vibrating (the push ring covers the background).
+  useEffect(() => {
+    if (!newCount || Platform.OS === 'web') return;
+    Vibration.vibrate([0, 800, 500, 800, 1800], true);
+    return () => Vibration.cancel();
+  }, [newCount]);
 
   const run = async (key: string, action: () => PromiseLike<{ error: { message: string } | null }>, okMessage?: string) => {
     if (busy) return false;
@@ -146,8 +154,10 @@ export function StoreOwnerWorkspace({ theme, onToggleTheme, onSignOut }: { userI
   } else {
     body = <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void refresh().finally(() => setRefreshing(false)); }} tintColor={p.accent} />} contentContainerStyle={{ ...rtl, paddingHorizontal: 18, paddingBottom: 24, gap: 12 }}>
       {data.stores.length > 1 ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, flexDirection: 'row' }}>{data.stores.map((s) => <Chip key={s.id} p={p} label={s.name} on={s.id === store.id} onPress={() => setStoreId(s.id)} />)}</ScrollView> : null}
+      {tab === 'orders' && newCount ? <View accessibilityRole="alert" style={{ padding: 12, borderRadius: 16, backgroundColor: p.accent }}><Text style={{ color: p.onAccent, fontSize: 14.5, fontWeight: '900', textAlign: 'center' }}>🔔 {newCount === 1 ? 'في طلب بانتظار ردّك' : `في ${newCount} طلبات بانتظار ردّك`}</Text></View> : null}
       {failed ? <View style={{ padding: 10, borderRadius: 14, backgroundColor: p.goldBg }}><Text style={{ color: p.goldFg, fontSize: 12.5, textAlign: 'right' }}>ما في اتصال: عم نعرض آخر نسخة، وفيك تسحب لتحديثها.</Text></View> : null}
       {tab === 'orders' ? <OrdersTab p={p} orders={orders} now={now} busy={busy} paused={pausedNow} onSheet={setSheet}
+        onReady={async (order) => { if (await ask('الطلب جاهز؟', `رح نبلّغ السائق والزبون إنو طلب #${order.order_id.slice(0, 6)} جاهز للاستلام.`, 'جاهز')) void run(`ready-${order.order_id}`, () => supabase!.rpc('store_mark_order_ready', { p_order_id: order.order_id }), 'الطلب جاهز وبلّغنا السائق والزبون'); }}
         onPicked={(order) => void run(`pick-${order.order_id}`, () => supabase!.rpc('store_mark_order_picked', { p_order_id: order.order_id }), 'تمام، سجّلنا إنو السائق استلم الطلب')} />
         : tab === 'menu' ? <MenuTab p={p} items={items} now={now} busy={busy} onToggle={(item, available) => void run(`item-${item.id}`, () => supabase!.rpc('store_set_item_available', { p_item_id: item.id, p_available: available }), available ? `${item.name} رجع متوفر` : `${item.name} خلص لليوم`)} />
           : <StoreTab p={p} store={store} now={now} busy={busy} paused={pausedNow} onSignOut={onSignOut}
@@ -169,17 +179,15 @@ export function StoreOwnerWorkspace({ theme, onToggleTheme, onSignOut }: { userI
       </Pressable>; })}
     </View>
     {sheet?.kind === 'accept' ? <AcceptSheet p={p} order={sheet.order} busy={busy === `resp-${sheet.order.order_id}`} onClose={() => setSheet(null)}
-      onAccept={(minutes) => void run(`resp-${sheet.order.order_id}`, () => supabase!.rpc('store_respond_order', { p_order_id: sheet.order.order_id, p_accept: true, p_prep_minutes: minutes }), `قبلنا الطلب · جاهز بعد ${minutes} دقيقة`).then((ok) => { if (ok) setSheet(null); })} /> : null}
+      onAccept={(minutes, price) => void run(`resp-${sheet.order.order_id}`, () => supabase!.rpc('store_respond_order', { p_order_id: sheet.order.order_id, p_accept: true, p_prep_minutes: minutes, p_price_minor: price }), `قبلنا الطلب · جاهز بعد ${minutes} دقيقة`).then((ok) => { if (ok) setSheet(null); })} /> : null}
     {sheet?.kind === 'reject' ? <RejectSheet p={p} order={sheet.order} busy={busy === `resp-${sheet.order.order_id}`} onClose={() => setSheet(null)}
-      onReject={(reason) => void run(`resp-${sheet.order.order_id}`, () => supabase!.rpc('store_respond_order', { p_order_id: sheet.order.order_id, p_accept: false, p_reason: reason }), 'رفضنا الطلب وبلّغنا الإدارة').then((ok) => { if (ok) setSheet(null); })} /> : null}
-    {sheet?.kind === 'ready' ? <PriceSheet p={p} order={sheet.order} busy={busy === `ready-${sheet.order.order_id}`} onClose={() => setSheet(null)}
-      onReady={async (price) => { if (await ask('تأكيد المبلغ', `مجموع المشتريات ${money.format(price)} ل.س. ما بتقدر تعدّله بعدين.`, 'تأكيد')) void run(`ready-${sheet.order.order_id}`, () => supabase!.rpc('store_mark_order_ready', { p_order_id: sheet.order.order_id, p_price_minor: price }), 'الطلب جاهز وبلّغنا السائق والزبون').then((ok) => { if (ok) setSheet(null); }); }} /> : null}
+      onReject={(reason) => void run(`resp-${sheet.order.order_id}`, () => supabase!.rpc('store_respond_order', { p_order_id: sheet.order.order_id, p_accept: false, p_reason: reason }), 'رفضنا الطلب وانلغى. بلّغنا الزبون والإدارة').then((ok) => { if (ok) setSheet(null); })} /> : null}
   </SafeAreaView>;
 }
 const pausedNowColor = (p: Palette, paused: boolean) => (paused ? p.goldFg : p.okFg);
 
 // ---------------------------------------------------------------- orders
-function OrdersTab({ p, orders, now, busy, paused, onSheet, onPicked }: { p: Palette; orders: OOrder[]; now: Date; busy: string | null; paused: boolean; onSheet: (s: Sheet) => void; onPicked: (o: OOrder) => void }) {
+function OrdersTab({ p, orders, now, busy, paused, onSheet, onReady, onPicked }: { p: Palette; orders: OOrder[]; now: Date; busy: string | null; paused: boolean; onSheet: (s: Sheet) => void; onReady: (o: OOrder) => void; onPicked: (o: OOrder) => void }) {
   const groupOf = (o: OOrder) => ownerOrderGroup({ orderId: o.order_id, storeStatus: o.store_status, status: o.status });
   const sections: { key: 'new' | 'preparing' | 'ready' | 'done'; title: string }[] = [{ key: 'new', title: 'طلبات جديدة' }, { key: 'preparing', title: 'عم نجهّزها' }, { key: 'ready', title: 'جاهزة' }, { key: 'done', title: 'انتهت' }];
   if (!orders.length) return <View style={{ alignItems: 'center', gap: 8, paddingVertical: 50 }}>
@@ -190,12 +198,12 @@ function OrdersTab({ p, orders, now, busy, paused, onSheet, onPicked }: { p: Pal
     if (!list.length) return null;
     return <View key={section.key} style={{ gap: 10 }}>
       <Text style={{ color: p.muted, fontSize: 13, fontWeight: '900', textAlign: 'right', marginTop: 6 }}>{section.title} · {list.length}</Text>
-      {list.map((order) => <OrderCard key={order.order_id} p={p} order={order} group={section.key} now={now} busy={busy} onSheet={onSheet} onPicked={onPicked} />)}
+      {list.map((order) => <OrderCard key={order.order_id} p={p} order={order} group={section.key} now={now} busy={busy} onSheet={onSheet} onReady={onReady} onPicked={onPicked} />)}
     </View>;
   })}</>;
 }
 
-function OrderCard({ p, order, group, now, busy, onSheet, onPicked }: { p: Palette; order: OOrder; group: 'new' | 'preparing' | 'ready' | 'done'; now: Date; busy: string | null; onSheet: (s: Sheet) => void; onPicked: (o: OOrder) => void }) {
+function OrderCard({ p, order, group, now, busy, onSheet, onReady, onPicked }: { p: Palette; order: OOrder; group: 'new' | 'preparing' | 'ready' | 'done'; now: Date; busy: string | null; onSheet: (s: Sheet) => void; onReady: (o: OOrder) => void; onPicked: (o: OOrder) => void }) {
   const num = `#${order.order_id.slice(0, 6)}`;
   const cancelled = order.status === 'cancelled'; const rejected = order.store_status === 'rejected';
   const lines = order.request_text.replace(/^الشراء من: .*\n/, '').trim();
@@ -209,7 +217,7 @@ function OrderCard({ p, order, group, now, busy, onSheet, onPicked }: { p: Palet
       <StatusBadge p={p} group={group} order={order} cancelled={cancelled} rejected={rejected} />
     </View>
     <View style={{ backgroundColor: p.raised, borderRadius: 16, padding: 12 }}><Text selectable style={{ color: p.text, fontSize: 15, lineHeight: 25, textAlign: 'right' }}>{lines || order.request_text}</Text></View>
-    {order.price_minor !== null ? <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><Text style={{ color: p.muted, fontSize: 13 }}>مجموع المشتريات</Text><Text style={{ color: p.text, fontSize: 16, fontWeight: '900' }}>{money.format(order.price_minor)} ل.س</Text></View> : null}
+    {order.price_minor !== null ? <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><Text style={{ color: p.muted, fontSize: 13 }}>سعر الطلب (بدون التوصيل)</Text><Text style={{ color: p.text, fontSize: 16, fontWeight: '900' }}>{money.format(order.price_minor)} ل.س</Text></View> : null}
     {order.driver_name && !cancelled ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 11, borderRadius: 16, backgroundColor: p.okBg }}>
       <Text style={{ fontSize: 22 }}>🛵</Text>
       <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: p.okFg, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>السائق</Text><Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{order.driver_name}</Text>{order.driver_phone ? <Text style={{ color: p.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'ltr' }}>{order.driver_phone}</Text> : null}</View>
@@ -219,7 +227,7 @@ function OrderCard({ p, order, group, now, busy, onSheet, onPicked }: { p: Palet
       <Btn p={p} flex label="قبول" onPress={() => onSheet({ kind: 'accept', order })} />
       <Btn p={p} flex tone="danger" label="رفض" onPress={() => onSheet({ kind: 'reject', order })} />
     </View> : null}
-    {group === 'preparing' ? <Btn p={p} label="الطلب جاهز" onPress={() => onSheet({ kind: 'ready', order })} /> : null}
+    {group === 'preparing' ? <Btn p={p} label="الطلب جاهز" busy={busy === `ready-${order.order_id}`} onPress={() => onReady(order)} /> : null}
     {group === 'ready' ? <Btn p={p} tone="quiet" label="السائق استلم الطلب" busy={busy === `pick-${order.order_id}`} onPress={() => onPicked(order)} /> : null}
   </View>;
 }
@@ -228,36 +236,29 @@ function StatusBadge({ p, group, order, cancelled, rejected }: { p: Palette; gro
   return <View style={{ paddingHorizontal: 11, height: 28, borderRadius: 14, backgroundColor: bg, justifyContent: 'center' }}><Text style={{ color: fg, fontSize: 12.5, fontWeight: '900' }}>{text}</Text></View>;
 }
 
-function AcceptSheet({ p, order, busy, onClose, onAccept }: { p: Palette; order: OOrder; busy: boolean; onClose: () => void; onAccept: (minutes: number) => void }) {
-  const [minutes, setMinutes] = useState(20);
+function AcceptSheet({ p, order, busy, onClose, onAccept }: { p: Palette; order: OOrder; busy: boolean; onClose: () => void; onAccept: (minutes: number, price: number) => void }) {
+  const [minutes, setMinutes] = useState(20); const [text, setText] = useState('');
+  const price = parseAmount(text);
   return <Sheet_ p={p} title={`قبول الطلب #${order.order_id.slice(0, 6)}`} onClose={onClose}>
-    <Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'right' }}>بعد قد إيش بيكون الطلب جاهز؟ بنبلّغ الزبون والسائق.</Text>
+    <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>كم سعر الطلب؟</Text>
+    <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>مجموع أسعار الأصناف بس، بدون أجرة التوصيل. السائق بيدفعو للمحل والزبون بيدفعو مع أجرة التوصيل. ما بتقدر تعدّلو بعد القبول.</Text>
+    <TextInput value={text} onChangeText={(v) => setText(v.replace(/[^0-9٠-٩]/g, '').slice(0, 9))} keyboardType="number-pad" placeholder="مثال: 45000" placeholderTextColor={p.muted} accessibilityLabel="سعر الطلب" style={{ color: p.accent, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 16, paddingHorizontal: 16, minHeight: 62, textAlign: 'left', writingDirection: 'ltr', fontSize: 26, fontWeight: '900' }} />
+    {price !== null ? <Text style={{ color: p.muted, fontSize: 13, textAlign: 'right' }}>{money.format(price)} ل.س</Text> : null}
+    <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>بعد قد إيش بيكون جاهز؟</Text>
     <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{PREP_OPTIONS.map((m) => <Chip key={m} p={p} label={`${m} دقيقة`} on={minutes === m} onPress={() => setMinutes(m)} />)}</View>
-    <Btn p={p} label={`قبول · جاهز بعد ${minutes} دقيقة`} busy={busy} onPress={() => onAccept(minutes)} />
+    <Btn p={p} label={`قبول · جاهز بعد ${minutes} دقيقة`} disabled={price === null || price < 1} busy={busy} onPress={() => { if (price !== null) onAccept(minutes, price); }} />
   </Sheet_>;
 }
 function RejectSheet({ p, order, busy, onClose, onReject }: { p: Palette; order: OOrder; busy: boolean; onClose: () => void; onReject: (reason: string) => void }) {
   const [reason, setReason] = useState(REJECT_REASONS[0]); const [custom, setCustom] = useState('');
   const text = (custom.trim() || reason).slice(0, 200);
   return <Sheet_ p={p} title={`رفض الطلب #${order.order_id.slice(0, 6)}`} onClose={onClose}>
-    <Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'right' }}>شو السبب؟ الإدارة رح تتواصل مع الزبون.</Text>
+    <Text style={{ color: p.danger, fontSize: 13, lineHeight: 21, textAlign: 'right', fontWeight: '800' }}>الرفض بيلغي الطلب كامل، والزبون والإدارة بيشوفوا السبب. شو السبب؟</Text>
     <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{REJECT_REASONS.map((r) => <Chip key={r} p={p} label={r} on={!custom.trim() && reason === r} onPress={() => { setReason(r); setCustom(''); }} />)}</View>
     <TextInput value={custom} onChangeText={(v) => setCustom(v.slice(0, 200))} placeholder="سبب ثاني (اختياري)" placeholderTextColor={p.muted} accessibilityLabel="سبب الرفض" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, minHeight: 50, textAlign: 'right', writingDirection: 'rtl', fontSize: 15 }} />
     <Btn p={p} tone="danger" label="رفض الطلب" busy={busy} onPress={() => onReject(text)} />
   </Sheet_>;
 }
-function PriceSheet({ p, order, busy, onClose, onReady }: { p: Palette; order: OOrder; busy: boolean; onClose: () => void; onReady: (price: number) => void }) {
-  const [text, setText] = useState('');
-  const price = parseAmount(text);
-  return <Sheet_ p={p} title={`الطلب #${order.order_id.slice(0, 6)} جاهز`} onClose={onClose}>
-    <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>كم مجموع المشتريات؟</Text>
-    <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>سعر الأصناف بس، بدون أجرة التوصيل. السائق بيدفعه للمحل والزبون بيدفعه مع أجرة التوصيل.</Text>
-    <TextInput value={text} onChangeText={(v) => setText(v.replace(/[^0-9٠-٩]/g, '').slice(0, 9))} keyboardType="number-pad" autoFocus placeholder="مثال: 45000" placeholderTextColor={p.muted} accessibilityLabel="مجموع المشتريات" style={{ color: p.accent, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 16, paddingHorizontal: 16, minHeight: 62, textAlign: 'left', writingDirection: 'ltr', fontSize: 26, fontWeight: '900' }} />
-    {price !== null ? <Text style={{ color: p.muted, fontSize: 13, textAlign: 'right' }}>{money.format(price)} ل.س</Text> : null}
-    <Btn p={p} label="تأكيد: الطلب جاهز" disabled={price === null} busy={busy} onPress={() => { if (price !== null) onReady(price); }} />
-  </Sheet_>;
-}
-
 // ---------------------------------------------------------------- menu
 function MenuTab({ p, items, now, busy, onToggle }: { p: Palette; items: OItem[]; now: Date; busy: string | null; onToggle: (item: OItem, available: boolean) => void }) {
   const asStoreItems: (StoreItem & { raw: OItem })[] = items.map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until, raw: i }));

@@ -51,7 +51,8 @@
         "expo-notifications",
         {
           "color": "#B7FF30",
-          "defaultChannel": "order_updates"
+          "defaultChannel": "order_alerts",
+          "sounds": ["./assets/sounds/order_ring.wav"]
         }
       ],
       [

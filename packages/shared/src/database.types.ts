@@ -742,6 +742,8 @@ export type Database = {
       }
       orders: {
         Row: {
+          store_reject_reason: string | null
+          store_last_nag_at: string | null
           store_id: string | null
           store_status: string | null
           store_prep_minutes: number | null
@@ -793,6 +795,8 @@ export type Database = {
           zone_surcharge_minor: number
         }
         Insert: {
+          store_reject_reason?: string | null
+          store_last_nag_at?: string | null
           store_id?: string | null
           store_status?: string | null
           store_prep_minutes?: number | null
@@ -844,6 +848,8 @@ export type Database = {
           zone_surcharge_minor?: number
         }
         Update: {
+          store_reject_reason?: string | null
+          store_last_nag_at?: string | null
           store_id?: string | null
           store_status?: string | null
           store_prep_minutes?: number | null
@@ -1177,8 +1183,9 @@ export type Database = {
           prep_minutes: number | null; price_minor: number | null; created_at: string; driver_name: string | null; driver_phone: string | null
         }[]
       }
-      store_respond_order: { Args: { p_order_id: string; p_accept: boolean; p_prep_minutes?: number; p_reason?: string }; Returns: undefined }
-      store_mark_order_ready: { Args: { p_order_id: string; p_price_minor: number }; Returns: undefined }
+      store_respond_order: { Args: { p_order_id: string; p_accept: boolean; p_prep_minutes?: number; p_reason?: string; p_price_minor?: number }; Returns: undefined }
+      nag_unanswered_store_orders: { Args: never; Returns: number }
+      store_mark_order_ready: { Args: { p_order_id: string }; Returns: undefined }
       store_mark_order_picked: { Args: { p_order_id: string }; Returns: undefined }
       store_set_paused: { Args: { p_store_id: string; p_until: string | null }; Returns: undefined }
       store_set_item_available: { Args: { p_item_id: string; p_available: boolean }; Returns: undefined }

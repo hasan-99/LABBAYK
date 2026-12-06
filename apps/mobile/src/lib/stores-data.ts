@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { supabase } from '@/lib/supabase';
 import { cacheKey, isFresh, readMemory, readPersisted, writePersisted } from '@/lib/data-cache';
 import { mapStoreRows, type Store, type StoreRow } from '@/lib/stores';
@@ -6,7 +7,9 @@ import { mapStoreRows, type Store, type StoreRow } from '@/lib/stores';
 // One request returns every visible store with its items and active offers (RLS hides the rest).
 // The result is cached (memory + disk), so the home circles and the stores tab open instantly,
 // also on a weak connection, and refresh in the background at most every few minutes.
-const FRESH_MS = 3 * 60 * 1000;
+const FRESH_MS = 2 * 60 * 1000;
+// «خلص لليوم» and «معلّق» change while the app is open: refresh every few minutes and when it comes to the foreground.
+const POLL_MS = 3 * 60 * 1000;
 const STALE_OK_MS = 24 * 60 * 60 * 1000;
 const COLUMNS = 'id,name,kind,area,open_hour,close_hour,tags,icon,tone,logo_path,paused_until,sort_order,created_at,store_items(id,category,name,unit,description,emoji,sort_order,sold_out_until,created_at),store_offers(id,item_id,need,reward,emoji,ends_at,created_at)';
 
@@ -49,7 +52,9 @@ export function useStores(userId: string, enabled = true): StoresState {
     let active = true;
     void readPersisted<Store[]>(key, STALE_OK_MS).then((entry) => { if (active && entry) setStores((current) => current ?? entry.value); });
     void refresh();
-    return () => { active = false; };
+    const timer = setInterval(() => { if (AppState.currentState === 'active') void refresh(true); }, POLL_MS);
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') void refresh(); });
+    return () => { active = false; clearInterval(timer); sub.remove(); };
   }, [enabled, key, refresh]);
   return { stores, loading, failed, refresh };
 }
