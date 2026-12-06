@@ -66,7 +66,6 @@ export function StoreCirclesRow({ stores, loading, theme, onOpenStore, onSeeAll 
   const p = palettes[theme];
   const now = useClock();
   if (!stores && !loading) return null; // never loaded and offline: say nothing rather than something wrong
-  const live = (stores ?? []).reduce((sum, store) => sum + activeOffers(store, now).length, 0);
   return <View style={{ direction: 'rtl', marginBottom: 20 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
       <Text style={{ color: p.text, fontSize: 19, fontWeight: '900' }}>🎁 عروض المحلات</Text>
@@ -92,7 +91,6 @@ export function StoreCirclesRow({ stores, loading, theme, onOpenStore, onSeeAll 
             <Text style={{ color: p.text, fontSize: 12, fontWeight: '800' }}>كل المتاجر</Text>
           </Pressable>
         </ScrollView>
-        {live === 0 ? <View style={{ marginTop: 12 }}><SoonCard p={p} text="عروض المحلات قريباً" hint="ترقبوا هدايا وعروض من محلات شريكة. بتظهر بالدوائر أول ما تنزل." /></View> : null}
       </>}
   </View>;
 }
