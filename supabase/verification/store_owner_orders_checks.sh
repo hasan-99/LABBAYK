@@ -19,13 +19,13 @@ create function private.is_admin() returns boolean language sql stable security 
 grant execute on function private.is_admin() to authenticated;
 create table public.profiles(id uuid primary key, display_name text);
 create table public.driver_profiles(user_id uuid primary key, phone_e164 text, review_status text);
-create table public.orders(id uuid primary key default gen_random_uuid(), customer_id uuid, driver_id uuid, address_id uuid, request_text text, status text default 'requested', delivery_quote_set_at timestamptz, purchase_amount_minor bigint, budget_ceiling_minor bigint, purchase_approved_at timestamptz, purchased_at timestamptz, created_at timestamptz default now());
+create table public.orders(id uuid primary key default gen_random_uuid(), customer_id uuid, driver_id uuid, address_id uuid, request_text text, status text default 'requested', delivery_quote_set_at timestamptz, purchase_amount_minor bigint, budget_ceiling_minor bigint, purchase_approved_at timestamptz, purchased_at timestamptz, idempotency_key uuid, created_at timestamptz default now());
 create table public.order_events(id bigint generated always as identity primary key, order_id uuid references public.orders(id) on delete cascade, actor_id uuid, event_type text not null, details jsonb not null default '{}', created_at timestamptz default now());
 create table public.notifications(id bigint generated always as identity primary key, recipient_id uuid not null, order_id uuid, source_event_id bigint, source_offer_id uuid, event_type text not null, title text not null, body text not null, read_at timestamptz);
 create unique index n_u on public.notifications(recipient_id, source_event_id) where source_event_id is not null;
 grant select on public.notifications to authenticated;
 create function private.create_customer_order(p_key uuid, p_addr uuid, p_text text, p_urgent boolean, p_pts integer) returns uuid language plpgsql security definer set search_path='' as $f$
-declare v uuid; begin insert into public.orders(customer_id,address_id,request_text) values (auth.uid(),p_addr,p_text) returning id into v; return v; end $f$;
+declare v uuid; begin select id into v from public.orders where customer_id=auth.uid() and idempotency_key=p_key; if v is not null then return v; end if; insert into public.orders(customer_id,address_id,request_text,idempotency_key) values (auth.uid(),p_addr,p_text,p_key) returning id into v; return v; end $f$;
 create function private.record_order_purchase(p_order_id uuid,p_purchase_amount_minor bigint) returns text language plpgsql security definer set search_path='' as $f$ begin return 'old'; end $f$;
 -- generic notifier stub: customer + driver get a generic row for every event (like the real one)
 create function private.notify_order_event() returns trigger language plpgsql security definer set search_path='' as $f$
@@ -48,6 +48,7 @@ $P -f "$here/../migrations/20261206120000_partner_stores.sql"
 $P -f "$here/../migrations/20261207100000_store_owner_orders.sql"
 $P -f "$here/../migrations/20261208100000_store_owner_followups.sql"
 $P -f "$here/../migrations/20261208110000_store_cancel_alert_and_additions.sql"
+$P -f "$here/../migrations/20261209100000_store_flow_fixes.sql"
 $P -c "create view public.chk_orders as select * from public.orders; grant select on public.chk_orders to authenticated;"
 $P <<'SQL'
 set role authenticated;
@@ -221,6 +222,32 @@ do $$ begin begin perform public.store_add_order_item((select id from ord4), 'ب
 reset role; update public.orders set status='cancelled', purchase_amount_minor=null where id=(select id from ord4);
 insert into public.order_events(order_id,actor_id,event_type,details) values ((select id from ord4),'11111111-1111-1111-1111-111111111111','customer_cancelled','{"reason":"غيّرت رأيي"}');
 do $$ begin assert (select body from public.notifications where recipient_id='22222222-2222-2222-2222-222222222222' and event_type='store_order_cancelled' and order_id=(select id from ord4)) like '%الزبون ألغى%', 'owner told of the cancellation'; end $$;
+set role authenticated; set request.jwt.claim.sub='33333333-3333-3333-3333-333333333333';
+-- flow fixes: the owner rings once, when the order is priced (before any driver is online), never again
+reset role;
+create temp table ord5(id uuid, key uuid) on commit preserve rows; grant all on ord5 to authenticated;
+insert into ord5 values (null, gen_random_uuid());
+set role authenticated; set request.jwt.claim.sub='11111111-1111-1111-1111-111111111111';
+update ord5 set id = public.create_store_order('a0000000-0000-4000-8000-000000000001', key, gen_random_uuid(), 'z', false, 0);
+-- cancelled before it was ever priced: the owner is not told about an order he never saw
+reset role;
+do $$ begin assert (select count(*) from public.notifications where recipient_id='22222222-2222-2222-2222-222222222222' and order_id=(select id from ord5))=0, 'nothing before the quote'; end $$;
+insert into public.order_events(order_id,actor_id,event_type,details) values ((select id from ord5),'11111111-1111-1111-1111-111111111111','customer_cancelled','{"reason":"x"}');
+do $$ begin assert (select count(*) from public.notifications where recipient_id='22222222-2222-2222-2222-222222222222' and order_id=(select id from ord5))=0, 'no cancel alert for an unseen order'; end $$;
+update public.orders set status='requested' where id=(select id from ord5);
+update public.orders set delivery_quote_set_at=now() where id=(select id from ord5);
+insert into public.order_events(order_id,actor_id,event_type) values ((select id from ord5),'33333333-3333-3333-3333-333333333333','delivery_quote_set');
+do $$ begin assert (select count(*) from public.notifications where recipient_id='22222222-2222-2222-2222-222222222222' and order_id=(select id from ord5) and event_type='store_order_new')=1, 'owner rings at the quote'; end $$;
+insert into public.order_events(order_id,actor_id,event_type) values ((select id from ord5),'33333333-3333-3333-3333-333333333333','offers_dispatched');
+do $$ begin assert (select count(*) from public.notifications where recipient_id='22222222-2222-2222-2222-222222222222' and order_id=(select id from ord5) and event_type='store_order_new')=1, 'a re-dispatch does not ring again'; end $$;
+-- a retried request (same key) returns the same order even if the store has since been paused
+update public.stores set paused_until=now()+interval '1 hour' where id='a0000000-0000-4000-8000-000000000001';
+set role authenticated; set request.jwt.claim.sub='11111111-1111-1111-1111-111111111111';
+do $$ begin assert public.create_store_order('a0000000-0000-4000-8000-000000000001', (select key from ord5), gen_random_uuid(), 'z', false, 0) = (select id from ord5), 'retry returns the same order'; end $$;
+reset role; update public.stores set paused_until=null where id='a0000000-0000-4000-8000-000000000001';
+-- reminders stop after 2 hours
+update public.orders set status='accepted', delivery_quote_set_at=now()-interval '3 hours', store_last_nag_at=null where id=(select id from ord5);
+do $$ begin assert private.nag_unanswered_store_orders()=0, 'no reminders after 2 hours'; end $$;
 set role authenticated; set request.jwt.claim.sub='33333333-3333-3333-3333-333333333333';
 -- unlinking the only owner hides the store
 set request.jwt.claim.sub='33333333-3333-3333-3333-333333333333';

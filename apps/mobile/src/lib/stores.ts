@@ -163,7 +163,8 @@ export function pauseUntil(kind: 'hour' | 'tomorrow', now: Date = new Date()): s
 export type OwnerOrder = { orderId: string; storeStatus: string | null; status: string };
 /** Which list an order sits in on the owner's orders tab. */
 export function ownerOrderGroup(order: OwnerOrder): 'new' | 'preparing' | 'ready' | 'done' {
-  if (order.status === 'cancelled' || order.status === 'delivered' || order.status === 'settled' || order.storeStatus === 'rejected' || order.storeStatus === 'picked') return 'done';
+  // Once the driver has paid for it (or it is on its way) the store has nothing left to do.
+  if (['cancelled', 'delivered', 'settled', 'purchased', 'delivering', 'disputed'].includes(order.status) || order.storeStatus === 'rejected' || order.storeStatus === 'picked') return 'done';
   if (order.storeStatus === 'preparing') return 'preparing';
   if (order.storeStatus === 'ready') return 'ready';
   return 'new';

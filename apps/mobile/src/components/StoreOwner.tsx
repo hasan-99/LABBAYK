@@ -65,18 +65,23 @@ function Chip({ p, label, on, onPress }: { p: Palette; label: string; on: boolea
     <Text style={{ color: on ? p.onAccent : p.text, fontSize: 14, fontWeight: '800' }}>{label}</Text></Pressable>;
 }
 
-async function loadAll(): Promise<{ stores: OStore[]; items: OItem[]; orders: OOrder[] } | null> {
+async function loadAll(userId: string): Promise<{ stores: OStore[]; items: OItem[]; orders: OOrder[] } | null> {
   if (!supabase) return null;
+  // Every visible store is readable by every signed-in user, so the owner's own stores are picked explicitly.
+  const linked = await supabase.from('store_owners').select('store_id').eq('user_id', userId);
+  if (linked.error) return null;
+  const ids = (linked.data ?? []).map((row) => row.store_id);
+  if (!ids.length) return { stores: [], items: [], orders: [] };
   const [s, i, o] = await Promise.all([
-    supabase.from('stores').select('id,name,kind,area,open_hour,close_hour,paused_until').order('created_at'),
-    supabase.from('store_items').select('id,store_id,category,name,unit,description,emoji,sort_order,sold_out_until').order('sort_order').order('created_at'),
+    supabase.from('stores').select('id,name,kind,area,open_hour,close_hour,paused_until').in('id', ids).order('created_at'),
+    supabase.from('store_items').select('id,store_id,category,name,unit,description,emoji,sort_order,sold_out_until').in('store_id', ids).order('sort_order').order('created_at'),
     supabase.rpc('store_list_orders'),
   ]);
   if (s.error || i.error || o.error) return null;
   return { stores: s.data as unknown as OStore[], items: i.data as unknown as OItem[], orders: o.data ?? [] };
 }
 
-export function StoreOwnerWorkspace({ theme, onToggleTheme, onSignOut }: { userId: string; theme: Theme; onToggleTheme: () => void; onSignOut: () => void }) {
+export function StoreOwnerWorkspace({ userId, theme, onToggleTheme, onSignOut }: { userId: string; theme: Theme; onToggleTheme: () => void; onSignOut: () => void }) {
   const p = palettes[theme];
   const toast = useAppToast();
   const [tab, setTab] = useState<'orders' | 'menu' | 'store'>('orders');
@@ -92,7 +97,7 @@ export function StoreOwnerWorkspace({ theme, onToggleTheme, onSignOut }: { userI
   const refresh = useCallback(async () => {
     // Fallback for databases without pg_cron: this also makes the unanswered-order reminders go out.
     void supabase?.rpc('nag_unanswered_store_orders').then(() => undefined, () => undefined);
-    const next = await loadAll();
+    const next = await loadAll(userId);
     if (!next) { setFailed(true); return; }
     setFailed(false); setData(next); setNow(new Date());
     // A toast for every order that arrived since the last look (not for the ones that were already there).
@@ -100,7 +105,7 @@ export function StoreOwnerWorkspace({ theme, onToggleTheme, onSignOut }: { userI
     const known = seenNew.current;
     if (known) { const added = fresh.filter((id) => !known.has(id)); if (added.length) toast(added.length === 1 ? '🔔 وصلك طلب جديد' : `🔔 وصلك ${added.length} طلبات جديدة`); }
     seenNew.current = new Set(fresh);
-  }, [toast]);
+  }, [toast, userId]);
   useEffect(() => { void Promise.resolve().then(refresh); }, [refresh]);
   useEffect(() => {
     const timer = setInterval(() => { if (AppState.currentState === 'active') void refresh(); }, 15000);
@@ -116,9 +121,20 @@ export function StoreOwnerWorkspace({ theme, onToggleTheme, onSignOut }: { userI
   // While an order waits for an answer the phone keeps vibrating (the push ring covers the background).
   useEffect(() => {
     if (!newCount || Platform.OS === 'web') return;
-    Vibration.vibrate([0, 800, 500, 800, 1800], true);
-    return () => Vibration.cancel();
+    const start = () => Vibration.vibrate([0, 800, 500, 800, 1800], true);
+    if (AppState.currentState === 'active') start();
+    // In the background the push ring takes over; the phone must not keep buzzing in a pocket.
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') start(); else Vibration.cancel(); });
+    return () => { sub.remove(); Vibration.cancel(); };
   }, [newCount]);
+  // A sheet for an order that moved on meanwhile (answered elsewhere, cancelled by the customer) is not shown any more.
+  const liveSheet = useMemo<Sheet>(() => {
+    if (!sheet || !data) return sheet;
+    const current = data.orders.find((o) => o.order_id === sheet.order.order_id);
+    if (!current) return sheet;
+    const group = ownerOrderGroup({ orderId: current.order_id, storeStatus: current.store_status, status: current.status });
+    return (sheet.kind === 'add' ? group === 'preparing' || group === 'ready' : group === 'new') ? sheet : null;
+  }, [data, sheet]);
 
   const run = async (key: string, action: () => PromiseLike<{ error: { message: string } | null }>, okMessage?: string) => {
     if (busy) return false;
@@ -178,12 +194,12 @@ export function StoreOwnerWorkspace({ theme, onToggleTheme, onSignOut }: { userI
         <Text style={{ color: on ? p.accent : p.muted, fontSize: 11.5, fontWeight: '800' }}>{t.label}</Text>
       </Pressable>; })}
     </View>
-    {sheet?.kind === 'accept' ? <AcceptSheet p={p} order={sheet.order} busy={busy === `resp-${sheet.order.order_id}`} onClose={() => setSheet(null)}
-      onAccept={(minutes, price) => void run(`resp-${sheet.order.order_id}`, () => supabase!.rpc('store_respond_order', { p_order_id: sheet.order.order_id, p_accept: true, p_prep_minutes: minutes, p_price_minor: price }), `قبلنا الطلب · جاهز بعد ${minutes} دقيقة`).then((ok) => { if (ok) setSheet(null); })} /> : null}
-    {sheet?.kind === 'add' ? <AddItemSheet p={p} order={sheet.order} busy={busy === `add-${sheet.order.order_id}`} onClose={() => setSheet(null)}
-      onAdd={(text, price) => void run(`add-${sheet.order.order_id}`, () => supabase!.rpc('store_add_order_item', { p_order_id: sheet.order.order_id, p_text: text, p_price_minor: price }), 'انضاف للطلب وبلّغنا الزبون والسائق والإدارة').then((ok) => { if (ok) setSheet(null); })} /> : null}
-    {sheet?.kind === 'reject' ? <RejectSheet p={p} order={sheet.order} busy={busy === `resp-${sheet.order.order_id}`} onClose={() => setSheet(null)}
-      onReject={(reason) => void run(`resp-${sheet.order.order_id}`, () => supabase!.rpc('store_respond_order', { p_order_id: sheet.order.order_id, p_accept: false, p_reason: reason }), 'رفضنا الطلب وانلغى. بلّغنا الزبون والإدارة').then((ok) => { if (ok) setSheet(null); })} /> : null}
+    {liveSheet?.kind === 'accept' ? <AcceptSheet p={p} order={liveSheet.order} busy={busy === `resp-${liveSheet.order.order_id}`} onClose={() => setSheet(null)}
+      onAccept={(minutes, price) => void run(`resp-${liveSheet.order.order_id}`, () => supabase!.rpc('store_respond_order', { p_order_id: liveSheet.order.order_id, p_accept: true, p_prep_minutes: minutes, p_price_minor: price }), `قبلنا الطلب · جاهز بعد ${minutes} دقيقة`).then((ok) => { if (ok) setSheet(null); })} /> : null}
+    {liveSheet?.kind === 'add' ? <AddItemSheet p={p} order={liveSheet.order} busy={busy === `add-${liveSheet.order.order_id}`} onClose={() => setSheet(null)}
+      onAdd={(text, price) => void run(`add-${liveSheet.order.order_id}`, () => supabase!.rpc('store_add_order_item', { p_order_id: liveSheet.order.order_id, p_text: text, p_price_minor: price }), 'انضاف للطلب وبلّغنا الزبون والسائق والإدارة').then((ok) => { if (ok) setSheet(null); })} /> : null}
+    {liveSheet?.kind === 'reject' ? <RejectSheet p={p} order={liveSheet.order} busy={busy === `resp-${liveSheet.order.order_id}`} onClose={() => setSheet(null)}
+      onReject={(reason) => void run(`resp-${liveSheet.order.order_id}`, () => supabase!.rpc('store_respond_order', { p_order_id: liveSheet.order.order_id, p_accept: false, p_reason: reason }), 'رفضنا الطلب وانلغى. بلّغنا الزبون والإدارة').then((ok) => { if (ok) setSheet(null); })} /> : null}
   </SafeAreaView>;
 }
 const pausedNowColor = (p: Palette, paused: boolean) => (paused ? p.goldFg : p.okFg);
@@ -259,8 +275,9 @@ function AddItemSheet({ p, order, busy, onClose, onAdd }: { p: Palette; order: O
     <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>مثلاً كولا أو بطاطا زيادة. بتنضاف لنص الطلب، وسعر الطلب بيزيد، والزبون والسائق والإدارة بيشوفوها فوراً. ما بتقدر تضيف بعد ما السائق يدفع.</Text>
     <TextInput value={text} onChangeText={(v) => setText(v.slice(0, 60))} placeholder="اسم الصنف" placeholderTextColor={p.muted} accessibilityLabel="اسم الصنف" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, minHeight: 52, textAlign: 'right', writingDirection: 'rtl', fontSize: 15 }} />
     <TextInput value={priceText} onChangeText={(v) => setPriceText(v.replace(/[^0-9٠-٩]/g, '').slice(0, 8))} keyboardType="number-pad" placeholder="سعرو" placeholderTextColor={p.muted} accessibilityLabel="سعر الصنف" style={{ color: p.accent, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, minHeight: 56, textAlign: 'left', writingDirection: 'ltr', fontSize: 22, fontWeight: '900' }} />
+    {price !== null && price > 10000000 ? <Text style={{ color: p.danger, fontSize: 12.5, textAlign: 'right' }}>سعر الصنف كبير كتير. الحد الأقصى 10,000,000 ل.س.</Text> : null}
     {order.price_minor !== null && price !== null ? <Text style={{ color: p.muted, fontSize: 13, textAlign: 'right' }}>سعر الطلب بيصير {money.format(order.price_minor + price)} ل.س</Text> : null}
-    <Btn p={p} label="إضافة للطلب" disabled={clean.length < 2 || price === null || price < 1} busy={busy} onPress={() => { if (price !== null) onAdd(clean, price); }} />
+    <Btn p={p} label="إضافة للطلب" disabled={clean.length < 2 || price === null || price < 1 || price > 10000000} busy={busy} onPress={() => { if (price !== null) onAdd(clean, price); }} />
   </Sheet_>;
 }
 function RejectSheet({ p, order, busy, onClose, onReject }: { p: Palette; order: OOrder; busy: boolean; onClose: () => void; onReject: (reason: string) => void }) {

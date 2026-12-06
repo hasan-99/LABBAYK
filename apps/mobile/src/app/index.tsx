@@ -1019,7 +1019,12 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     setBusy(true); setMessage('');
     if (amount !== existing) {
       const { error: recordError } = await supabase.rpc('record_order_purchase', { p_order_id: orderId, p_purchase_amount_minor: amount });
-      if (recordError) { setBusy(false); setMessage('ما قدرنا نسجل المشتريات. تأكد من حالة الطلب.'); return; }
+      if (recordError) {
+        setBusy(false);
+        if (/Amount must match|Store has not priced/i.test(recordError.message)) { setMessage('المحل غيّر فاتورة الطلب (أو لسا ما سجّلها). حدّثنا المبلغ، راجعه وجرّب مرة ثانية.'); void refreshNow(); }
+        else setMessage('ما قدرنا نسجل المشتريات. تأكد من حالة الطلب.');
+        return;
+      }
     }
     const { error: confirmError } = await supabase.rpc('confirm_order_purchase', { p_order_id: orderId });
     setBusy(false);
@@ -1713,18 +1718,24 @@ function SignedInHome({ userId, email, accountCreatedAt, inviteToken, openOrderI
     let active = true;
     void (async () => {
       try {
-        const [{ data: driver }, { data: roleRows }, ownerResult] = await Promise.all([
+        const [{ data: driver, error: driverError }, { data: roleRows, error: rolesError }, ownerResult] = await Promise.all([
           supabase!.from('driver_profiles').select('review_status').eq('user_id', userId).maybeSingle(),
           supabase!.from('user_roles').select('role').eq('user_id', userId),
           // A store owner is a customer account linked to a store; older databases lack the table (then: not an owner).
           supabase!.from('store_owners').select('store_id').eq('user_id', userId).limit(1),
         ]);
+        // A failed lookup must not demote anyone: an owner whose request failed for a second would drop into the
+        // customer screens. Only a missing table (older database) means "not an owner"; other errors keep what we knew.
+        const ownerMissing = !!ownerResult.error && /42P01|PGRST205|schema cache|does not exist/i.test(`${ownerResult.error.code ?? ''} ${ownerResult.error.message}`);
+        const ownerKnown = !ownerResult.error || ownerMissing;
         const owner = !ownerResult.error && (ownerResult.data?.length ?? 0) > 0;
-        if (active) {
+        const basicsKnown = !driverError && !rolesError;
+        if (active && (basicsKnown || ownerKnown)) {
           const nextRoles = roleRows?.map((row) => row.role) ?? [];
           serverChecked.current = true;
-          setReviewStatus(driver?.review_status ?? null); setRoles(nextRoles); setIsOwner(owner);
-          void AsyncStorage.setItem(`labbayk-role-${userId}`, JSON.stringify({ reviewStatus: driver?.review_status ?? null, roles: nextRoles, owner })).catch(() => undefined);
+          if (basicsKnown) { setReviewStatus(driver?.review_status ?? null); setRoles(nextRoles); }
+          if (ownerKnown) setIsOwner(owner);
+          if (basicsKnown && ownerKnown) void AsyncStorage.setItem(`labbayk-role-${userId}`, JSON.stringify({ reviewStatus: driver?.review_status ?? null, roles: nextRoles, owner })).catch(() => undefined);
         }
       } finally { if (active) setChecked(true); }
     })();

@@ -133,6 +133,9 @@ assert.ok(Date.parse(m.pauseUntil('tomorrow', at(8))) - at(8).getTime() < 2 * 24
 assert.equal(m.ownerOrderGroup({ orderId: 'a', storeStatus: 'new', status: 'searching' }), 'new');
 assert.equal(m.ownerOrderGroup({ orderId: 'a', storeStatus: null, status: 'searching' }), 'new');
 assert.equal(m.ownerOrderGroup({ orderId: 'a', storeStatus: 'preparing', status: 'accepted' }), 'preparing');
+assert.equal(m.ownerOrderGroup({ orderId: 'a', storeStatus: 'preparing', status: 'purchased' }), 'done'); // the driver already paid
+assert.equal(m.ownerOrderGroup({ orderId: 'a', storeStatus: 'ready', status: 'delivering' }), 'done');
+assert.equal(m.ownerOrderGroup({ orderId: 'a', storeStatus: 'ready', status: 'shopping' }), 'ready');
 assert.equal(m.ownerOrderGroup({ orderId: 'a', storeStatus: 'ready', status: 'assigned' }), 'ready');
 assert.equal(m.ownerOrderGroup({ orderId: 'a', storeStatus: 'picked', status: 'delivering' }), 'done');
 assert.equal(m.ownerOrderGroup({ orderId: 'a', storeStatus: 'rejected', status: 'cancelled' }), 'done');
