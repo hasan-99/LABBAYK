@@ -829,6 +829,8 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   const [operationsAreStale, setOperationsAreStale] = useState(false);
   const [ordersSyncedAt, setOrdersSyncedAt] = useState('');
   const [purchaseDrafts, setPurchaseDrafts] = useState<Record<string,string>>({});
+  // Orders placed with a partner store: the store's own invoice total (entered by its owner) is what the driver pays.
+  const [storeFacts, setStoreFacts] = useState<Record<string, { price: number | null; status: string | null }>>({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [, setMessage] = useToastMessage();
@@ -874,6 +876,9 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       currentOrders = (assigned.data ?? []).map((order) => ({ ...order, address: order.address ?? null }));
       setActiveOrders(currentOrders);
       setActiveOrdersCount(currentOrders.length);
+      if (currentOrders.length) void supabase.from('orders').select('id,store_price_minor,store_status').in('id', currentOrders.map((order) => order.id)).not('store_id', 'is', null).then(({ data: facts, error: factsError }) => {
+        if (!factsError && facts) setStoreFacts(Object.fromEntries(facts.map((row) => [row.id, { price: row.store_price_minor, status: row.store_status }])));
+      });
       void saveDriverOrdersSnapshot(userId, currentOrders).then((snapshot) => setOrdersSyncedAt(snapshot.syncedAt)).catch(() => {});
     }
     if (!offerRows.error) {
@@ -1007,7 +1012,9 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     if (!supabase || !online || operationsAreStale) { setMessage('هالإجراء يحتاج اتصالاً بالخادم. تأكد من الإنترنت وحدّث الصفحة.'); return; }
     const existing = activeOrders.find((order) => order.id === orderId)?.purchase_amount_minor ?? null;
     const draft = (purchaseDrafts[orderId] ?? '').trim();
-    const amount = draft ? Number(draft) : existing;
+    const fact = storeFacts[orderId];
+    if (fact && fact.price === null) { setMessage('استنى المحل يجهّز الطلب ويسجّل المبلغ. إذا تأخر، تواصل مع الإدارة.'); return; }
+    const amount = fact?.price ?? (draft ? Number(draft) : existing);
     if (amount === null || !Number.isSafeInteger(amount) || amount < 0) { setMessage('أدخل قيمة المشتريات بالليرة السورية كرقم صحيح.'); return; }
     setBusy(true); setMessage('');
     if (amount !== existing) {
@@ -1231,8 +1238,9 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       {imagesOpen[order.id] ? <AdminImageStrip orderId={order.id} size={76} emptyText="ما في صور بهالطلب." /> : null}
       {['accepted', 'assigned'].includes(order.status) && <Pressable disabled={locked} onPress={() => void startShopping(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>بدء التسوق ←</Text></Pressable>}
       {order.status === 'shopping' && <View style={{ gap: 7 }}>
-        <Text style={{ color: c.text, fontSize: 13, fontWeight: '800', textAlign: 'right' }}>المبلغ اللي دفعته عند الصندوق · ل.س</Text>
-        <TextInput value={purchaseDrafts[order.id] ?? (order.purchase_amount_minor !== null ? String(order.purchase_amount_minor) : '')} onChangeText={(value) => setPurchaseDrafts((current) => ({ ...current, [order.id]: value.replace(/\D/g, '') }))} keyboardType="number-pad" textAlign="left" placeholder="مثال: 25000" placeholderTextColor="#839188" style={[s.field, { fontSize: 20, fontWeight: '900', color: c.primary, textAlign: 'left', writingDirection: 'ltr' }]} accessibilityLabel="قيمة المشتريات" />
+        <Text style={{ color: c.text, fontSize: 13, fontWeight: '800', textAlign: 'right' }}>{storeFacts[order.id] ? 'فاتورة المحل · ل.س' : 'المبلغ اللي دفعته عند الصندوق · ل.س'}</Text>
+        {storeFacts[order.id] ? <Text style={{ color: c.muted, fontSize: 12, lineHeight: 19, textAlign: 'right' }}>{storeFacts[order.id].price === null ? `🏪 الطلب من محل شريك (${storeFacts[order.id].status === 'preparing' ? 'عم يجهّزه' : storeFacts[order.id].status === 'ready' ? 'جاهز' : 'بانتظار المحل'}). المحل بيسجّل مجموع المشتريات وبيظهرلك هون.` : '🏪 المبلغ سجّله المحل نفسه. ادفعه وخد الطلب.'}</Text> : null}
+        <TextInput editable={!storeFacts[order.id]} value={storeFacts[order.id]?.price != null ? String(storeFacts[order.id].price) : (purchaseDrafts[order.id] ?? (order.purchase_amount_minor !== null ? String(order.purchase_amount_minor) : ''))} onChangeText={(value) => setPurchaseDrafts((current) => ({ ...current, [order.id]: value.replace(/\D/g, '') }))} keyboardType="number-pad" textAlign="left" placeholder="مثال: 25000" placeholderTextColor="#839188" style={[s.field, { fontSize: 20, fontWeight: '900', color: c.primary, textAlign: 'left', writingDirection: 'ltr' }]} accessibilityLabel="قيمة المشتريات" />
         <Pressable disabled={locked} onPress={() => void confirmPurchase(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>{busy ? 'لحظة…' : 'تأكيد الشراء ←'}</Text></Pressable>
       </View>}
       {!operationsAreStale && order.status === 'purchased' && <Pressable disabled={locked} onPress={() => void startDelivery(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>بدء التوصيل ←</Text></Pressable>}
