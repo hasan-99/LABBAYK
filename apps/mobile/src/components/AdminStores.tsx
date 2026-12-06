@@ -69,7 +69,7 @@ export function AdminStoresCard({ theme, onOpen, refreshKey = 0 }: { theme: 'dar
   return <View style={{ ...rtl, gap: 12, padding: 14, borderRadius: 20, borderWidth: 1, borderColor: p.accent, backgroundColor: p.surface }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
       <View style={{ width: 40, height: 40, borderRadius: 13, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Sym name="storefront" color={p.accent} size={20} /></View>
-      <View style={{ flex: 1 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900' }}>المتاجر والعروض</Text><View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: p.okBg }}><Text style={{ color: p.okFg, fontSize: 10.5, fontWeight: '900' }}>جديد</Text></View></View><Text style={{ color: p.muted, fontSize: 12, marginTop: 2 }}>المحلات اللي بتظهر للزبائن وعروضها</Text></View>
+      <View style={{ flex: 1 }}><Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900' }}>المتاجر والعروض</Text><Text style={{ color: p.muted, fontSize: 12, marginTop: 2 }}>المحلات اللي بتظهر للزبائن وعروضها</Text></View><View style={{ paddingHorizontal: 9, paddingVertical: 3, borderRadius: 8, backgroundColor: '#1C2F3A' }}><Text style={{ color: '#80CAFF', fontSize: 11, fontWeight: '900' }}>جديد</Text></View>
     </View>
     <View style={{ flexDirection: 'row', gap: 8 }}>{stat(counts?.stores ?? null, 'محلات')}{stat(counts?.offers ?? null, 'عروض فعّالة')}{stat(counts?.hidden ?? null, 'مخفية')}</View>
     <Pressable onPress={onOpen} accessibilityRole="button" accessibilityLabel="إدارة المتاجر" style={{ minHeight: 50, borderRadius: 15, backgroundColor: p.accent, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.onAccent, fontSize: 15, fontWeight: '900' }}>إدارة المتاجر ‹</Text></Pressable>
@@ -189,8 +189,8 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
           <View style={box}>{g.rows.map((item, index) => <View key={item.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
             {tile(item.emoji)}
             <View style={{ flex: 1, minWidth: 0, gap: 4 }}><Text style={{ color: p.text, fontSize: 15, fontWeight: '900' }}>{item.name}</Text><Text style={{ color: p.muted, fontSize: 11.5 }}>{item.unit}{item.description ? ` · ${item.description}` : ''}</Text>{myOffers.some((o) => o.item_id === item.id) ? <View style={{ flexDirection: 'row' }}>{chip('🎁 عليه عرض', 'gold')}</View> : null}</View>
-            {pencil(`تعديل ${item.name}`, () => setSheet({ kind: 'item', id: item.id }))}
             {trash(`حذف ${item.name}`, () => void del(`حذف ${item.name}؟`, 'العروض المربوطة بهذا الصنف رح تنحذف كمان.', () => supabase!.from('store_items').delete().eq('id', item.id), 'انحذف الصنف.'))}
+            {pencil(`تعديل ${item.name}`, () => setSheet({ kind: 'item', id: item.id }))}
           </View>)}</View>
         </View>)}
         <View style={{ ...rtl, flexDirection: 'row', gap: 8, padding: 12, borderRadius: 14, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border }}><Sym name="info" size={16} color={p.muted} /><Text style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 19 }}>ما في أسعار: السعر بيتحدد وقت الشراء والسائق بيسجّل المبلغ الفعلي.</Text></View>
@@ -204,11 +204,10 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
           <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
             <Text style={{ color: p.text, fontSize: 14.5, fontWeight: '900', lineHeight: 22 }}>اطلب {offer.need > 1 ? `${offer.need} × ` : ''}{item?.name ?? '—'} وخد {offer.reward}</Text>
             <Text style={{ color: ended ? p.danger : p.muted, fontSize: 11.5 }}>{untilLabel(offer.ends_at)}</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{chip(item?.name ?? '—', 'mute')}{ended ? chip('منتهي', 'mute') : chip(offer.active ? 'فعّال' : 'موقوف', offer.active ? 'ok' : 'mute')}</View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{chip(item?.name ?? '—', 'mute')}{ended ? chip('منتهي', 'mute') : <Pressable onPress={() => void run(() => supabase!.from('store_offers').update({ active: !offer.active }).eq('id', offer.id), offer.active ? 'العرض موقوف.' : 'العرض فعّال.')} accessibilityRole="button" accessibilityLabel={offer.active ? 'إيقاف العرض' : 'تفعيل العرض'} hitSlop={6}>{chip(offer.active ? 'فعّال' : 'موقوف', offer.active ? 'ok' : 'mute')}</Pressable>}</View>
           </View>
-          <Switch value={offer.active} disabled={busy} onValueChange={(v) => void run(() => supabase!.from('store_offers').update({ active: v }).eq('id', offer.id), v ? 'العرض فعّال.' : 'العرض موقوف.')} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel="تفعيل العرض" />
-          {pencil('تعديل العرض', () => setSheet({ kind: 'offer', id: offer.id }))}
           {trash('حذف العرض', () => void del('حذف العرض؟', 'ما فينا نرجّعه.', () => supabase!.from('store_offers').delete().eq('id', offer.id), 'انحذف العرض.'))}
+          {pencil('تعديل العرض', () => setSheet({ kind: 'offer', id: offer.id }))}
         </View>; })}</View> : null}
       </> : null}
 
@@ -246,6 +245,16 @@ function SaveBtn({ p, label, onPress, disabled, busy }: { p: Palette; label: str
   return <Pressable disabled={disabled || busy} onPress={onPress} accessibilityRole="button" style={{ minHeight: 54, borderRadius: 18, backgroundColor: p.accent, alignItems: 'center', justifyContent: 'center', opacity: disabled || busy ? 0.45 : 1 }}>{busy ? <ActivityIndicator color={p.onAccent} /> : <Text style={{ color: p.onAccent, fontSize: 16, fontWeight: '900' }}>{label}</Text>}</Pressable>;
 }
 
+function HourSelect({ p, label, value, onChange }: { p: Palette; label: string; value: number; onChange: (h: number) => void }) {
+  const [open, setOpen] = useState(false);
+  return <View style={{ flex: 1, gap: 7 }}><Label p={p}>{label}</Label>
+    <Pressable onPress={() => setOpen(true)} accessibilityRole="button" accessibilityLabel={`${label}: ${formatHour(value)}`} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 52, paddingHorizontal: 14, borderRadius: 15, borderWidth: 1, borderColor: p.border, backgroundColor: p.bg }}>
+      <Text style={{ color: p.text, fontSize: 15, fontWeight: '800' }}>{formatHour(value)}</Text><Sym name="arrow_drop_down" size={22} color={p.muted} />
+    </Pressable>
+    {open ? <Sheet_ p={p} title={label} onClose={() => setOpen(false)}><View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{HOUR_OPTIONS.map((h) => { const on = h.hour === value; return <Pressable key={h.hour} onPress={() => { onChange(h.hour); setOpen(false); }} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ minWidth: 70, paddingHorizontal: 14, minHeight: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? p.accent : p.bg, borderWidth: 1, borderColor: on ? p.accent : p.border }}><Text style={{ color: on ? p.onAccent : p.text, fontSize: 14, fontWeight: '800' }}>{h.label}</Text></Pressable>; })}</View></Sheet_> : null}
+  </View>;
+}
+
 type StoreValues = { name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; tags: string[]; icon: StoreIcon; tone: StoreTone };
 function StoreForm({ p, busy, initial, onSave, onDelete }: { p: Palette; busy: boolean; initial: AStore | null; onSave: (v: StoreValues, logo: LogoChange) => void; onDelete?: () => void }) {
   const [name, setName] = useState(initial?.name ?? '');
@@ -279,9 +288,8 @@ function StoreForm({ p, busy, initial, onSave, onDelete }: { p: Palette; busy: b
     <Field p={p} label="اسم المحل" value={name} onChange={setName} max={60} placeholder="مثال: بزورية الرفاعي" />
     <Chips p={p} label="نوع المحل" options={STORE_KINDS.map((k) => ({ key: k.key, label: k.label }))} value={kind} onChange={setKind} />
     <Field p={p} label="المنطقة" value={area} onChange={setArea} max={80} placeholder="مثال: الميدان · دمشق" />
-    <Chips p={p} label="يفتح" options={HOUR_OPTIONS.map((h) => ({ key: h.hour, label: h.label }))} value={open} onChange={setOpen} scroll />
-    <Chips p={p} label="يسكّر (نفس وقت الفتح = طول اليوم)" options={HOUR_OPTIONS.map((h) => ({ key: h.hour, label: h.label }))} value={close} onChange={setClose} scroll />
-    <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>الدوام: {hoursLabel({ openHour: open, closeHour: close })} · بتوقيت دمشق ({formatHour(open)} → {formatHour(close)})</Text>
+    <View style={{ ...rtl, flexDirection: 'row', gap: 12 }}><HourSelect p={p} label="يفتح" value={open} onChange={setOpen} /><HourSelect p={p} label="يسكّر" value={close} onChange={setClose} /></View>
+    <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>الدوام: {hoursLabel({ openHour: open, closeHour: close })} · بتوقيت دمشق. نفس وقت الفتح والإغلاق = طول اليوم.</Text>
     <View style={{ gap: 7 }}><Label p={p}>كلمات للبحث</Label>
       <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{tags.map((t) => <Pressable key={t} onPress={() => setTags(tags.filter((x) => x !== t))} accessibilityRole="button" accessibilityLabel={`حذف الكلمة ${t}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, minHeight: 38, borderRadius: 19, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border }}><Text style={{ color: p.text, fontSize: 13, fontWeight: '800' }}>{t}</Text><Text style={{ color: p.muted, fontSize: 12, fontWeight: '900' }}>✕</Text></Pressable>)}</View>
       <TextInput value={tagText} onChangeText={(v) => setTagText(v.slice(0, 24))} onSubmitEditing={addTag} onBlur={addTag} returnKeyType="done" placeholder="اكتب كلمة واضغط تم (مثال: خضار)" placeholderTextColor={p.muted} accessibilityLabel="كلمة بحث" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'right', writingDirection: 'rtl' }} /></View>
