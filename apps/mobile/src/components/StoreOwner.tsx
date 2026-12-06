@@ -7,6 +7,7 @@ import type { Database } from '@labbayk/shared/database.types';
 import { AppText as Text } from '@/components/AppText';
 import { useAppToast } from '@/components/Toast';
 import { supabase } from '@/lib/supabase';
+import { useSupportContact, whatsappUrl } from '@/lib/support-contact';
 import { agoLabel, formatHour, groupItems, hoursLabel, isPaused, isSoldOut, kindLabel, ownerOrderGroup, parseAmount, pauseEndLabel, pauseUntil, type StoreItem, type StoreKind } from '@/lib/stores';
 
 // The restaurant-owner app: three tabs (الطلبات / القائمة / المحل). The owner answers new orders with a
@@ -318,6 +319,7 @@ function MenuTab({ p, items, now, busy, onToggle }: { p: Palette; items: OItem[]
 // ---------------------------------------------------------------- the store
 function StoreTab({ p, store, now, busy, paused, phone, onSavePhone, onPause, onResume, onSignOut }: { p: Palette; store: OStore; now: Date; busy: string | null; paused: boolean; phone: string; onSavePhone: (value: string) => PromiseLike<boolean>; onPause: (kind: 'hour' | 'tomorrow') => void; onResume: () => void; onSignOut: () => void }) {
   const [phoneText, setPhoneText] = useState(phone);
+  const support = useSupportContact();
   const confirmPause = async (kind: 'hour' | 'tomorrow') => { if (await ask('توقيف استقبال الطلبات؟', kind === 'hour' ? 'المحل رح يظهر معلّق عند الزباين لمدة ساعة.' : 'المحل رح يظهر معلّق عند الزباين لبكرا الصبح.', 'توقيف')) onPause(kind); };
   return <>
     <View style={{ backgroundColor: paused ? p.goldBg : p.surface, borderRadius: 22, borderWidth: 1, borderColor: paused ? p.goldFg : p.border, padding: 16, gap: 12 }}>
@@ -337,6 +339,10 @@ function StoreTab({ p, store, now, busy, paused, phone, onSavePhone, onPause, on
       <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{phone ? 'الإدارة بتتصل فيك على هالرقم إذا في طلب بدو متابعة.' : 'حط رقمك حتى تقدر الإدارة تتصل فيك لما يصير في طلب بدو متابعة.'} الرقم ما بيشوفو الزباين ولا السائقين.</Text>
       <TextInput value={phoneText} onChangeText={(v) => setPhoneText(v.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[^0-9+]/g, '').slice(0, 16))} keyboardType="phone-pad" placeholder="مثال: 0944123456" placeholderTextColor={p.muted} accessibilityLabel="رقم تلفونك" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, minHeight: 52, textAlign: 'left', writingDirection: 'ltr', fontSize: 18, fontWeight: '800' }} />
       <Btn p={p} label="حفظ الرقم" disabled={phoneText === phone || (phoneText !== '' && !/^\+?[0-9]{7,15}$/.test(phoneText))} busy={busy === 'phone'} onPress={() => void onSavePhone(phoneText)} />
+    </View>
+    <View style={{ flexDirection: 'row', gap: 10 }}>
+      {support?.phone ? <Pressable onPress={() => void Linking.openURL(`tel:${support.phone}`).catch(() => undefined)} accessibilityRole="button" accessibilityLabel="اتصل بالإدارة" style={{ flex: 1, minHeight: 50, borderRadius: 15, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 14, fontWeight: '900' }}>📞 اتصل بالإدارة</Text></Pressable> : null}
+      {support?.whatsapp ? <Pressable onPress={() => void Linking.openURL(whatsappUrl(support.whatsapp as string)).catch(() => undefined)} accessibilityRole="button" accessibilityLabel="واتساب الإدارة" style={{ flex: 1, minHeight: 50, borderRadius: 15, backgroundColor: '#25D366', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#06210F', fontSize: 14, fontWeight: '900' }}>💬 واتساب الإدارة</Text></Pressable> : null}
     </View>
     <Text style={{ color: p.muted, fontSize: 12, lineHeight: 20, textAlign: 'right' }}>لتعديل الاسم أو ساعات العمل أو الأصناف، تواصل مع الإدارة.</Text>
     <Btn p={p} tone="quiet" label="تسجيل الخروج" onPress={onSignOut} />
