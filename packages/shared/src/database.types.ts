@@ -1186,6 +1186,7 @@ export type Database = {
       store_respond_order: { Args: { p_order_id: string; p_accept: boolean; p_prep_minutes?: number; p_reason?: string; p_price_minor?: number }; Returns: undefined }
       nag_unanswered_store_orders: { Args: never; Returns: number }
       store_mark_order_ready: { Args: { p_order_id: string }; Returns: undefined }
+      store_add_order_item: { Args: { p_order_id: string; p_text: string; p_price_minor: number }; Returns: undefined }
       store_mark_order_picked: { Args: { p_order_id: string }; Returns: undefined }
       store_set_paused: { Args: { p_store_id: string; p_until: string | null }; Returns: undefined }
       store_set_item_available: { Args: { p_item_id: string; p_available: boolean }; Returns: undefined }

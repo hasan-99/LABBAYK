@@ -25,7 +25,7 @@ const money = new Intl.NumberFormat('en-US');
 type OStore = { id: string; name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; paused_until: string | null };
 type OItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; sold_out_until: string | null };
 type OOrder = Database['public']['Functions']['store_list_orders']['Returns'][number];
-type Sheet = { kind: 'accept' | 'reject'; order: OOrder } | null;
+type Sheet = { kind: 'accept' | 'reject' | 'add'; order: OOrder } | null;
 
 const PREP_OPTIONS = [10, 20, 30, 45];
 const REJECT_REASONS = ['خلص صنف من الطلب', 'المحل مشغول هلأ', 'المحل رح يسكّر', 'ما بنقدر نجهّز هالطلب'];
@@ -39,7 +39,7 @@ function ask(title: string, message: string, label: string): Promise<boolean> {
 }
 const errorText = (message: string) =>
   message.includes('already answered') ? 'تم الرد على هالطلب من قبل.' : message.includes('closed') ? 'هالطلب انتهى أو انلغى.' : message.includes('not being prepared') ? 'لازم تقبل الطلب أول.'
-    : message.includes('Purchase already recorded') ? 'سعر هالطلب مسجّل من قبل.' : message.includes('Invalid price') ? 'اكتب سعر الطلب بشكل صحيح.' : message.includes('Preparation time') ? 'اختار وقت التجهيز.'
+    : message.includes('Purchase already recorded') ? 'سعر هالطلب مسجّل من قبل.' : message.includes('Invalid item text') ? 'اكتب اسم الصنف (من حرفين لـ 60 حرف).' : message.includes('too long') ? 'نص الطلب صار طويل كتير.' : message.includes('Invalid price') ? 'اكتب السعر بشكل صحيح.' : message.includes('Preparation time') ? 'اختار وقت التجهيز.'
       : message.includes('not ready') ? 'الطلب لسا مو جاهز.' : message.includes('Invalid pause') ? 'مدة غير صحيحة.' : 'ما زبطت العملية. تأكد من الاتصال وحاول مرة ثانية.';
 
 function Sheet_({ p, title, onClose, children }: { p: Palette; title: string; onClose: () => void; children: ReactNode }) {
@@ -180,6 +180,8 @@ export function StoreOwnerWorkspace({ theme, onToggleTheme, onSignOut }: { userI
     </View>
     {sheet?.kind === 'accept' ? <AcceptSheet p={p} order={sheet.order} busy={busy === `resp-${sheet.order.order_id}`} onClose={() => setSheet(null)}
       onAccept={(minutes, price) => void run(`resp-${sheet.order.order_id}`, () => supabase!.rpc('store_respond_order', { p_order_id: sheet.order.order_id, p_accept: true, p_prep_minutes: minutes, p_price_minor: price }), `قبلنا الطلب · جاهز بعد ${minutes} دقيقة`).then((ok) => { if (ok) setSheet(null); })} /> : null}
+    {sheet?.kind === 'add' ? <AddItemSheet p={p} order={sheet.order} busy={busy === `add-${sheet.order.order_id}`} onClose={() => setSheet(null)}
+      onAdd={(text, price) => void run(`add-${sheet.order.order_id}`, () => supabase!.rpc('store_add_order_item', { p_order_id: sheet.order.order_id, p_text: text, p_price_minor: price }), 'انضاف للطلب وبلّغنا الزبون والسائق والإدارة').then((ok) => { if (ok) setSheet(null); })} /> : null}
     {sheet?.kind === 'reject' ? <RejectSheet p={p} order={sheet.order} busy={busy === `resp-${sheet.order.order_id}`} onClose={() => setSheet(null)}
       onReject={(reason) => void run(`resp-${sheet.order.order_id}`, () => supabase!.rpc('store_respond_order', { p_order_id: sheet.order.order_id, p_accept: false, p_reason: reason }), 'رفضنا الطلب وانلغى. بلّغنا الزبون والإدارة').then((ok) => { if (ok) setSheet(null); })} /> : null}
   </SafeAreaView>;
@@ -227,6 +229,7 @@ function OrderCard({ p, order, group, now, busy, onSheet, onReady, onPicked }: {
       <Btn p={p} flex label="قبول" onPress={() => onSheet({ kind: 'accept', order })} />
       <Btn p={p} flex tone="danger" label="رفض" onPress={() => onSheet({ kind: 'reject', order })} />
     </View> : null}
+    {group === 'preparing' || group === 'ready' ? <Btn p={p} tone="quiet" label="➕ إضافة شي للطلب" onPress={() => onSheet({ kind: 'add', order })} /> : null}
     {group === 'preparing' ? <Btn p={p} label="الطلب جاهز" busy={busy === `ready-${order.order_id}`} onPress={() => onReady(order)} /> : null}
     {group === 'ready' ? <Btn p={p} tone="quiet" label="السائق استلم الطلب" busy={busy === `pick-${order.order_id}`} onPress={() => onPicked(order)} /> : null}
   </View>;
@@ -247,6 +250,17 @@ function AcceptSheet({ p, order, busy, onClose, onAccept }: { p: Palette; order:
     <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>بعد قد إيش بيكون جاهز؟</Text>
     <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{PREP_OPTIONS.map((m) => <Chip key={m} p={p} label={`${m} دقيقة`} on={minutes === m} onPress={() => setMinutes(m)} />)}</View>
     <Btn p={p} label={`قبول · جاهز بعد ${minutes} دقيقة`} disabled={price === null || price < 1} busy={busy} onPress={() => { if (price !== null) onAccept(minutes, price); }} />
+  </Sheet_>;
+}
+function AddItemSheet({ p, order, busy, onClose, onAdd }: { p: Palette; order: OOrder; busy: boolean; onClose: () => void; onAdd: (text: string, price: number) => void }) {
+  const [text, setText] = useState(''); const [priceText, setPriceText] = useState('');
+  const price = parseAmount(priceText); const clean = text.trim();
+  return <Sheet_ p={p} title={`إضافة للطلب #${order.order_id.slice(0, 6)}`} onClose={onClose}>
+    <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>مثلاً كولا أو بطاطا زيادة. بتنضاف لنص الطلب، وسعر الطلب بيزيد، والزبون والسائق والإدارة بيشوفوها فوراً. ما بتقدر تضيف بعد ما السائق يدفع.</Text>
+    <TextInput value={text} onChangeText={(v) => setText(v.slice(0, 60))} placeholder="اسم الصنف" placeholderTextColor={p.muted} accessibilityLabel="اسم الصنف" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, minHeight: 52, textAlign: 'right', writingDirection: 'rtl', fontSize: 15 }} />
+    <TextInput value={priceText} onChangeText={(v) => setPriceText(v.replace(/[^0-9٠-٩]/g, '').slice(0, 8))} keyboardType="number-pad" placeholder="سعرو" placeholderTextColor={p.muted} accessibilityLabel="سعر الصنف" style={{ color: p.accent, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, minHeight: 56, textAlign: 'left', writingDirection: 'ltr', fontSize: 22, fontWeight: '900' }} />
+    {order.price_minor !== null && price !== null ? <Text style={{ color: p.muted, fontSize: 13, textAlign: 'right' }}>سعر الطلب بيصير {money.format(order.price_minor + price)} ل.س</Text> : null}
+    <Btn p={p} label="إضافة للطلب" disabled={clean.length < 2 || price === null || price < 1} busy={busy} onPress={() => { if (price !== null) onAdd(clean, price); }} />
   </Sheet_>;
 }
 function RejectSheet({ p, order, busy, onClose, onReject }: { p: Palette; order: OOrder; busy: boolean; onClose: () => void; onReject: (reason: string) => void }) {

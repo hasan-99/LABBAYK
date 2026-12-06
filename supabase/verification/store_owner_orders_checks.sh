@@ -47,6 +47,7 @@ SQL
 $P -f "$here/../migrations/20261206120000_partner_stores.sql"
 $P -f "$here/../migrations/20261207100000_store_owner_orders.sql"
 $P -f "$here/../migrations/20261208100000_store_owner_followups.sql"
+$P -f "$here/../migrations/20261208110000_store_cancel_alert_and_additions.sql"
 $P -c "create view public.chk_orders as select * from public.orders; grant select on public.chk_orders to authenticated;"
 $P <<'SQL'
 set role authenticated;
@@ -191,6 +192,35 @@ do $$ begin
 end $$;
 update public.orders set store_last_nag_at=now()-interval '3 minutes' where id=(select id from ord3);
 do $$ begin assert private.nag_unanswered_store_orders()=1, 'nag again after 2 minutes'; end $$;
+-- the owner adds an item to an accepted order: text, store price and notifications update
+reset role;
+create temp table ord4(id uuid) on commit preserve rows; grant all on ord4 to authenticated;
+set role authenticated; set request.jwt.claim.sub='11111111-1111-1111-1111-111111111111';
+insert into ord4 select public.create_store_order('a0000000-0000-4000-8000-000000000001', gen_random_uuid(), gen_random_uuid(), '1 × برغر', false, 0);
+reset role; update public.orders set delivery_quote_set_at=now(), driver_id='44444444-4444-4444-4444-444444444444', status='accepted' where id=(select id from ord4);
+set role authenticated; set request.jwt.claim.sub='22222222-2222-2222-2222-222222222222';
+do $$ begin begin perform public.store_add_order_item((select id from ord4), 'كولا', 5000); assert false, 'added before accepting';
+  exception when raise_exception then if sqlerrm like 'added before%' then raise; end if; end; end $$;
+select public.store_respond_order((select id from ord4), true, 20::smallint, null, 30000);
+select public.store_add_order_item((select id from ord4), 'كولا', 5000);
+do $$ begin
+  assert (select store_price_minor from public.chk_orders where id=(select id from ord4))=35000, 'store price grew by the added item';
+  assert (select request_text from public.chk_orders where id=(select id from ord4)) like '%➕ من المحل: كولا (5,000 ل.س)%', 'line appended to the order';
+  assert (select body from public.notifications where recipient_id='11111111-1111-1111-1111-111111111111' and event_type='store_item_added') like '%35,000%', 'customer told the new total';
+  assert exists (select 1 from public.notifications where recipient_id='44444444-4444-4444-4444-444444444444' and event_type='store_item_added'), 'driver told';
+  assert exists (select 1 from public.notifications where recipient_id='33333333-3333-3333-3333-333333333333' and event_type='store_item_added'), 'admin told';
+  begin perform public.store_add_order_item((select id from ord4), 'x', 5000); assert false, 'short text';
+  exception when raise_exception then if sqlerrm like 'short text%' then raise; end if; end;
+end $$;
+-- once the driver recorded the purchase, nothing can be added
+reset role; update public.orders set purchase_amount_minor=35000, status='shopping' where id=(select id from ord4);
+set role authenticated; set request.jwt.claim.sub='22222222-2222-2222-2222-222222222222';
+do $$ begin begin perform public.store_add_order_item((select id from ord4), 'بطاطا', 3000); assert false, 'added after purchase';
+  exception when raise_exception then if sqlerrm like 'added after%' then raise; end if; end; end $$;
+-- the customer cancels while the owner prepares: the owner is told
+reset role; update public.orders set status='cancelled', purchase_amount_minor=null where id=(select id from ord4);
+insert into public.order_events(order_id,actor_id,event_type,details) values ((select id from ord4),'11111111-1111-1111-1111-111111111111','customer_cancelled','{"reason":"غيّرت رأيي"}');
+do $$ begin assert (select body from public.notifications where recipient_id='22222222-2222-2222-2222-222222222222' and event_type='store_order_cancelled' and order_id=(select id from ord4)) like '%الزبون ألغى%', 'owner told of the cancellation'; end $$;
 set role authenticated; set request.jwt.claim.sub='33333333-3333-3333-3333-333333333333';
 -- unlinking the only owner hides the store
 set request.jwt.claim.sub='33333333-3333-3333-3333-333333333333';
