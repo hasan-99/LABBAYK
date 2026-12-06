@@ -7,7 +7,7 @@ export type StoreIcon = 'storefront' | 'restaurant' | 'bakery_dining' | 'shoppin
 
 export type StoreItem = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sortOrder: number };
 export type StoreOffer = { id: string; itemId: string; need: number; reward: string; emoji: string; endsAt: string | null };
-export type Store = { id: string; name: string; kind: StoreKind; area: string; openHour: number; closeHour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; items: StoreItem[]; offers: StoreOffer[] };
+export type Store = { id: string; name: string; kind: StoreKind; area: string; openHour: number; closeHour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logoUri: string | null; items: StoreItem[]; offers: StoreOffer[] };
 export type Cart = Record<string, number>; // item id -> quantity
 
 export const STORE_KINDS: { key: StoreKind; label: string; plural: string }[] = [
@@ -113,11 +113,12 @@ export function filterStores(stores: Store[], kind: StoreKind | 'all', query: st
 // ---------- Rows from the database ----------
 type ItemRow = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; created_at?: string };
 type OfferRow = { id: string; item_id: string; need: number; reward: string; emoji: string; ends_at: string | null; created_at?: string };
-export type StoreRow = { id: string; name: string; kind: string; area: string; open_hour: number; close_hour: number; tags: string[] | null; icon: string; tone: string; sort_order?: number; created_at?: string; store_items?: ItemRow[] | null; store_offers?: OfferRow[] | null };
+export type StoreRow = { id: string; name: string; kind: string; area: string; open_hour: number; close_hour: number; tags: string[] | null; icon: string; tone: string; logo_path?: string | null; sort_order?: number; created_at?: string; store_items?: ItemRow[] | null; store_offers?: OfferRow[] | null };
 const KIND_KEYS = new Set<string>(STORE_KINDS.map((k) => k.key));
 const ICON_KEYS = new Set<string>(STORE_ICONS.map((i) => i.key));
-export function mapStoreRows(rows: StoreRow[]): Store[] {
+export function mapStoreRows(rows: StoreRow[], logoUrl: (path: string) => string = () => ''): Store[] {
   return rows.map((row) => ({
+    logoUri: row.logo_path ? logoUrl(row.logo_path) || null : null,
     id: row.id, name: row.name, area: row.area, openHour: row.open_hour, closeHour: row.close_hour, tags: row.tags ?? [],
     kind: (KIND_KEYS.has(row.kind) ? row.kind : 'other') as StoreKind,
     icon: (ICON_KEYS.has(row.icon) ? row.icon : 'storefront') as StoreIcon,

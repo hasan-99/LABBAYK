@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import { AccessibilityInfo, Animated, Easing, Modal, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { Image } from 'expo-image';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { AppText as Text } from '@/components/AppText';
 import {
@@ -31,6 +32,11 @@ const ART: Record<StoreKind, [string, string, string]> = {
 };
 const IOS_ICON: Record<StoreIcon, SFSymbol> = { storefront: 'storefront.fill', restaurant: 'fork.knife', bakery_dining: 'birthday.cake.fill', shopping_cart: 'cart.fill', local_cafe: 'cup.and.saucer.fill', icecream: 'snowflake' };
 
+/** The store's logo when it has one (circle-cropped by the parent), otherwise its icon. */
+function Mark({ store, size, color }: { store: Store; size: number; color: string }) {
+  if (store.logoUri) return <Image source={{ uri: store.logoUri }} cachePolicy="memory-disk" contentFit="cover" transition={120} style={{ width: '100%', height: '100%' }} accessibilityLabel={`شعار ${store.name}`} />;
+  return <Glyph icon={store.icon} size={size} color={color} />;
+}
 function Glyph({ icon, size = 24, color }: { icon: StoreIcon; size?: number; color: string }) {
   return <SymbolView name={{ ios: IOS_ICON[icon], android: icon as AndroidSymbol, web: icon as AndroidSymbol }} tintColor={color} size={size} />;
 }
@@ -74,7 +80,7 @@ export function StoreCirclesRow({ stores, loading, theme, onOpenStore, onSeeAll 
             const n = activeOffers(store, now).length;
             return <Pressable key={store.id} onPress={() => onOpenStore(store.id)} accessibilityRole="button" accessibilityLabel={`${store.name}${n ? `، ${n} ${offersNoun(n)}` : ''}`} style={{ width: 76, alignItems: 'center', gap: 6 }}>
               <View style={{ width: 72, height: 72, borderRadius: 36, padding: 3, backgroundColor: n ? LIME : p.border }}>
-                <View style={{ flex: 1, borderRadius: 33, borderWidth: 3, borderColor: p.bg, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}><Glyph icon={store.icon} size={28} color={theme === 'dark' ? LIME : p.accent} /></View>
+                <View style={{ flex: 1, borderRadius: 33, borderWidth: 3, borderColor: p.bg, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}><Mark store={store} size={28} color={theme === 'dark' ? LIME : p.accent} /></View>
                 {n ? <View style={{ position: 'absolute', top: -3, right: -3, width: 26, height: 26, borderRadius: 13, backgroundColor: LIME, borderWidth: 3, borderColor: p.bg, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 11 }}>🎁</Text></View> : null}
               </View>
               <Text numberOfLines={1} style={{ color: p.text, fontSize: 12, fontWeight: '800', maxWidth: 76 }}>{store.name}</Text>
@@ -170,8 +176,8 @@ function StatusPill({ store, now, left = 10, top = 10 }: { store: Store; now: Da
   </View>;
 }
 function Logo({ store, size, p, theme, border }: { store: Store; size: number; p: Palette; theme: Theme; border: number }) {
-  return <View style={{ width: size, height: size, borderRadius: size * 0.3, borderWidth: border, borderColor: p.bg, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}>
-    <Glyph icon={store.icon} size={size * 0.5} color={theme === 'dark' ? LIME : p.accent} /></View>;
+  return <View style={{ width: size, height: size, borderRadius: size * 0.3, borderWidth: border, borderColor: p.bg, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+    <Mark store={store} size={size * 0.5} color={theme === 'dark' ? LIME : p.accent} /></View>;
 }
 
 function StoreCard({ store, p, theme, now, onPress }: { store: Store; p: Palette; theme: Theme; now: Date; onPress: () => void }) {

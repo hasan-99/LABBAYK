@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useState, type ComponentType, type ReactNode } from 'react';
+import * as ImagePicker from 'expo-image-picker';
+import { Image } from 'expo-image';
+import { shrinkPhoto } from '@/lib/image-compress';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Switch, TextInput, View } from 'react-native';
 import { SymbolView, type AndroidSymbol } from 'expo-symbols';
 import { AppText as Text } from '@/components/AppText';
@@ -17,7 +20,7 @@ const palettes: Record<'dark' | 'light', Palette> = {
   light: { bg: '#F4F8F1', surface: '#FFFFFF', raised: '#EFF5E8', border: '#DCE4D8', text: '#20241F', muted: '#5D645B', accent: '#287A55', onAccent: '#FFFFFF', danger: '#B42318', dangerBg: '#FBE9E7', goldBg: '#FFF1D6', goldFg: '#8A5A00', okBg: '#E0F4EA', okFg: '#1B6B47', scrim: 'rgba(20,30,24,0.45)', sheet: '#FFFFFF' },
 };
 
-type AStore = { id: string; name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; visible: boolean; sort_order: number };
+type AStore = { id: string; name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logo_path: string | null; visible: boolean; sort_order: number };
 type AItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number };
 type AOffer = { id: string; store_id: string; item_id: string; need: number; reward: string; emoji: string; ends_at: string | null; active: boolean };
 type Write = PromiseLike<{ error: { message: string } | null }>;
@@ -37,11 +40,14 @@ function ask(title: string, message: string, label: string): Promise<boolean> {
   return new Promise((resolve) => Alert.alert(title, message, [{ text: 'رجوع', style: 'cancel', onPress: () => resolve(false) }, { text: label, style: 'destructive', onPress: () => resolve(true) }], { cancelable: true, onDismiss: () => resolve(false) }));
 }
 const rtl = { direction: 'rtl' } as const;
+const logoUrl = (path: string | null) => (path && supabase ? supabase.storage.from('store-logos').getPublicUrl(path).data.publicUrl : null);
+type LogoChange = { draft: { uri: string; mimeType: string; extension: string } | null; remove: boolean };
 
 async function fetchAll() {
   if (!supabase) return null;
+  const storeColumns = (columns: string) => supabase!.from('stores').select(columns).order('sort_order').order('created_at');
   const [s, i, o] = await Promise.all([
-    supabase.from('stores').select('id,name,kind,area,open_hour,close_hour,tags,icon,tone,visible,sort_order').order('sort_order').order('created_at'),
+    storeColumns('id,name,kind,area,open_hour,close_hour,tags,icon,tone,logo_path,visible,sort_order').then((r) => r.error ? storeColumns('id,name,kind,area,open_hour,close_hour,tags,icon,tone,visible,sort_order') : r),
     supabase.from('store_items').select('id,store_id,category,name,unit,description,emoji,sort_order').order('sort_order').order('created_at'),
     supabase.from('store_offers').select('id,store_id,item_id,need,reward,emoji,ends_at,active').order('created_at', { ascending: false }),
   ]);
@@ -128,7 +134,7 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
         const tone = STORE_TONE_COLORS[store.tone];
         return <View key={store.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
           <Pressable onPress={() => setView({ kind: 'store', id: store.id, tab: 'info' })} accessibilityRole="button" accessibilityLabel={`فتح ${store.name}`} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 }}>
-            <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: tone.bg, alignItems: 'center', justifyContent: 'center' }}><Sym name={ICON_SYMBOL[store.icon]} size={23} color={tone.fg} /></View>
+            <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: tone.bg, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>{store.logo_path ? <Image source={{ uri: logoUrl(store.logo_path) ?? '' }} cachePolicy="memory-disk" contentFit="cover" style={{ width: '100%', height: '100%' }} accessibilityLabel={`شعار ${store.name}`} /> : <Sym name={ICON_SYMBOL[store.icon]} size={23} color={tone.fg} />}</View>
             <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
               <Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900' }}>{store.name}</Text>
               <Text style={{ color: p.muted, fontSize: 11.5 }}>{kindLabel(store.kind)} · {store.area}</Text>
@@ -157,7 +163,22 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
       </View>
 
       {tab === 'info' ? <StoreForm key={store?.id ?? 'new'} p={p} busy={busy} initial={store}
-        onSave={(v) => void run(() => store ? supabase!.from('stores').update(v).eq('id', store.id) : supabase!.from('stores').insert({ ...v, visible: false, sort_order: stores.length }), store ? 'انحفظت التعديلات.' : 'انضاف المحل (مخفي حتى تفعّله).', store ? undefined : toList)}
+        onSave={(v, logo) => void run(async () => {
+          let logo_path: string | null | undefined;
+          if (logo.draft) {
+            try {
+              const body = await fetch(logo.draft.uri).then((response) => response.arrayBuffer());
+              const path = `${store?.id ?? 'new'}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.${logo.draft.extension}`;
+              const { error: uploadError } = await supabase!.storage.from('store-logos').upload(path, body, { contentType: logo.draft.mimeType, cacheControl: '31536000', upsert: false });
+              if (uploadError) throw uploadError;
+              logo_path = path;
+            } catch { return { error: { message: 'logo upload failed' } }; }
+          } else if (logo.remove) logo_path = null;
+          const values = logo_path === undefined ? v : { ...v, logo_path };
+          const result = await (store ? supabase!.from('stores').update(values).eq('id', store.id) : supabase!.from('stores').insert({ ...values, visible: false, sort_order: stores.length }));
+          if (!result.error && store?.logo_path && logo_path !== undefined) void supabase!.storage.from('store-logos').remove([store.logo_path]);
+          return result;
+        }, store ? 'انحفظت التعديلات.' : 'انضاف المحل (مخفي حتى تفعّله).', store ? undefined : toList)}
         onDelete={store ? () => void del(`حذف ${store.name}؟`, 'رح تنحذف كل أصنافه وعروضه، وما فينا نرجّعهن.', () => supabase!.from('stores').delete().eq('id', store.id), 'انحذف المحل.', toList) : undefined} /> : null}
 
       {store && tab === 'items' ? <>
@@ -226,7 +247,7 @@ function SaveBtn({ p, label, onPress, disabled, busy }: { p: Palette; label: str
 }
 
 type StoreValues = { name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; tags: string[]; icon: StoreIcon; tone: StoreTone };
-function StoreForm({ p, busy, initial, onSave, onDelete }: { p: Palette; busy: boolean; initial: AStore | null; onSave: (v: StoreValues) => void; onDelete?: () => void }) {
+function StoreForm({ p, busy, initial, onSave, onDelete }: { p: Palette; busy: boolean; initial: AStore | null; onSave: (v: StoreValues, logo: LogoChange) => void; onDelete?: () => void }) {
   const [name, setName] = useState(initial?.name ?? '');
   const [kind, setKind] = useState<StoreKind>(initial?.kind ?? 'bazouriya');
   const [area, setArea] = useState(initial?.area ?? '');
@@ -236,6 +257,22 @@ function StoreForm({ p, busy, initial, onSave, onDelete }: { p: Palette; busy: b
   const [tagText, setTagText] = useState('');
   const [icon, setIcon] = useState<StoreIcon>(initial?.icon ?? 'storefront');
   const [tone, setTone] = useState<StoreTone>(initial?.tone ?? 'lime');
+  const [logoDraft, setLogoDraft] = useState<LogoChange['draft']>(null);
+  const [logoRemoved, setLogoRemoved] = useState(false);
+  const [logoError, setLogoError] = useState('');
+  const pickLogo = async () => {
+    setLogoError('');
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.8, exif: false });
+    if (result.canceled || !result.assets[0]) return;
+    const picked = result.assets[0];
+    const shrunk = await shrinkPhoto(picked, 512, 0.82);
+    const mimeType = (shrunk?.mimeType ?? picked.mimeType ?? 'image/jpeg').toLowerCase();
+    const extension = ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' } as Record<string, string>)[mimeType];
+    if (!extension) { setLogoError('اختار صورة JPEG أو PNG أو WebP.'); return; }
+    if (!shrunk && picked.fileSize && picked.fileSize > 2 * 1024 * 1024) { setLogoError('حجم الصورة أكبر من 2 ميغابايت.'); return; }
+    setLogoDraft({ uri: shrunk?.uri ?? picked.uri, mimeType, extension }); setLogoRemoved(false);
+  };
+  const shownLogo = logoDraft ? logoDraft.uri : !logoRemoved ? logoUrl(initial?.logo_path ?? null) : null;
   const addTag = () => { const t = tagText.trim().slice(0, 24); if (t && tags.length < 8 && !tags.includes(t)) setTags([...tags, t]); setTagText(''); };
   const valid = name.trim().length > 0 && area.trim().length > 0;
   return <View style={{ ...rtl, gap: 16, padding: 14, borderRadius: 19, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface }}>
@@ -248,10 +285,19 @@ function StoreForm({ p, busy, initial, onSave, onDelete }: { p: Palette; busy: b
     <View style={{ gap: 7 }}><Label p={p}>كلمات للبحث</Label>
       <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{tags.map((t) => <Pressable key={t} onPress={() => setTags(tags.filter((x) => x !== t))} accessibilityRole="button" accessibilityLabel={`حذف الكلمة ${t}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, minHeight: 38, borderRadius: 19, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border }}><Text style={{ color: p.text, fontSize: 13, fontWeight: '800' }}>{t}</Text><Text style={{ color: p.muted, fontSize: 12, fontWeight: '900' }}>✕</Text></Pressable>)}</View>
       <TextInput value={tagText} onChangeText={(v) => setTagText(v.slice(0, 24))} onSubmitEditing={addTag} onBlur={addTag} returnKeyType="done" placeholder="اكتب كلمة واضغط تم (مثال: خضار)" placeholderTextColor={p.muted} accessibilityLabel="كلمة بحث" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'right', writingDirection: 'rtl' }} /></View>
+    <View style={{ gap: 7 }}><Label p={p}>شعار المحل (اختياري)</Label>
+      <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <View style={{ width: 72, height: 72, borderRadius: 36, overflow: 'hidden', borderWidth: 1, borderColor: p.border, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>{shownLogo ? <Image source={{ uri: shownLogo }} contentFit="cover" style={{ width: '100%', height: '100%' }} accessibilityLabel="معاينة الشعار" /> : <Sym name={ICON_SYMBOL[icon]} size={30} color={p.muted} />}</View>
+        <View style={{ flex: 1, gap: 8 }}>
+          <Pressable onPress={() => void pickLogo()} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: p.raised, borderWidth: 1, borderColor: p.border }}><Text style={{ color: p.text, fontSize: 13.5, fontWeight: '900' }}>{shownLogo ? 'تغيير الصورة' : 'رفع صورة'}</Text></Pressable>
+          {shownLogo ? <Pressable onPress={() => { setLogoDraft(null); setLogoRemoved(true); }} accessibilityRole="button" accessibilityLabel="إزالة الشعار" style={{ minHeight: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg }}><Text style={{ color: p.danger, fontSize: 13, fontWeight: '900' }}>إزالة الصورة</Text></Pressable> : null}
+        </View>
+      </View>
+      <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right', lineHeight: 18 }}>{logoError || 'إذا ما رفعت صورة، بيظهر المحل بالأيقونة اللي بتختارها تحت.'}</Text></View>
     <View style={{ gap: 7 }}><Label p={p}>الأيقونة واللون</Label>
       <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{STORE_ICONS.map((i) => { const on = icon === i.key; return <Pressable key={i.key} onPress={() => setIcon(i.key)} accessibilityRole="button" accessibilityLabel={i.label} accessibilityState={{ selected: on }} style={{ width: 48, height: 48, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? p.accent : p.bg, borderWidth: 1, borderColor: on ? p.accent : p.border }}><Sym name={ICON_SYMBOL[i.key]} size={22} color={on ? p.onAccent : p.text} /></Pressable>; })}</View>
       <View style={{ ...rtl, flexDirection: 'row', gap: 10, marginTop: 4 }}>{STORE_TONES.map((t) => { const on = tone === t; const c = STORE_TONE_COLORS[t]; return <Pressable key={t} onPress={() => setTone(t)} accessibilityRole="button" accessibilityLabel={`لون ${t}`} accessibilityState={{ selected: on }} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: c.bg, borderWidth: on ? 3 : 1, borderColor: on ? p.text : p.border }} />; })}</View></View>
-    <SaveBtn p={p} label={initial ? 'حفظ التعديلات' : 'إضافة المحل'} disabled={!valid} busy={busy} onPress={() => onSave({ name: name.trim(), kind, area: area.trim(), open_hour: open, close_hour: close, tags, icon, tone })} />
+    <SaveBtn p={p} label={initial ? 'حفظ التعديلات' : 'إضافة المحل'} disabled={!valid} busy={busy} onPress={() => onSave({ name: name.trim(), kind, area: area.trim(), open_hour: open, close_hour: close, tags, icon, tone }, { draft: logoDraft, remove: logoRemoved })} />
     {onDelete ? <Pressable onPress={onDelete} accessibilityRole="button" accessibilityLabel="حذف المحل" style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg }}><Sym name="delete" size={19} color={p.danger} /><Text style={{ color: p.danger, fontSize: 15, fontWeight: '900' }}>حذف المحل</Text></Pressable> : null}
   </View>;
 }
