@@ -1,8 +1,8 @@
 -- =====================================================================
--- لَبّيك: هجرات المتاجر الشريكة وصاحب المحل (7 أقسام) للصق في Supabase > SQL Editor
+-- لَبّيك: هجرات المتاجر الشريكة وصاحب المحل (8 أقسام) للصق في Supabase > SQL Editor
 -- =====================================================================
 -- الخطوة 1: شغّل استعلام الفحص تحت لتعرف أي الأقسام مطبّقة.
--- الخطوة 2: شغّل فقط الأقسام اللي عندها applied = false، قسماً قسماً وبالترتيب (1 ثم 2 ... 7).
+-- الخطوة 2: شغّل فقط الأقسام اللي عندها applied = false، قسماً قسماً وبالترتيب (1 ثم 2 ... 8).
 --           لا تشغّل قسماً مطبّقاً: أوامره غير قابلة للتكرار.
 -- ملاحظة: بعد القسم 3 المحلات الظاهرة حالياً بتنخفي لحد ما تربط لكل محل صاحب.
 -- نسخة للقراءة؛ المصدر الحقيقي مجلد supabase/migrations.
@@ -14,7 +14,8 @@ union all select '3) صاحب المحل وطلبات المحلات', to_regcla
 union all select '4) متابعة: سعر عند القبول، رفض يلغي، تذكير', exists (select 1 from information_schema.columns where table_schema='public' and table_name='orders' and column_name='store_last_nag_at')
 union all select '5) إشعار الإلغاء وإضافة أصناف', to_regprocedure('public.store_add_order_item(uuid,text,bigint)') is not null
 union all select '6) إصلاحات المسارات (تنبيه صاحب المحل مرة وحدة، إعادة الطلب، حدّ التذكير)', pg_get_functiondef('public.create_store_order(uuid,uuid,uuid,text,boolean,integer)'::regprocedure) like '%a retry of a request%'
-union all select '7) نوع محمصة', pg_get_constraintdef((select oid from pg_constraint where conname='stores_kind_check' and conrelid='public.stores'::regclass)) like '%roastery%';
+union all select '7) نوع محمصة', pg_get_constraintdef((select oid from pg_constraint where conname='stores_kind_check' and conrelid='public.stores'::regclass)) like '%roastery%'
+union all select '8) أرقام المحلات (للإدارة فقط)', to_regclass('public.store_contacts') is not null;
 
 -- =====================================================================
 -- القسم 1: 20261206120000_partner_stores.sql
@@ -1207,3 +1208,19 @@ $$;
 alter table public.stores drop constraint if exists stores_kind_check;
 alter table public.stores add constraint stores_kind_check
   check (kind in ('bazouriya', 'roastery', 'restaurant', 'sweets', 'grocery', 'bakery', 'other'));
+
+-- =====================================================================
+-- القسم 8: 20261209120000_store_contacts.sql
+-- =====================================================================
+-- A phone number for each store, visible to administrators only (never to customers or drivers), so the admin
+-- can call a store that has not answered an order. Kept in its own table because stores is readable by everyone.
+create table public.store_contacts (
+  store_id uuid primary key references public.stores(id) on delete cascade,
+  phone text not null check (phone ~ '^\+?[0-9]{7,15}$'),
+  updated_at timestamptz not null default now()
+);
+alter table public.store_contacts enable row level security;
+create policy store_contacts_admin on public.store_contacts for all to authenticated
+  using ((select private.is_admin())) with check ((select private.is_admin()));
+revoke all on public.store_contacts from public, anon, authenticated;
+grant select, insert, update, delete on public.store_contacts to authenticated;

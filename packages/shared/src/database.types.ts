@@ -1045,6 +1045,12 @@ export type Database = {
         Update: { created_at?: string; store_id?: string; user_id?: string }
         Relationships: []
       }
+      store_contacts: {
+        Row: { phone: string; store_id: string; updated_at: string }
+        Insert: { phone: string; store_id: string; updated_at?: string }
+        Update: { phone?: string; store_id?: string; updated_at?: string }
+        Relationships: []
+      }
       store_invites: {
         Row: { code: string; created_at: string; created_by: string | null; expires_at: string; id: string; redeemed_at: string | null; redeemed_by: string | null; revoked_at: string | null; store_id: string }
         Insert: { code: string; created_at?: string; created_by?: string | null; expires_at?: string; id?: string; redeemed_at?: string | null; redeemed_by?: string | null; revoked_at?: string | null; store_id: string }

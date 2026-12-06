@@ -2831,6 +2831,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const [filterSource, setFilterSource] = useState<string>('all');
   const [storeOrders, setStoreOrders] = useState<Record<string, { storeId: string; status: string | null }>>({});
   const [storeNames, setStoreNames] = useState<Record<string, string>>({});
+  const [storePhones, setStorePhones] = useState<Record<string, string>>({});
   const [openFilter, setOpenFilter] = useState<'driver' | 'period' | 'status' | null>(null);
   const [visible, setVisible] = useState(25);
   // Settled and cancelled orders show as one compact row; tapping opens the full card (one at a time).
@@ -2905,7 +2906,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       const searchingIds = rows.filter((order) => order.status === 'searching').map((order) => order.id);
       const driverIds = [...new Set(rows.flatMap((order) => order.driver_id ? [order.driver_id] : []))];
       const addressIds = [...new Set(rows.flatMap((order) => order.address_id ? [order.address_id] : []))];
-      const [declineResult, offerResult, phoneResult, addressResult, storeOrderResult, storeNameResult] = await Promise.all([
+      const [declineResult, offerResult, phoneResult, addressResult, storeOrderResult, storeNameResult, storePhoneResult] = await Promise.all([
         searchingIds.length ? supabase.from('order_events').select('order_id,actor_id').eq('event_type', 'driver_declined_offer').in('order_id', searchingIds) : Promise.resolve(null),
         searchingIds.length ? supabase.from('order_offers').select('order_id,driver_id,expires_at').eq('status', 'pending').in('order_id', searchingIds) : Promise.resolve(null),
         driverIds.length ? supabase.from('driver_profiles').select('user_id,phone_e164').in('user_id', driverIds) : Promise.resolve(null),
@@ -2913,8 +2914,10 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
         // Databases without the store columns just answer with an error: then every order counts as an ordinary one.
         supabase.from('orders').select('id,store_id,store_status').not('store_id', 'is', null).order('created_at', { ascending: false }).limit(200),
         supabase.from('stores').select('id,name'),
+        supabase.from('store_contacts').select('store_id,phone'),
       ]);
       if (!storeOrderResult.error) setStoreOrders(Object.fromEntries((storeOrderResult.data ?? []).map((row) => [row.id, { storeId: row.store_id ?? '', status: row.store_status }])));
+      if (!storePhoneResult.error) setStorePhones(Object.fromEntries((storePhoneResult.data ?? []).map((row) => [row.store_id, row.phone])));
       if (!storeNameResult.error) setStoreNames(Object.fromEntries((storeNameResult.data ?? []).map((row) => [row.id, row.name])));
       const declineMap: Record<string, string[]> = {};
       for (const row of declineResult?.data ?? []) if (row.actor_id) declineMap[row.order_id] = [...new Set([...(declineMap[row.order_id] ?? []), row.actor_id])];
@@ -2979,6 +2982,11 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   // A store that has not answered 5 minutes after the order was sent needs a phone call from the admin.
   const storeSilent = useCallback((order: AdminMobileOrder) => storeOrders[order.id]?.status === 'new' && !['cancelled', 'delivered', 'settled'].includes(order.status) && !!order.delivery_quote_set_at && clock - Date.parse(order.delivery_quote_set_at) >= 5 * 60 * 1000, [storeOrders, clock]);
   const groupOf = useCallback((order: AdminMobileOrder) => openDisputes[order.id] ? 'action' : storeSilent(order) ? 'action' : order.status === 'searching' && ((declines[order.id]?.length ?? 0) > 0 || noResponse(order)) ? 'action' : adminStatusGroup(order.status), [openDisputes, declines, noResponse, storeSilent]);
+  const callStore = (order: AdminMobileOrder) => {
+    const info = storeOrders[order.id]; const phone = info ? storePhones[info.storeId] : undefined;
+    if (!phone) { setMessage('ما في رقم لهالمحل. أضفو من المزيد ثم المتاجر.'); return; }
+    void Linking.openURL(`tel:${phone}`).catch(() => setMessage('ما قدرنا نفتح الاتصال.'));
+  };
   const storeTag = (order: AdminMobileOrder): { text: string; bg: string; fg: string } | null => {
     const info = storeOrders[order.id]; if (!info) return null;
     const name = storeNames[info.storeId] ?? 'محل';
@@ -3022,7 +3030,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     const mins = order.delivery_quote_set_at ? Math.max(0, Math.floor((clock - Date.parse(order.delivery_quote_set_at)) / 60000)) : 0;
     const title = openDisputes[order.id] || order.status === 'disputed' ? 'بلاغ مفتوح من الزبون' : storeSilent(order) ? `${store} ما رد من ${mins} دقيقة` : noResponse(order) ? 'ما حدا من السائقين رد' : (declines[order.id]?.length ?? 0) > 0 ? 'سائق اعتذر عن الطلب' : statusLabel(order);
     const hint = openDisputes[order.id] || order.status === 'disputed' ? 'افتح البلاغ وقرر' : storeSilent(order) ? 'اتصل بالمحل أو ألغِ الطلب' : 'أعد الإرسال أو أسنده لسائق';
-    return { order, title, hint, tone: storeSilent(order) ? adminTone.bad : adminTone.warn };
+    return { order, title, hint, tone: storeSilent(order) ? adminTone.bad : adminTone.warn, callable: !!info };
   });
   useEffect(() => { onBadge('orders', counts.action); }, [counts.action, onBadge]);
   useEffect(() => { if (counts.action === 0 && filter === 'action') setFilter('all'); }, [counts.action, filter]);
@@ -3168,6 +3176,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
           </View>
           {sheetStore && sheetStore.orderId === sheet.id ? <View style={[card, { gap: 6, borderColor: sheetStore.status === 'rejected' ? '#FF8A8A' : color.border }]}>
             <Text style={{ color: sheetStore.status === 'rejected' ? '#FF8A8A' : color.text, fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>🏪 {sheetStore.name} · {sheetStore.status === 'rejected' ? 'رفض الطلب' : sheetStore.status === 'preparing' ? 'عم يجهّزه' : sheetStore.status === 'ready' ? 'الطلب جاهز' : sheetStore.status === 'picked' ? 'السائق استلم الطلب' : 'بانتظار رد المحل'}</Text>
+            {sheet && storeOrders[sheet.id] && storePhones[storeOrders[sheet.id].storeId] ? <Pressable onPress={() => callStore(sheet)} accessibilityRole="button" accessibilityLabel="اتصل بالمحل" style={{ minHeight: 46, borderRadius: 14, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', marginTop: 4 }}><Text style={{ color: color.background, fontSize: 14.5, fontWeight: '900' }}>اتصل بالمحل</Text></Pressable> : null}
             {sheetStore.status === 'rejected' ? <Text selectable style={{ color: color.text, fontSize: 14, lineHeight: 22, textAlign: 'right', writingDirection: 'rtl' }}>السبب: {sheetStore.reason ?? 'ما انكتب سبب'}</Text> : null}
             {sheetStore.price !== null && sheetStore.status !== 'rejected' ? <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>سعر المحل: <Text style={{ color: color.text, fontWeight: '900' }}>{numberFormatter.format(sheetStore.price)} ل.س</Text>{sheetStore.prep ? ` · تحضير ${sheetStore.prep} دقيقة` : ''}</Text> : null}
           </View> : null}
@@ -3330,6 +3339,13 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
         <View accessibilityRole="tablist" style={{ direction: 'rtl', flexDirection: 'row', backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, padding: 4, gap: 4 }}>
           {([['all', 'الكل', orders.length], ['stores', 'محلات', orders.length - sourceChips.normal], ['normal', 'عادي', sourceChips.normal]] as [string, string, number][]).map(([key, label, count]) => { const on = key === 'stores' ? filterSource !== 'all' && filterSource !== 'normal' : filterSource === key; return <Pressable key={key} onPress={() => { setFilterSource(key); setVisible(25); setFinishedShown(12); }} accessibilityRole="tab" accessibilityState={{ selected: on }} style={{ flex: 1, minHeight: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? color.primary : 'transparent' }}><Text style={{ color: on ? color.background : color.text, fontSize: 14, fontWeight: '900' }}>{label} <Text style={{ color: on ? color.background : color.muted, fontWeight: '700' }}>{count}</Text></Text></Pressable>; })}
         </View>
+        {filterSource !== 'all' && filterSource !== 'normal' ? <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8 }}>
+          {(() => {
+            const live = orders.filter((order) => storeOrders[order.id] && (filterSource === 'stores' || storeOrders[order.id].storeId === filterSource) && !isFinished(order));
+            const tiles: [string, number, { bg: string; fg: string }][] = [['ما رد', live.filter(storeSilent).length, adminTone.bad], ['بانتظار', live.filter((o) => storeOrders[o.id].status === 'new' && !storeSilent(o)).length, adminTone.warn], ['يجهّز', live.filter((o) => storeOrders[o.id].status === 'preparing').length, adminTone.warn], ['جاهز', live.filter((o) => ['ready', 'picked'].includes(storeOrders[o.id].status ?? '')).length, adminTone.ok]];
+            return tiles.map(([label, count, tone]) => <View key={label} style={{ flex: 1, backgroundColor: tone.bg, borderRadius: 16, paddingVertical: 9, alignItems: 'center' }}><Text style={{ color: tone.fg, fontSize: 21, fontWeight: '900' }}>{count}</Text><Text style={{ color: tone.fg, fontSize: 11.5, fontWeight: '800' }}>{label}</Text></View>);
+          })()}
+        </View> : null}
         {filterSource !== 'all' && filterSource !== 'normal' ? <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ direction: 'rtl', flexDirection: 'row', gap: 8, paddingVertical: 2 }}>
           {([['stores', `كل المحلات`], ...sourceChips.stores.map(([id, count]) => [id, `${storeNames[id] ?? 'محل'} · ${count}`])] as [string, string][]).map(([key, label]) => { const on = filterSource === key; return <Pressable key={key} onPress={() => { setFilterSource(key); setVisible(25); setFinishedShown(12); }} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ minHeight: 38, paddingHorizontal: 14, borderRadius: 19, borderWidth: 1, borderColor: on ? color.primary : color.border, backgroundColor: on ? color.raised : color.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: on ? color.primary : color.text, fontSize: 13, fontWeight: on ? '900' : '700' }}>{label}</Text></Pressable>; })}
         </ScrollView> : null}
@@ -3344,11 +3360,12 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
           <Text style={{ flex: 1, color: adminTone.warn.fg, fontSize: 16, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{counts.action === 1 ? 'طلب يحتاج إجراءك' : 'طلبات تحتاج إجراءك'}</Text>
           <Text style={{ color: adminTone.warn.fg, fontSize: 13.5, fontWeight: '900' }}>{filter === 'action' ? 'عرض الكل' : counts.action > actionRows.length ? 'عرض الكل ›' : ''}</Text>
         </Pressable>
-        {actionRows.map(({ order, title, hint, tone }) => <View key={order.id} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: color.surface, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10 }}>
+        {actionRows.map(({ order, title, hint, tone, callable }) => <View key={order.id} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: color.surface, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10 }}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text numberOfLines={1} style={{ color: tone.fg, fontSize: 14, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{title}</Text>
             <Text numberOfLines={1} style={{ color: color.muted, fontSize: 12, textAlign: 'right', writingDirection: 'rtl' }}>#{order.id.slice(0, 6)} · {hint}</Text>
           </View>
+          {callable ? <Pressable onPress={() => callStore(order)} accessibilityRole="button" accessibilityLabel="اتصل بالمحل" style={{ minHeight: 40, paddingHorizontal: 14, borderRadius: 13, borderWidth: 1, borderColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.primary, fontSize: 13.5, fontWeight: '900' }}>اتصل</Text></Pressable> : null}
           <Pressable onPress={() => openSheet(order)} accessibilityRole="button" accessibilityLabel={`افتح الطلب ${order.id.slice(0, 6)}`} style={{ minHeight: 40, paddingHorizontal: 16, borderRadius: 13, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.background, fontSize: 13.5, fontWeight: '900' }}>افتح</Text></Pressable>
         </View>)}
       </View> : null}
@@ -3363,7 +3380,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
                 <View style={{ backgroundColor: tone.bg, borderRadius: 12, paddingHorizontal: 10, minHeight: 26, justifyContent: 'center' }}><Text style={{ color: tone.fg, fontSize: 12, fontWeight: '900' }}>{statusLabel(order)}</Text></View>
                 <Text style={{ color: color.muted, fontSize: 11.5 }}>{timeAgo(order.created_at)} · #{order.id.slice(0, 6)}</Text>
               </View>
-              {(() => { const tag = storeTag(order); return tag ? <View style={{ alignSelf: 'flex-end', backgroundColor: tag.bg, borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5 }}><Text style={{ color: tag.fg, fontSize: 12, fontWeight: '900' }}>{tag.text}</Text></View> : null; })()}
+              {(() => { const tag = storeTag(order); return tag ? <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 8 }}><View style={{ flexShrink: 1, backgroundColor: tag.bg, borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5 }}><Text numberOfLines={1} style={{ color: tag.fg, fontSize: 12, fontWeight: '900' }}>{tag.text}</Text></View>{storePhones[storeOrders[order.id]?.storeId ?? ''] ? <Pressable onPress={() => callStore(order)} accessibilityRole="button" accessibilityLabel="اتصل بالمحل" hitSlop={6} style={{ minHeight: 30, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.primary, fontSize: 12, fontWeight: '900' }}>اتصل بالمحل</Text></Pressable> : null}</View> : null; })()}
               {delayLabel ? <View style={{ alignSelf: 'flex-end', backgroundColor: '#451E21', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5 }}><Text style={{ color: '#FF8A8A', fontSize: 11.5, fontWeight: '900' }}>{delayLabel}</Text></View> : null}
               <View style={{ direction: 'rtl', flexDirection: 'row', gap: 11, alignItems: 'flex-start' }}>
                 <AdminOrderThumb orderId={order.id} bucket={adminStatusGroup(order.status) === 'done' ? 'delivery-proofs' : 'order-images'} proofPath={order.delivery_proof_path} />

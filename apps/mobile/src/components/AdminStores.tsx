@@ -62,7 +62,10 @@ async function fetchAll() {
     const byId = new Map((names.data ?? []).map((r) => [r.id, r.display_name as string | null]));
     owners = ownerRows.map((r) => ({ store_id: r.store_id, user_id: r.user_id, name: byId.get(r.user_id)?.trim() || 'صاحب المحل' }));
   }
-  return { stores: s.data as unknown as AStore[], items: i.data as unknown as AItem[], offers: o.data as unknown as AOffer[], owners, ownersSupported: !!ownerRows };
+  // Store phone numbers (administrators only); older databases lack the table, then the phone field is hidden.
+  const ct = await supabase.from('store_contacts').select('store_id,phone');
+  const contacts: Record<string, string> = ct.error ? {} : Object.fromEntries((ct.data ?? []).map((r) => [r.store_id, r.phone]));
+  return { stores: s.data as unknown as AStore[], items: i.data as unknown as AItem[], offers: o.data as unknown as AOffer[], owners, ownersSupported: !!ownerRows, contacts, contactsSupported: !ct.error };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -94,7 +97,7 @@ type Sheet = { kind: 'item'; id: string | null } | { kind: 'offer'; id: string |
 export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'light'; Shell: ComponentType<ShellProps>; onBack: () => void }) {
   const p = palettes[theme];
   const toast = useAppToast();
-  const [data, setData] = useState<{ stores: AStore[]; items: AItem[]; offers: AOffer[]; owners: AOwner[]; ownersSupported: boolean } | null>(null);
+  const [data, setData] = useState<{ stores: AStore[]; items: AItem[]; offers: AOffer[]; owners: AOwner[]; ownersSupported: boolean; contacts: Record<string, string>; contactsSupported: boolean } | null>(null);
   const [failed, setFailed] = useState(false);
   const [view, setView] = useState<PageView>({ kind: 'list' });
   const [sheet, setSheet] = useState<Sheet>(null);
@@ -131,7 +134,7 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
       <View style={{ alignItems: 'center', padding: 30, gap: 12 }}>{failed ? <><Text style={{ color: p.muted, textAlign: 'center', lineHeight: 22 }}>ما قدرنا نحمّل المتاجر. إذا ما انطبقت هجرة المتاجر على قاعدة البيانات بعد، لازم تتطبّق أولاً.</Text><Pressable onPress={() => void load()} accessibilityRole="button" style={{ paddingHorizontal: 18, minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontWeight: '800' }}>إعادة المحاولة</Text></Pressable></> : <ActivityIndicator color={p.accent} />}</View>
     </Shell>;
   }
-  const { stores, items, offers, owners, ownersSupported } = data;
+  const { stores, items, offers, owners, ownersSupported, contacts, contactsSupported } = data;
   const ownersOf = (storeId: string) => owners.filter((o) => o.store_id === storeId);
   // A store can only be shown to customers once someone owns it: orders have to reach somebody.
   const needsOwner = (storeId: string) => ownersSupported && ownersOf(storeId).length === 0;
@@ -178,8 +181,8 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
       {store && tab === 'info' && ownersSupported ? <OwnerCard p={p} store={store} owners={ownersOf(store.id)} busy={busy}
         onVisible={(v) => void run(() => supabase!.from('stores').update({ visible: v }).eq('id', store.id), v ? 'صار المحل ظاهر للزبائن.' : 'انخفى المحل عن الزبائن.')}
         onUnlink={(owner) => void del(`فك ربط ${owner.name}؟`, 'ما رح يقدر يشوف طلبات المحل بعدها، والمحل رح ينخفي عن الزبائن إذا ما ضل إلو صاحب.', () => supabase!.from('store_owners').delete().eq('store_id', owner.store_id).eq('user_id', owner.user_id), 'انفك الربط.')} /> : null}
-      {tab === 'info' ? <StoreForm key={store?.id ?? 'new'} p={p} busy={busy} initial={store}
-        onSave={(v, logo) => void run(async () => {
+      {tab === 'info' ? <StoreForm key={store?.id ?? 'new'} p={p} busy={busy} initial={store} phoneInitial={store ? contacts[store.id] ?? '' : ''} phoneSupported={contactsSupported}
+        onSave={(v, logo, phone) => void run(async () => {
           let logo_path: string | null | undefined;
           if (logo.draft) {
             try {
@@ -191,8 +194,15 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
             } catch { return { error: { message: 'logo upload failed' } }; }
           } else if (logo.remove) logo_path = null;
           const values = logo_path === undefined ? v : { ...v, logo_path };
-          const result = await (store ? supabase!.from('stores').update(values).eq('id', store.id) : supabase!.from('stores').insert({ ...values, visible: false, sort_order: stores.length }));
+          let contactStoreId = store?.id;
+          let result: { error: { message: string } | null };
+          if (store) result = await supabase!.from('stores').update(values).eq('id', store.id);
+          else { const created = await supabase!.from('stores').insert({ ...values, visible: false, sort_order: stores.length }).select('id').single(); result = created; contactStoreId = created.data?.id; }
           if (!result.error && store?.logo_path && logo_path !== undefined) void supabase!.storage.from('store-logos').remove([store.logo_path]);
+          if (!result.error && contactsSupported && contactStoreId && phone !== (store ? contacts[store.id] ?? '' : '')) {
+            const saved = phone ? await supabase!.from('store_contacts').upsert({ store_id: contactStoreId, phone, updated_at: new Date().toISOString() }) : await supabase!.from('store_contacts').delete().eq('store_id', contactStoreId);
+            if (saved.error) return saved;
+          }
           return result;
         }, store ? 'انحفظت التعديلات.' : 'انضاف المحل (مخفي حتى تفعّله).', store ? undefined : toList)}
         onDelete={store ? () => void del(`حذف ${store.name}؟`, 'رح تنحذف كل أصنافه وعروضه، وما فينا نرجّعهن.', () => supabase!.from('stores').delete().eq('id', store.id), 'انحذف المحل.', toList) : undefined} /> : null}
@@ -272,10 +282,13 @@ function HourSelect({ p, label, value, onChange }: { p: Palette; label: string; 
 }
 
 type StoreValues = { name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; tags: string[]; icon: StoreIcon; tone: StoreTone };
-function StoreForm({ p, busy, initial, onSave, onDelete }: { p: Palette; busy: boolean; initial: AStore | null; onSave: (v: StoreValues, logo: LogoChange) => void; onDelete?: () => void }) {
+const normalizePhone = (text: string) => text.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[\s\-()]/g, '').replace(/^00/, '+');
+function StoreForm({ p, busy, initial, phoneInitial, phoneSupported, onSave, onDelete }: { p: Palette; busy: boolean; initial: AStore | null; phoneInitial: string; phoneSupported: boolean; onSave: (v: StoreValues, logo: LogoChange, phone: string) => void; onDelete?: () => void }) {
   const [name, setName] = useState(initial?.name ?? '');
   const [kind, setKind] = useState<StoreKind>(initial?.kind ?? 'bazouriya');
   const [area, setArea] = useState(initial?.area ?? '');
+  const [phoneText, setPhoneText] = useState(phoneInitial);
+  const phone = normalizePhone(phoneText); const phoneOk = !phone || /^\+?[0-9]{7,15}$/.test(phone);
   const [open, setOpen] = useState(initial?.open_hour ?? 9);
   const [close, setClose] = useState(initial?.close_hour ?? 22);
   const [tags, setTags] = useState<string[]>(initial?.tags ?? []);
@@ -299,11 +312,13 @@ function StoreForm({ p, busy, initial, onSave, onDelete }: { p: Palette; busy: b
   };
   const shownLogo = logoDraft ? logoDraft.uri : !logoRemoved ? logoUrl(initial?.logo_path ?? null) : null;
   const addTag = () => { const t = tagText.trim().slice(0, 24); if (t && tags.length < 8 && !tags.includes(t)) setTags([...tags, t]); setTagText(''); };
-  const valid = name.trim().length > 0 && area.trim().length > 0;
+  const valid = name.trim().length > 0 && area.trim().length > 0 && phoneOk;
   return <View style={{ ...rtl, gap: 16, padding: 14, borderRadius: 19, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface }}>
     <Field p={p} label="اسم المحل" value={name} onChange={setName} max={60} placeholder="مثال: بزورية الرفاعي" />
     <Chips p={p} label="نوع المحل" options={STORE_KINDS.map((k) => ({ key: k.key, label: k.label }))} value={kind} onChange={setKind} />
     <Field p={p} label="المنطقة" value={area} onChange={setArea} max={80} placeholder="مثال: الميدان · دمشق" />
+    {phoneSupported ? <View style={{ gap: 6 }}><Field p={p} label="رقم المحل (للإدارة فقط)" value={phoneText} onChange={setPhoneText} max={20} placeholder="مثال: 0944123456" />
+      <Text style={{ color: phoneOk ? p.muted : p.danger, fontSize: 12, textAlign: 'right', lineHeight: 18 }}>{phoneOk ? 'ما بيظهر للزباين ولا للسائقين. بنستعملو لزر «اتصل بالمحل» لما المحل ما يرد.' : 'رقم غير صحيح. اكتب أرقام بس (7 لـ 15 رقم).'}</Text></View> : null}
     <View style={{ ...rtl, flexDirection: 'row', gap: 12 }}><HourSelect p={p} label="يفتح" value={open} onChange={setOpen} /><HourSelect p={p} label="يسكّر" value={close} onChange={setClose} /></View>
     <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>الدوام: {hoursLabel({ openHour: open, closeHour: close })} · بتوقيت دمشق. نفس وقت الفتح والإغلاق = طول اليوم.</Text>
     <View style={{ gap: 7 }}><Label p={p}>كلمات للبحث</Label>
@@ -321,7 +336,7 @@ function StoreForm({ p, busy, initial, onSave, onDelete }: { p: Palette; busy: b
     <View style={{ gap: 7 }}><Label p={p}>الأيقونة واللون</Label>
       <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{STORE_ICONS.map((i) => { const on = icon === i.key; return <Pressable key={i.key} onPress={() => setIcon(i.key)} accessibilityRole="button" accessibilityLabel={i.label} accessibilityState={{ selected: on }} style={{ width: 48, height: 48, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? p.accent : p.bg, borderWidth: 1, borderColor: on ? p.accent : p.border }}><Sym name={ICON_SYMBOL[i.key]} size={22} color={on ? p.onAccent : p.text} /></Pressable>; })}</View>
       <View style={{ ...rtl, flexDirection: 'row', gap: 10, marginTop: 4 }}>{STORE_TONES.map((t) => { const on = tone === t; const c = STORE_TONE_COLORS[t]; return <Pressable key={t} onPress={() => setTone(t)} accessibilityRole="button" accessibilityLabel={`لون ${t}`} accessibilityState={{ selected: on }} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: c.bg, borderWidth: on ? 3 : 1, borderColor: on ? p.text : p.border }} />; })}</View></View>
-    <SaveBtn p={p} label={initial ? 'حفظ التعديلات' : 'إضافة المحل'} disabled={!valid} busy={busy} onPress={() => onSave({ name: name.trim(), kind, area: area.trim(), open_hour: open, close_hour: close, tags, icon, tone }, { draft: logoDraft, remove: logoRemoved })} />
+    <SaveBtn p={p} label={initial ? 'حفظ التعديلات' : 'إضافة المحل'} disabled={!valid} busy={busy} onPress={() => onSave({ name: name.trim(), kind, area: area.trim(), open_hour: open, close_hour: close, tags, icon, tone }, { draft: logoDraft, remove: logoRemoved }, phone)} />
     {onDelete ? <Pressable onPress={onDelete} accessibilityRole="button" accessibilityLabel="حذف المحل" style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg }}><Sym name="delete" size={19} color={p.danger} /><Text style={{ color: p.danger, fontSize: 15, fontWeight: '900' }}>حذف المحل</Text></Pressable> : null}
   </View>;
 }
