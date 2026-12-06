@@ -742,6 +742,12 @@ export type Database = {
       }
       orders: {
         Row: {
+          store_id: string | null
+          store_status: string | null
+          store_prep_minutes: number | null
+          store_price_minor: number | null
+          store_responded_at: string | null
+          store_ready_at: string | null
           no_response_alerted_at: string | null
           customer_wait_alerted_at: string | null
           shopping_driver_alerted_at: string | null
@@ -787,6 +793,12 @@ export type Database = {
           zone_surcharge_minor: number
         }
         Insert: {
+          store_id?: string | null
+          store_status?: string | null
+          store_prep_minutes?: number | null
+          store_price_minor?: number | null
+          store_responded_at?: string | null
+          store_ready_at?: string | null
           no_response_alerted_at?: string | null
           customer_wait_alerted_at?: string | null
           shopping_driver_alerted_at?: string | null
@@ -832,6 +844,12 @@ export type Database = {
           zone_surcharge_minor?: number
         }
         Update: {
+          store_id?: string | null
+          store_status?: string | null
+          store_prep_minutes?: number | null
+          store_price_minor?: number | null
+          store_responded_at?: string | null
+          store_ready_at?: string | null
           no_response_alerted_at?: string | null
           customer_wait_alerted_at?: string | null
           shopping_driver_alerted_at?: string | null
@@ -919,6 +937,7 @@ export type Database = {
       }
       store_items: {
         Row: {
+          sold_out_until: string | null
           category: string
           created_at: string
           description: string | null
@@ -930,6 +949,7 @@ export type Database = {
           unit: string
         }
         Insert: {
+          sold_out_until?: string | null
           category: string
           created_at?: string
           description?: string | null
@@ -941,6 +961,7 @@ export type Database = {
           unit: string
         }
         Update: {
+          sold_out_until?: string | null
           category?: string
           created_at?: string
           description?: string | null
@@ -1012,8 +1033,21 @@ export type Database = {
           },
         ]
       }
+      store_owners: {
+        Row: { created_at: string; store_id: string; user_id: string }
+        Insert: { created_at?: string; store_id: string; user_id: string }
+        Update: { created_at?: string; store_id?: string; user_id?: string }
+        Relationships: []
+      }
+      store_invites: {
+        Row: { code: string; created_at: string; created_by: string | null; expires_at: string; id: string; redeemed_at: string | null; redeemed_by: string | null; revoked_at: string | null; store_id: string }
+        Insert: { code: string; created_at?: string; created_by?: string | null; expires_at?: string; id?: string; redeemed_at?: string | null; redeemed_by?: string | null; revoked_at?: string | null; store_id: string }
+        Update: { code?: string; created_at?: string; created_by?: string | null; expires_at?: string; id?: string; redeemed_at?: string | null; redeemed_by?: string | null; revoked_at?: string | null; store_id?: string }
+        Relationships: []
+      }
       stores: {
         Row: {
+          paused_until: string | null
           area: string
           close_hour: number
           created_at: string
@@ -1031,6 +1065,7 @@ export type Database = {
           visible: boolean
         }
         Insert: {
+          paused_until?: string | null
           area: string
           close_hour?: number
           created_at?: string
@@ -1048,6 +1083,7 @@ export type Database = {
           visible?: boolean
         }
         Update: {
+          paused_until?: string | null
           area?: string
           close_hour?: number
           created_at?: string
@@ -1128,6 +1164,24 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      admin_create_store_invite: { Args: { p_store_id: string }; Returns: string }
+      redeem_store_invite: { Args: { p_code: string }; Returns: string }
+      create_store_order: {
+        Args: { p_store_id: string; p_idempotency_key: string; p_address_id: string; p_request_text: string; p_is_urgent: boolean; p_loyalty_discount_tier_points: number }
+        Returns: string
+      }
+      store_list_orders: {
+        Args: never
+        Returns: {
+          order_id: string; store_id: string; store_name: string; request_text: string; status: string; store_status: string | null
+          prep_minutes: number | null; price_minor: number | null; created_at: string; driver_name: string | null; driver_phone: string | null
+        }[]
+      }
+      store_respond_order: { Args: { p_order_id: string; p_accept: boolean; p_prep_minutes?: number; p_reason?: string }; Returns: undefined }
+      store_mark_order_ready: { Args: { p_order_id: string; p_price_minor: number }; Returns: undefined }
+      store_mark_order_picked: { Args: { p_order_id: string }; Returns: undefined }
+      store_set_paused: { Args: { p_store_id: string; p_until: string | null }; Returns: undefined }
+      store_set_item_available: { Args: { p_item_id: string; p_available: boolean }; Returns: undefined }
       server_now: { Args: Record<PropertyKey, never>; Returns: string }
       accept_order_offer: { Args: { p_offer_id: string }; Returns: string }
       adjust_driver_wallet: {
