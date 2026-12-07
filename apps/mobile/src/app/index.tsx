@@ -841,7 +841,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   const [ordersSyncedAt, setOrdersSyncedAt] = useState('');
   const [purchaseDrafts, setPurchaseDrafts] = useState<Record<string,string>>({});
   // Orders placed with a partner store: the store's own invoice total (entered by its owner) is what the driver pays.
-  const [storeFacts, setStoreFacts] = useState<Record<string, { storeId: string | null; storeName: string | null; price: number | null; status: string | null }>>({});
+  const [storeFacts, setStoreFacts] = useState<Record<string, { storeId: string | null; storeName: string | null; storeArea?: string | null; price: number | null; status: string | null }>>({});
   const [storeFactsLoaded, setStoreFactsLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -894,9 +894,10 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
         if (factsError || !facts) setStoreFacts({});
         else {
           const storeIds = [...new Set(facts.flatMap((row) => row.store_id ? [row.store_id] : []))];
-          const { data: stores } = storeIds.length ? await supabase.from('stores').select('id,name').in('id', storeIds) : { data: [] };
+          const { data: stores } = storeIds.length ? await supabase.from('stores').select('id,name,area').in('id', storeIds) : { data: [] };
           const storeNames = Object.fromEntries((stores ?? []).map((row) => [row.id, row.name]));
-          setStoreFacts(Object.fromEntries(facts.map((row) => [row.id, { storeId: row.store_id, storeName: row.store_id ? storeNames[row.store_id] ?? 'المحل' : null, price: row.store_price_minor, status: row.store_status }])));
+          const storeAreas = Object.fromEntries((stores ?? []).map((row) => [row.id, row.area]));
+          setStoreFacts(Object.fromEntries(facts.map((row) => [row.id, { storeId: row.store_id, storeName: row.store_id ? storeNames[row.store_id] ?? 'المحل' : null, storeArea: row.store_id ? storeAreas[row.store_id] ?? null : null, price: row.store_price_minor, status: row.store_status }])));
           setStoreFactsLoaded(true);
         }
       } else { setStoreFacts({}); setStoreFactsLoaded(true); }
@@ -912,8 +913,8 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       if (offerOrderIds.length) {
         const { data: shopRows, error: shopError } = await supabase.from('orders').select('id,store_id').in('id', offerOrderIds).not('store_id', 'is', null);
         const shopIds = [...new Set((shopRows ?? []).flatMap((row) => row.store_id ? [row.store_id] : []))];
-        const { data: shops } = !shopError && shopIds.length ? await supabase.from('stores').select('id,name').in('id', shopIds) : { data: [] };
-        const names = Object.fromEntries((shops ?? []).map((row) => [row.id, row.name]));
+        const { data: shops } = !shopError && shopIds.length ? await supabase.from('stores').select('id,name,area').in('id', shopIds) : { data: [] };
+        const names = Object.fromEntries((shops ?? []).map((row) => [row.id, row.area ? `${row.name} · ${row.area}` : row.name]));
         setOfferShops(shopError ? {} : Object.fromEntries((shopRows ?? []).map((row) => [row.id, names[row.store_id as string] ?? 'المحل'])));
       } else setOfferShops({});
     }
@@ -1225,7 +1226,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
         <Text style={{ color: c.muted, fontSize: 12, textAlign: 'center' }}>الإدارة متاحة للرد على طلبك</Text>
       </View>
       <View style={{ backgroundColor: c.background, borderColor: c.border, borderWidth: 1, borderRadius: 16, padding: 11, gap: 3 }}>
-        <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>{storeFacts[order.id]?.storeId ? `🏪 المطلوب من ${storeFacts[order.id].storeName ?? 'المحل'}` : '🛒 المطلوب شراؤه من أقرب محل'}</Text>
+        <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>{storeFacts[order.id]?.storeId ? `🏪 المطلوب من ${storeFacts[order.id].storeName ?? 'المحل'}${storeFacts[order.id].storeArea ? ' · ' + storeFacts[order.id].storeArea : ''}` : '🛒 المطلوب شراؤه من أقرب محل'}</Text>
         <Text style={{ color: c.text, fontSize: 15.5, fontWeight: '900', lineHeight: 25, textAlign: 'right' }}>{splitPickup(order.request_text).body}</Text>
       </View>
       <View style={{ opacity: 0.45, flexDirection: 'row-reverse', alignItems: 'flex-start', justifyContent: 'space-between', marginHorizontal: 4 }}>
@@ -1253,7 +1254,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       <DeliveryCountdownChip acceptedAt={order.accepted_at} status={order.status} online={online} audience="driver" />
       <View style={{ backgroundColor: c.background, borderColor: c.border, borderWidth: 1, borderRadius: 16, padding: 11, gap: 9 }}>
         <View style={{ gap: 3 }}>
-          <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>{storeFacts[order.id]?.storeId ? `🏪 المطلوب من ${storeFacts[order.id].storeName ?? 'المحل'}` : '🛒 المطلوب شراؤه من أقرب محل'}</Text>
+          <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>{storeFacts[order.id]?.storeId ? `🏪 المطلوب من ${storeFacts[order.id].storeName ?? 'المحل'}${storeFacts[order.id].storeArea ? ' · ' + storeFacts[order.id].storeArea : ''}` : '🛒 المطلوب شراؤه من أقرب محل'}</Text>
           <Text selectable style={{ color: c.text, fontSize: 16, fontWeight: '900', lineHeight: 26, textAlign: 'right' }}>{splitPickup(order.request_text).body}</Text>
         </View>
       </View>
