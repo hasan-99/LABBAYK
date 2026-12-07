@@ -312,7 +312,7 @@ function HistoryTab({ p }: { p: Palette }) {
       </View>
       {day.list.map((o) => {
         const rejected = o.store_status === 'rejected'; const cancelled = o.status === 'cancelled';
-        const label = rejected ? 'انرفض' : cancelled ? 'انلغى' : o.status === 'delivered' || o.status === 'settled' ? 'تم التوصيل' : 'تم · استلمها السائق';
+        const label = rejected ? 'انرفض' : cancelled ? 'انلغى' : 'تم';
         const tone = rejected || cancelled ? p.danger : p.okFg;
         const lines = o.request_text.replace(/^الشراء من: .*\n/, '').trim();
         return <View key={o.order_id} style={{ ...rtl, backgroundColor: p.surface, borderRadius: 18, borderWidth: 1, borderColor: p.border, padding: 13, gap: 8 }}>

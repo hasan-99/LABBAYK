@@ -238,3 +238,41 @@ returns table(
 $$;
 revoke all on function public.store_order_history(timestamptz, integer) from public, anon;
 grant execute on function public.store_order_history(timestamptz, integer) to authenticated;
+
+-- Once the driver has picked the order up and paid, the shop is told nothing:
+-- for the shop the order simply becomes "done" in its history. The customer and
+-- the admins are still notified.
+create or replace function private.notify_store_order_picked()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_order public.orders%rowtype;
+  v_store_name text;
+  v_no text;
+begin
+  select * into v_order from public.orders where id = new.order_id;
+  if not found or v_order.store_id is null or v_order.store_status <> 'picked' then return new; end if;
+
+  select s.name into v_store_name from public.stores s where s.id = v_order.store_id;
+  v_no := left(v_order.id::text, 6);
+
+  insert into public.notifications(recipient_id, order_id, source_event_id, event_type, title, body)
+  select target.recipient_id, new.order_id, new.id, target.event_type, target.title, target.body
+  from (
+    select v_order.customer_id as recipient_id, 'store_picked'::text as event_type,
+      'السائق استلم طلبك'::text as title,
+      'استلم السائق طلبك من ' || coalesce(v_store_name, 'المحل') || '، وعم يوصله لعندك.'::text as body
+    union
+    select ur.user_id, 'store_picked_admin', 'السائق استلم طلب محل',
+      'استلم السائق الطلب #' || v_no || ' من ' || coalesce(v_store_name, 'المحل') || '.'
+    from public.user_roles ur where ur.role = 'super_admin'
+  ) target
+  where target.recipient_id is not null
+  on conflict (recipient_id, source_event_id) where source_event_id is not null do nothing;
+  return new;
+end;
+$$;
+revoke all on function private.notify_store_order_picked() from public, anon, authenticated;
