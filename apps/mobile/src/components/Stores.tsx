@@ -69,7 +69,7 @@ export function StoreCirclesRow({ stores, loading, theme, onOpenStore, onSeeAll 
   if (stores && stores.length === 0) return null; // no stores yet: the home page shows nothing about them
   return <View style={{ direction: 'rtl', marginBottom: 20 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-      <Text style={{ color: p.text, fontSize: 19, fontWeight: '900' }}>🎁 عروض المحلات</Text>
+      <Text style={{ color: p.text, fontSize: 19, fontWeight: '900' }}>اطلب من المحلات</Text>
       <Pressable onPress={onSeeAll} hitSlop={8} accessibilityRole="button" accessibilityLabel="كل المتاجر"><Text style={{ color: LIME, fontSize: 12.5, fontWeight: '800' }}>الكل ‹</Text></Pressable>
     </View>
     {!stores ? <View style={{ flexDirection: 'row', gap: 14 }}>{[0, 1, 2, 3].map((i) => <View key={i} style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: p.raised, opacity: 0.6 }} />)}</View>
@@ -83,7 +83,7 @@ export function StoreCirclesRow({ stores, loading, theme, onOpenStore, onSeeAll 
                 {paused ? <View style={{ position: 'absolute', top: -3, right: -3, width: 26, height: 26, borderRadius: 13, backgroundColor: p.raised, borderWidth: 3, borderColor: p.bg, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 11 }}>⏸️</Text></View> : n ? <View style={{ position: 'absolute', top: -3, right: -3, width: 26, height: 26, borderRadius: 13, backgroundColor: LIME, borderWidth: 3, borderColor: p.bg, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 11 }}>🎁</Text></View> : null}
               </View>
               <Text numberOfLines={1} style={{ color: p.text, fontSize: 12, fontWeight: '800', maxWidth: 76 }}>{store.name}</Text>
-              <Text style={{ color: n && !paused ? (theme === 'dark' ? LIME : p.accent) : p.muted, fontSize: 10.5, fontWeight: '800', marginTop: -4 }}>{paused ? 'معلّق' : n ? `${n} ${offersNoun(n)}` : 'أصناف'}</Text>
+              <Text style={{ color: n && !paused ? (theme === 'dark' ? LIME : p.accent) : p.muted, fontSize: 10.5, fontWeight: '800', marginTop: -4 }}>{paused ? 'معلّق' : n ? `${n} ${offersNoun(n)}` : kindLabel(store.kind)}</Text>
             </Pressable>;
           })}
           <Pressable onPress={onSeeAll} accessibilityRole="button" accessibilityLabel="كل المتاجر" style={{ width: 76, alignItems: 'center', gap: 6 }}>
@@ -258,8 +258,12 @@ function StorePage({ store, theme, online, lines, onAddLine, onOpenStore, scroll
       <Logo store={store} size={74} p={p} theme={theme} border={4} />
       <View style={{ flex: 1, minWidth: 0, paddingTop: 44 }}><Text style={{ color: p.text, fontSize: 22, fontWeight: '900' }}>{store.name}</Text><Text style={{ color: p.muted, fontSize: 12.5 }}>{kindLabel(store.kind)}</Text></View>
     </View>
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
-      {[`📍 ${store.area}`, `🕐 ${hoursLabel(store)}`, '💵 كاش'].map((chip) => <View key={chip} style={{ paddingHorizontal: 11, paddingVertical: 6, borderRadius: 12, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface }}><Text style={{ color: p.text, fontSize: 12, fontWeight: '700' }}>{chip}</Text></View>)}
+    <View style={{ flexDirection: 'row', gap: 6, marginTop: 12 }}>
+      {[
+        { key: 'location', label: `📍 ${store.area}`, flex: 1.9 },
+        { key: 'hours', label: `🕐 ${hoursLabel(store)}`, flex: 1.3 },
+        { key: 'payment', label: '💵 كاش', flex: 0.8 },
+      ].map((chip) => <View key={chip.key} style={{ flex: chip.flex, minWidth: 0, paddingHorizontal: 6, paddingVertical: 6, borderRadius: 12, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}><Text numberOfLines={1} ellipsizeMode="tail" style={{ color: p.text, fontSize: 10.5, fontWeight: '700', textAlign: 'center' }}>{chip.label}</Text></View>)}
     </View>
     {paused ? <View accessibilityRole="alert" style={{ flexDirection: 'row', gap: 10, alignItems: 'center', marginTop: 12, padding: 12, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(245,194,104,0.45)', backgroundColor: 'rgba(245,194,104,0.12)' }}><Text style={{ fontSize: 22 }}>⏸️</Text><Text style={{ flex: 1, color: theme === 'dark' ? '#F5D9A0' : '#6B4600', fontSize: 12.5, lineHeight: 20 }}>المحل موقّف استقبال الطلبات مؤقتاً {pauseEndLabel(store.pausedUntil, now)}. فيك تشوف الأصناف، بس الطلب برجع لما يرجع يستقبل.</Text></View>
       : !hoursOpen ? <View style={{ marginTop: 12, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,138,138,0.35)', backgroundColor: 'rgba(255,138,138,0.1)' }}><Text style={{ color: theme === 'dark' ? '#FFC4C4' : '#8A2B1F', fontSize: 12.5, lineHeight: 20 }}>المحل مغلق هلأ و{opensLabel(store)}. فيك تشوف الأصناف، بس الطلب بيفتح وقت الدوام.</Text></View> : null}
