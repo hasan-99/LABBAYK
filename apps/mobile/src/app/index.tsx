@@ -3337,6 +3337,24 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
         </View>
       </View>
       {searchOpen || search ? <TextInput value={search} autoFocus={searchOpen && !search} onChangeText={(value) => { setSearch(value); setVisible(25); }} placeholder="ابحث برقم الطلب أو النص أو اسم العميل" placeholderTextColor={color.muted} style={input} accessibilityLabel="بحث في الطلبات" /> : null}
+      {counts.action > 0 && !search ? <View accessibilityRole="summary" style={{ backgroundColor: adminTone.warn.bg, borderColor: adminTone.warn.fg, borderWidth: 1, borderRadius: 22, padding: 14, gap: 10 }}>
+        <Pressable onPress={() => { setFilter(filter === 'action' ? 'all' : 'action'); setVisible(25); }} accessibilityRole="button" style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 36 }}>
+          <View style={{ backgroundColor: adminTone.warn.fg, borderRadius: 15, minWidth: 30, height: 30, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.background, fontSize: 15, fontWeight: '900' }}>{counts.action}</Text></View>
+          <Text style={{ flex: 1, color: adminTone.warn.fg, fontSize: 16, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{counts.action === 1 ? 'طلب يحتاج إجراءك' : 'طلبات تحتاج إجراءك'}</Text>
+          <Text style={{ color: adminTone.warn.fg, fontSize: 13.5, fontWeight: '900' }}>{filter === 'action' ? 'عرض الكل' : counts.action > actionRows.length ? 'عرض الكل ›' : ''}</Text>
+        </Pressable>
+        {actionRows.map(({ order, title, hint, tone, callable }) => <View key={order.id} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: color.surface, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={1} style={{ color: tone.fg, fontSize: 14, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{title}</Text>
+            <Text numberOfLines={1} style={{ color: color.muted, fontSize: 12, textAlign: 'right', writingDirection: 'rtl' }}>#{order.id.slice(0, 6)} · {hint}</Text>
+          </View>
+          {callable ? <Pressable onPress={() => callStore(order)} accessibilityRole="button" accessibilityLabel="اتصل بالمحل" style={{ minHeight: 40, paddingHorizontal: 14, borderRadius: 13, borderWidth: 1, borderColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.primary, fontSize: 13.5, fontWeight: '900' }}>اتصل</Text></Pressable> : null}
+          <Pressable onPress={() => openSheet(order)} accessibilityRole="button" accessibilityLabel={`افتح الطلب ${order.id.slice(0, 6)}`} style={{ minHeight: 40, paddingHorizontal: 16, borderRadius: 13, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.background, fontSize: 13.5, fontWeight: '900' }}>افتح</Text></Pressable>
+        </View>)}
+      </View> : null}
+      {!search && orders.length ? <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8 }}>
+        {([['الكل', orders.length, color.text], ['محلات', orders.filter((o) => storeOrders[o.id]).length, color.text], ['محل ما رد', orders.filter(storeSilent).length, adminTone.bad.fg], ['تحتاج إجراء', counts.action, adminTone.warn.fg]] as [string, number, string][]).map(([label, n, fg]) => <View key={label} style={{ flex: 1, backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 14, paddingVertical: 9, alignItems: 'center' }}><Text style={{ color: fg, fontSize: 20, fontWeight: '900' }}>{n}</Text><Text style={{ color: color.muted, fontSize: 11.5, fontWeight: '700' }}>{label}</Text></View>)}
+      </View> : null}
       <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8 }}>
         {filterPill('status', filter === 'all' ? 'الحالة' : adminStatusLabels[filter], filter !== 'all')}
         {filterPill('period', filterPeriod === 'all' ? 'الفترة' : adminPeriodLabels[filterPeriod], filterPeriod !== 'all')}
@@ -3361,21 +3379,6 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       {openFilter === 'driver' ? <FilterSheet title="السائق" value={filterDriver} options={[{ key: '', label: 'كل السائقين', sub: String(orders.filter((order) => order.driver_id).length) }, ...Object.keys(driverCounts).map((id) => ({ key: id, label: nameOf(id), sub: String(driverCounts[id]), initial: nameOf(id).slice(0, 1) }))]} onSelect={(key) => { setFilterDriver(key); setVisible(25); setFinishedShown(12); }} onClose={() => setOpenFilter(null)} /> : null}
       {openFilter === 'period' ? <FilterSheet title="الفترة" value={filterPeriod} options={(Object.keys(adminPeriodLabels) as AdminPeriod[]).map((key) => ({ key, label: adminPeriodLabels[key] }))} onSelect={(key) => { setFilterPeriod(key as AdminPeriod); setVisible(25); setFinishedShown(12); }} onClose={() => setOpenFilter(null)} /> : null}
       {openFilter === 'status' ? <FilterSheet title="الحالة" value={filter} options={[{ key: 'all', label: adminStatusLabels.all, sub: String(orders.length) }, { key: 'action', label: adminStatusLabels.action, sub: String(counts.action) }, { key: 'active', label: adminStatusLabels.active, sub: String(counts.active + counts.searching) }, { key: 'done', label: adminStatusLabels.done, sub: String(counts.done) }, { key: 'cancelled', label: adminStatusLabels.cancelled, sub: String(cancelledCount) }]} onSelect={(key) => { setFilter(key as AdminFilter); setVisible(25); setFinishedShown(12); }} onClose={() => setOpenFilter(null)} /> : null}
-      {counts.action > 0 && !search ? <View accessibilityRole="summary" style={{ backgroundColor: adminTone.warn.bg, borderColor: adminTone.warn.fg, borderWidth: 1, borderRadius: 22, padding: 14, gap: 10 }}>
-        <Pressable onPress={() => { setFilter(filter === 'action' ? 'all' : 'action'); setVisible(25); }} accessibilityRole="button" style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 36 }}>
-          <View style={{ backgroundColor: adminTone.warn.fg, borderRadius: 15, minWidth: 30, height: 30, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.background, fontSize: 15, fontWeight: '900' }}>{counts.action}</Text></View>
-          <Text style={{ flex: 1, color: adminTone.warn.fg, fontSize: 16, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{counts.action === 1 ? 'طلب يحتاج إجراءك' : 'طلبات تحتاج إجراءك'}</Text>
-          <Text style={{ color: adminTone.warn.fg, fontSize: 13.5, fontWeight: '900' }}>{filter === 'action' ? 'عرض الكل' : counts.action > actionRows.length ? 'عرض الكل ›' : ''}</Text>
-        </Pressable>
-        {actionRows.map(({ order, title, hint, tone, callable }) => <View key={order.id} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: color.surface, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10 }}>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ color: tone.fg, fontSize: 14, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{title}</Text>
-            <Text numberOfLines={1} style={{ color: color.muted, fontSize: 12, textAlign: 'right', writingDirection: 'rtl' }}>#{order.id.slice(0, 6)} · {hint}</Text>
-          </View>
-          {callable ? <Pressable onPress={() => callStore(order)} accessibilityRole="button" accessibilityLabel="اتصل بالمحل" style={{ minHeight: 40, paddingHorizontal: 14, borderRadius: 13, borderWidth: 1, borderColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.primary, fontSize: 13.5, fontWeight: '900' }}>اتصل</Text></Pressable> : null}
-          <Pressable onPress={() => openSheet(order)} accessibilityRole="button" accessibilityLabel={`افتح الطلب ${order.id.slice(0, 6)}`} style={{ minHeight: 40, paddingHorizontal: 16, borderRadius: 13, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.background, fontSize: 13.5, fontWeight: '900' }}>افتح</Text></Pressable>
-        </View>)}
-      </View> : null}
       {loading ? [0, 1, 2].map((item) => <SkeletonCard key={item} style={{ gap: 12 }}><View style={[skRow, { justifyContent: 'space-between' }]}>{sk(90, 26, { borderRadius: 13 })}{sk(70, 12)}</View>{sk('90%', 12, { alignSelf: 'flex-start' })}{sk('60%', 12, { alignSelf: 'flex-start' })}<View style={[skRow, { justifyContent: 'space-between' }]}>{sk(110, 12)}{sk(80, 36, { borderRadius: 12 })}</View></SkeletonCard>)
         : list.length ? <>
           {activeList.length && finishedList.length ? <Text style={{ color: color.muted, fontSize: 14, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>جارية · <Text style={{ color: color.text }}>{activeList.length}</Text></Text> : null}
