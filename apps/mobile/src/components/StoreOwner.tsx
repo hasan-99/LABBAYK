@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Alert, AppState, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Switch, TextInput, Vibration, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, Keyboard, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Switch, TextInput, Vibration, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SymbolView, type AndroidSymbol } from 'expo-symbols';
 import { sfName } from '@/lib/sf-symbols';
@@ -44,15 +44,30 @@ const errorText = (message: string) =>
     : message.includes('Purchase already recorded') ? 'سعر هالطلب مسجّل من قبل.' : message.includes('Invalid item text') ? 'اكتب اسم الصنف (من حرفين لـ 60 حرف).' : message.includes('too long') ? 'نص الطلب صار طويل كتير.' : message.includes('Invalid price') ? 'اكتب السعر بشكل صحيح.' : message.includes('Preparation time') ? 'اختار وقت التجهيز.'
       : message.includes('not ready') ? 'الطلب لسا مو جاهز.' : message.includes('Invalid pause') ? 'مدة غير صحيحة.' : 'ما زبطت العملية. تأكد من الاتصال وحاول مرة ثانية.';
 
+/** Height of the on-screen keyboard. Android does not resize a Modal for it, so the sheet lifts itself by this much. */
+function useKeyboardHeight() {
+  const [height, setHeight] = useState(0);
+  useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', (e) => setHeight(e.endCoordinates.height));
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setHeight(0));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  return height;
+}
+
 function Sheet_({ p, title, onClose, children }: { p: Palette; title: string; onClose: () => void; children: ReactNode }) {
-  return <Modal transparent animationType="slide" onRequestClose={onClose}>
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: p.scrim }}>
+  const keyboard = useKeyboardHeight();
+  const { height: screen } = useWindowDimensions();
+  // with the keyboard up the sheet sits on top of it and may use only the room left above it
+  const room = keyboard ? Math.max(220, screen - keyboard - 48) : screen * 0.9;
+  return <Modal transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
+    <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: p.scrim, paddingBottom: keyboard }}>
       <Pressable onPress={onClose} accessibilityLabel="إغلاق" style={{ flex: 1 }} />
-      <View style={{ ...rtl, maxHeight: '90%', backgroundColor: p.sheet, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: p.border, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 22 }}>
+      <View style={{ ...rtl, maxHeight: room, backgroundColor: p.sheet, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: p.border, paddingHorizontal: 16, paddingTop: 10, paddingBottom: keyboard ? 12 : 22 }}>
         <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: p.border, marginBottom: 12 }} />
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14, paddingBottom: 8 }}><Text style={{ color: p.text, fontSize: 19, fontWeight: '900', textAlign: 'right' }}>{title}</Text>{children}</ScrollView>
       </View>
-    </KeyboardAvoidingView>
+    </View>
   </Modal>;
 }
 function Btn({ p, label, onPress, tone = 'primary', disabled, busy, flex }: { p: Palette; label: string; onPress: () => void; tone?: 'primary' | 'quiet' | 'danger'; disabled?: boolean; busy?: boolean; flex?: boolean }) {
