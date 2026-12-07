@@ -395,17 +395,13 @@ export function StoreBasket({ store, lines, theme, onContinue, onCancel, onChang
   }, [gifts.length, bump]);
   useEffect(() => { if (n === 0) setSheet(false); }, [n]);
   if (n === 0) return null;
-  const names = lines.map((line) => itemOf(store, line.itemId)?.name ?? '').filter((name, i, all) => name && all.indexOf(name) === i).join('، ');
   return <>
-    <Animated.View style={{ direction: 'rtl', marginHorizontal: 12, marginBottom: 8, transform: [{ scale: bump.interpolate({ inputRange: [0, 1], outputRange: [1, 1.05] }) }] }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: 20, backgroundColor: LIME, shadowColor: LIME, shadowOpacity: theme === 'dark' ? 0.3 : 0.2, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: 6 }}>
-        <Pressable onPress={() => setSheet(true)} accessibilityRole="button" accessibilityLabel="افتح السلة" style={{ height: 46, paddingHorizontal: 16, borderRadius: 14, backgroundColor: INK, justifyContent: 'center' }}><Text style={{ color: LIME, fontSize: 14, fontWeight: '900' }}>السلة ‹</Text></Pressable>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={{ color: INK, fontSize: 14, fontWeight: '900' }}>{n} {n === 1 ? 'صنف' : 'أصناف'}{gifts.length ? ' + 🎁' : ''}</Text>
-          <Text numberOfLines={1} style={{ color: 'rgba(11,20,17,0.75)', fontSize: 11.5, fontWeight: '700' }}>{gifts.length ? gifts.map((g) => `${g.emoji} ${g.reward}`).join('، ') : names || `من ${store.name}`}</Text>
-        </View>
-        <Pressable onPress={onCancel} accessibilityRole="button" accessibilityLabel="تفريغ السلة" style={{ width: 42, height: 42, borderRadius: 14, backgroundColor: 'rgba(11,20,17,0.16)', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: INK, fontSize: 16, fontWeight: '900' }}>✕</Text></Pressable>
-      </View>
+    <Animated.View style={{ direction: 'rtl', marginHorizontal: 12, marginBottom: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, transform: [{ scale: bump.interpolate({ inputRange: [0, 1], outputRange: [1, 1.05] }) }] }}>
+      <Pressable onPress={() => setSheet(true)} accessibilityRole="button" accessibilityLabel={`عرض السلة، ${n} ${n === 1 ? 'صنف' : 'أصناف'}${gifts.length ? ' مع هدية' : ''}`} style={{ height: 50, paddingHorizontal: 20, borderRadius: 25, backgroundColor: LIME, flexDirection: 'row', alignItems: 'center', gap: 10, shadowColor: LIME, shadowOpacity: theme === 'dark' ? 0.3 : 0.2, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: 6 }}>
+        <View style={{ minWidth: 26, height: 26, paddingHorizontal: 6, borderRadius: 13, backgroundColor: INK, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: LIME, fontSize: 13, fontWeight: '900' }}>{n}</Text></View>
+        <Text style={{ color: INK, fontSize: 15, fontWeight: '900' }}>عرض السلة{gifts.length ? ' 🎁' : ' 🧺'}</Text>
+      </Pressable>
+      <Pressable onPress={onCancel} accessibilityRole="button" accessibilityLabel="إلغاء كل الأصناف في السلة" style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: p.surface, borderWidth: 1.5, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 16, fontWeight: '900' }}>✕</Text></Pressable>
     </Animated.View>
     <BasketSheet visible={sheet} store={store} lines={lines} gifts={gifts} p={p} theme={theme} onClose={() => setSheet(false)} onContinue={() => { setSheet(false); onContinue(); }} onChangeLine={onChangeLine} onRemoveLine={onRemoveLine} />
   </>;
