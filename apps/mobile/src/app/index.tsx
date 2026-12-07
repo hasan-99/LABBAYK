@@ -1013,8 +1013,8 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     setBusy(true); setMessage('');
     const { error } = await supabase.rpc('start_order_shopping', { p_order_id: orderId });
     setBusy(false);
-    if (error) { setMessage('ما قدرنا نبدأ التسوق. حدّث حالة الطلب وحاول مرة ثانية.'); return; }
-    patchOrder(orderId, { status: 'shopping' }); setMessage('تم تأكيد بدء التسوق.'); void refreshNow();
+    if (error) { setMessage(storeFacts[orderId]?.storeId ? 'ما قدرنا نأكّد انطلاقك. حدّث حالة الطلب وحاول مرة ثانية.' : 'ما قدرنا نبدأ التسوق. حدّث حالة الطلب وحاول مرة ثانية.'); return; }
+    patchOrder(orderId, { status: 'shopping' }); setMessage(storeFacts[orderId]?.storeId ? 'تم تأكيد انطلاقك للمحل.' : 'تم تأكيد بدء التسوق.'); void refreshNow();
   };
   const confirmPurchase = async (orderId: string) => {
     if (!supabase || !online || operationsAreStale) { setMessage('هالإجراء يحتاج اتصالاً بالخادم. تأكد من الإنترنت وحدّث الصفحة.'); return; }
@@ -1217,7 +1217,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     return <View key={order.id} style={{ backgroundColor: c.surface, borderColor: order.is_urgent ? '#F5A623' : c.border, borderWidth: order.is_urgent ? 2 : 1, borderRadius: 22, padding: order.is_urgent ? 12 : 13, gap: 11, marginTop: 10, marginBottom: 6 }}>
       {order.is_urgent ? <UrgentStrip /> : null}
       <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between' }}>
-        <View style={{ backgroundColor: '#26391C', borderRadius: 12, paddingHorizontal: 11, minHeight: 28, justifyContent: 'center' }}><Text style={{ color: '#B7FF30', fontSize: 12.5, fontWeight: '900' }}>{activeLabels[order.status] ?? orderStatus[order.status] ?? order.status}</Text></View>
+        <View style={{ backgroundColor: '#26391C', borderRadius: 12, paddingHorizontal: 11, minHeight: 28, justifyContent: 'center' }}><Text style={{ color: '#B7FF30', fontSize: 12.5, fontWeight: '900' }}>{(storeFacts[order.id]?.storeId && ['accepted', 'assigned'].includes(order.status) ? 'بانتظار انطلاقك للمحل' : storeFacts[order.id]?.storeId && ['shopping', 'awaiting_approval'].includes(order.status) ? 'بالطريق للمحل' : activeLabels[order.status]) ?? orderStatus[order.status] ?? order.status}</Text></View>
         <Text style={{ color: c.muted, fontSize: 12 }}>#{order.id.slice(0, 6)}</Text>
       </View>
       <DeliveryCountdownChip acceptedAt={order.accepted_at} status={order.status} online={online} audience="driver" />
@@ -1249,7 +1249,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       {['purchased', 'delivering'].includes(order.status) && order.purchase_amount_minor !== null && <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#B7FF30', borderRadius: 13, paddingHorizontal: 13, minHeight: 40 }}><Text style={{ color: '#0B1411', fontSize: 12.5, fontWeight: '800' }}>المطلوب تحصيله من الزبون</Text><Text style={{ color: '#0B1411', fontSize: 16, fontWeight: '900' }}>{numberFormatter.format(order.purchase_amount_minor + order.delivery_fee_minor - (order.loyalty_discount_minor ?? 0))} ل.س</Text></View>}
       <Pressable onPress={() => setImagesOpen((current) => ({ ...current, [order.id]: !current[order.id] }))} accessibilityRole="button" accessibilityState={{ expanded: !!imagesOpen[order.id] }} style={{ minHeight: 46, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 13, borderRadius: 15, borderWidth: 1.5, borderColor: c.border, backgroundColor: c.surface }}><Text style={{ color: c.text, fontSize: 13.5, fontWeight: '800' }}>📷 صور الطلب</Text><Text style={{ color: c.primary, fontSize: 12.5, fontWeight: '900' }}>{imagesOpen[order.id] ? 'إخفاء ⌃' : 'عرض ⌄'}</Text></Pressable>
       {imagesOpen[order.id] ? <AdminImageStrip orderId={order.id} size={76} emptyText="ما في صور بهالطلب." /> : null}
-      {['accepted', 'assigned'].includes(order.status) && <Pressable disabled={locked} onPress={() => void startShopping(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>بدء التسوق ←</Text></Pressable>}
+      {['accepted', 'assigned'].includes(order.status) && <Pressable disabled={locked} onPress={() => void startShopping(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>{storeFacts[order.id]?.storeId ? '🏪 انطلقت للمحل ←' : 'بدء التسوق ←'}</Text></Pressable>}
       {order.status === 'shopping' && <View style={{ gap: 7 }}>
         <Text style={{ color: c.text, fontSize: 13, fontWeight: '800', textAlign: 'right' }}>{storeFacts[order.id]?.storeId ? `فاتورة ${storeFacts[order.id].storeName} · ل.س` : 'المبلغ اللي دفعته عند الصندوق · ل.س'}</Text>
         {storeFacts[order.id]?.storeId ? <Text style={{ color: c.muted, fontSize: 12, lineHeight: 19, textAlign: 'right' }}>{storeFacts[order.id].status === 'preparing' ? `🏪 ${storeFacts[order.id].storeName} عم يجهّز الطلب. رح تقدر تأكد الدفع والاستلام لما يصير جاهز.` : storeFacts[order.id].status === 'ready' ? `🏪 ادفع فاتورة ${storeFacts[order.id].storeName} وخد الطلب من المحل، بعدين أكّد الاستلام هون.` : storeFacts[order.id].status === 'picked' ? `🏪 سجّل السائق استلام الطلب من ${storeFacts[order.id].storeName}.` : `🏪 الطلب من ${storeFacts[order.id].storeName}. بانتظار ردّ المحل.`}</Text> : null}
