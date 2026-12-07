@@ -151,7 +151,7 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
       {stores.length === 0 ? <Text style={{ color: p.muted, textAlign: 'center', marginTop: 16, lineHeight: 22 }}>ما في محلات بعد. أضف أول محل وبعدين أصنافه وعروضه، وبيظهر للزبائن لما تفعّله.</Text> : null}
       {stores.length ? <View style={box}>{stores.map((store, index) => {
         const tone = STORE_TONE_COLORS[store.tone];
-        return <View key={store.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
+        return <View key={store.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 12, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
           <Pressable onPress={() => setView({ kind: 'store', id: store.id, tab: 'info' })} accessibilityRole="button" accessibilityLabel={`فتح ${store.name}`} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 }}>
             <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: tone.bg, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>{store.logo_path ? <Image source={{ uri: logoUrl(store.logo_path) ?? '' }} cachePolicy="memory-disk" contentFit="cover" style={{ width: '100%', height: '100%' }} accessibilityLabel={`شعار ${store.name}`} /> : <Sym name={ICON_SYMBOL[store.icon]} size={23} color={tone.fg} />}</View>
             <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
@@ -160,7 +160,7 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{chip(store.visible ? 'ظاهر' : 'مخفي', store.visible ? 'ok' : 'mute')}{needsOwner(store.id) ? chip('بدون صاحب', 'gold') : null}{activeCount(store.id) ? chip(`🎁 ${activeCount(store.id)} عروض`, 'gold') : chip('بدون عروض', 'mute')}{chip(`${items.filter((i) => i.store_id === store.id).length} أصناف`, 'mute')}</View>
             </View>
           </Pressable>
-          <Switch value={store.visible} disabled={busy || (needsOwner(store.id) && !store.visible)} onValueChange={(v) => void run(() => supabase!.from('stores').update({ visible: v }).eq('id', store.id), v ? 'صار المحل ظاهر للزبائن.' : 'انخفى المحل عن الزبائن.')} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={`إظهار ${store.name}`} />
+          <Switch value={store.visible} disabled={busy || (needsOwner(store.id) && !store.visible)} onValueChange={(v) => void run(() => supabase!.from('stores').update({ visible: v }).eq('id', store.id), v ? 'صار المحل ظاهر للزبائن.' : 'انخفى المحل عن الزبائن.')} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={`إظهار ${store.name}`} style={{ marginTop: 1 }} />
           {trash(`حذف ${store.name}`, () => void del(`حذف ${store.name}؟`, 'رح تنحذف كل أصنافه وعروضه، وما فينا نرجّعهن.', () => supabase!.from('stores').delete().eq('id', store.id), 'انحذف المحل.'))}
         </View>;
       })}</View> : null}

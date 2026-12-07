@@ -69,7 +69,7 @@ function Art({ art, p, size, float }: { art: OnboardingArt; p: Palette; size: nu
       </View>
       <View style={{ padding: 11, borderRadius: 14, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border, gap: 4 }}>
         <Text style={{ color: p.text, fontSize: 13, lineHeight: 21 }}>ربطة خبز، كيلو بندورة، وعلبة لبنة 🛒</Text>
-        <Text style={{ color: p.muted, fontSize: 11.5 }}>الشراء من: أقرب سوبرماركت</Text>
+        <Text style={{ color: p.muted, fontSize: 11.5 }}>السائق يشتري المطلوب من أقرب محل</Text>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         {[0, 1, 2].map((i) => <View key={i} style={{ width: 42, height: 42, borderRadius: 12, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border, borderStyle: i === 2 ? 'dashed' : 'solid', alignItems: 'center', justifyContent: 'center' }}><Sym ios={i === 2 ? 'plus' : 'photo.fill'} android={i === 2 ? 'add_a_photo' : 'image'} size={18} color={i === 2 ? p.muted : p.accent} /></View>)}
