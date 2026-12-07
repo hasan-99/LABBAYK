@@ -822,6 +822,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   const [historyVisible, setHistoryVisible] = useState(20);
   const [historyOpen, setHistoryOpen] = useState<string | null>(null);
   const [historyAddresses, setHistoryAddresses] = useState<Record<string, Pick<Address, 'label' | 'contact_phone' | 'neighborhood' | 'city' | 'street' | 'building' | 'landmark'>>>({});
+  const [historyStores, setHistoryStores] = useState<Record<string, string>>({});
   const [historyExtra, setHistoryExtra] = useState<Record<string, { cash: number | null; note: string | null }>>({});
   const [dismissedOfferId, setDismissedOfferId] = useState<string | null>(null);
   const support = useSupportContact();
@@ -949,6 +950,14 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     if (addressIds.length) {
       const { data: addressRows } = await supabase.from('addresses').select('id,label,contact_phone,neighborhood,city,street,building,landmark').in('id', addressIds);
       setHistoryAddresses(Object.fromEntries((addressRows ?? []).map((row) => [row.id, row])));
+    }
+    // Which shop each delivered order came from (a failure here just leaves the shop line off).
+    const { data: storeRows } = rows.length ? await supabase.from('orders').select('id,store_id').in('id', rows.map((row) => row.id)).not('store_id', 'is', null) : { data: [] };
+    const storeIds = [...new Set((storeRows ?? []).flatMap((row) => row.store_id ? [row.store_id] : []))];
+    if (storeIds.length) {
+      const { data: shops } = await supabase.from('stores').select('id,name').in('id', storeIds);
+      const names = Object.fromEntries((shops ?? []).map((row) => [row.id, row.name]));
+      setHistoryStores(Object.fromEntries((storeRows ?? []).map((row) => [row.id, names[row.store_id as string] ?? 'المحل'])));
     }
   }, [online, userId, setMessage]);
   useEffect(() => { if (orderSection === 'history' && history === null) void loadHistory(); }, [orderSection, history, loadHistory]);
@@ -1132,7 +1141,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       if (missing(error)) ({ error } = await supabase.rpc('confirm_order_delivery_with_photo', { p_order_id: orderId, p_proof_path: path }));
       if (error) throw error;
       const finished = activeOrders.find((order) => order.id === orderId);
-      if (finished) setDeliveredReceipt({ id: finished.id, createdAt: finished.created_at, deliveredAt: new Date().toISOString(), deliveryProofPath: path, request: finished.request_text, address: finished.address ?? null, purchase: finished.purchase_amount_minor, fee: finished.delivery_fee_minor, loyaltyDiscount: finished.loyalty_discount_minor, collected, note });
+      if (finished) setDeliveredReceipt({ storeName: storeFacts[finished.id]?.storeId ? storeFacts[finished.id].storeName ?? 'المحل' : undefined, id: finished.id, createdAt: finished.created_at, deliveredAt: new Date().toISOString(), deliveryProofPath: path, request: finished.request_text, address: finished.address ?? null, purchase: finished.purchase_amount_minor, fee: finished.delivery_fee_minor, loyaltyDiscount: finished.loyalty_discount_minor, collected, note });
       setBusy(false); setPendingAction(''); closeDeliveryDraft(); setActiveOrders((current) => current.filter((order) => order.id !== orderId)); setActiveOrdersCount((count) => Math.max(0, count - 1)); setMessage('تم تسليم الطلب وحُفظت صورة الإثبات.'); void refreshNow();
     } catch {
       setBusy(false); setPendingAction(''); setMessage('ما قدرنا نأكد التسليم. تأكد من الاتصال وجرّب مرة ثانية.');
@@ -1175,7 +1184,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
             <View style={{ alignItems: 'flex-start' }}><Text style={{ color: c.primary, fontSize: 15.5, fontWeight: '900' }}>{numberFormatter.format(order.delivery_fee_minor)}</Text><Text style={{ color: c.accent, fontSize: 11, fontWeight: '800', marginTop: 2 }}>{order.status === 'settled' ? '✅ تمت التسوية' : '✅ تم التوصيل'}</Text></View>
           </Pressable>
           <Pressable onPress={() => setHistoryOpen(order.id)} accessibilityRole="button" accessibilityLabel={`شوف فاتورة الطلب ${order.id.slice(0, 6)}`} style={{ minHeight: 40, borderRadius: 13, borderWidth: 1.5, borderColor: '#3D5A45', backgroundColor: '#1F2E24', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#B7FF30', fontSize: 13, fontWeight: '900' }}>🧾 شوف الفاتورة</Text></Pressable>
-          <ReceiptModal visible={open} onClose={() => setHistoryOpen(null)} data={{ id: order.id, createdAt: order.created_at, deliveredAt: order.delivered_at, deliveryProofPath: order.delivery_proof_path, request: order.request_text, address: addr ?? null, purchase: order.purchase_amount_minor, fee: order.delivery_fee_minor, loyaltyDiscount: order.loyalty_discount_minor, collected: extra?.cash ?? null, note: extra?.note ?? null }} />
+          <ReceiptModal visible={open} onClose={() => setHistoryOpen(null)} data={{ storeName: historyStores[order.id], id: order.id, createdAt: order.created_at, deliveredAt: order.delivered_at, deliveryProofPath: order.delivery_proof_path, request: order.request_text, address: addr ?? null, purchase: order.purchase_amount_minor, fee: order.delivery_fee_minor, loyaltyDiscount: order.loyalty_discount_minor, collected: extra?.cash ?? null, note: extra?.note ?? null }} />
         </View>; })}
       </View>)}
       {entries.length > historyVisible ? <Pressable onPress={() => setHistoryVisible((count) => count + 20)} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: c.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: c.primary, fontSize: 13.5, fontWeight: '800' }}>عرض المزيد ({entries.length - historyVisible})</Text></Pressable> : null}
