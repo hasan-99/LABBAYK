@@ -674,6 +674,18 @@ function NotificationInbox({ userId, refreshKey = 0, onOpenOrder, standalone = f
 }
 
 const reportableStatuses = ['accepted','assigned','shopping','awaiting_approval','purchased','delivering','delivered','settled','disputed'];
+// Driver card: the photos row only exists when the customer attached photos.
+function DriverImagesRow({ orderId }: { orderId: string }) {
+  const { colors: c } = useMobileTheme();
+  const images = useOrderImages('order-images', orderId, true);
+  const [open, setOpen] = useState(false);
+  if (!images || images.length === 0) return null;
+  return <View style={{ gap: 8 }}>
+    <Pressable onPress={() => setOpen((current) => !current)} accessibilityRole="button" accessibilityState={{ expanded: open }} style={{ minHeight: 46, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 13, borderRadius: 15, borderWidth: 1.5, borderColor: c.border, backgroundColor: c.surface }}><Text style={{ color: c.text, fontSize: 13.5, fontWeight: '800' }}>📷 صور الطلب</Text><Text style={{ color: c.primary, fontSize: 12.5, fontWeight: '900' }}>{open ? 'إخفاء ⌃' : 'عرض ⌄'}</Text></Pressable>
+    {open ? <AdminImageStrip orderId={orderId} size={76} /> : null}
+  </View>;
+}
+
 function SupportIssueForm({orderId,status,disabled=false,userId,compactLink=false}:{orderId:string;status:string;disabled?:boolean;userId?:string;compactLink?:boolean}) {
   const { styles: s } = useMobileTheme();
   const [mineDisputed,setMineDisputed]=useState<boolean|null>(null);
@@ -812,7 +824,6 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   const [historyAddresses, setHistoryAddresses] = useState<Record<string, Pick<Address, 'label' | 'contact_phone' | 'neighborhood' | 'city' | 'street' | 'building' | 'landmark'>>>({});
   const [historyExtra, setHistoryExtra] = useState<Record<string, { cash: number | null; note: string | null }>>({});
   const [dismissedOfferId, setDismissedOfferId] = useState<string | null>(null);
-  const [imagesOpen, setImagesOpen] = useState<Record<string, boolean>>({});
   const support = useSupportContact();
   const [collectDrafts, setCollectDrafts] = useState<Record<string, string>>({});
   const [deliveryDraft, setDeliveryDraft] = useState<{ orderId: string; uri: string; mimeType: string } | null>(null);
@@ -1195,7 +1206,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
         <Text style={{ color: c.muted, fontSize: 12, textAlign: 'center' }}>الإدارة متاحة للرد على طلبك</Text>
       </View>
       <View style={{ backgroundColor: c.background, borderColor: c.border, borderWidth: 1, borderRadius: 16, padding: 11, gap: 3 }}>
-        <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>🛒 المطلوب شراؤه</Text>
+        <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>{storeFacts[order.id]?.storeId ? `🏪 المطلوب من ${storeFacts[order.id].storeName ?? 'المحل'}` : '🛒 المطلوب شراؤه من أقرب محل'}</Text>
         <Text style={{ color: c.text, fontSize: 15.5, fontWeight: '900', lineHeight: 25, textAlign: 'right' }}>{splitPickup(order.request_text).body}</Text>
       </View>
       <View style={{ opacity: 0.45, flexDirection: 'row-reverse', alignItems: 'flex-start', justifyContent: 'space-between', marginHorizontal: 4 }}>
@@ -1223,7 +1234,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       <DeliveryCountdownChip acceptedAt={order.accepted_at} status={order.status} online={online} audience="driver" />
       <View style={{ backgroundColor: c.background, borderColor: c.border, borderWidth: 1, borderRadius: 16, padding: 11, gap: 9 }}>
         <View style={{ gap: 3 }}>
-          <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>🛒 المطلوب شراؤه</Text>
+          <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>{storeFacts[order.id]?.storeId ? `🏪 المطلوب من ${storeFacts[order.id].storeName ?? 'المحل'}` : '🛒 المطلوب شراؤه من أقرب محل'}</Text>
           <Text selectable style={{ color: c.text, fontSize: 16, fontWeight: '900', lineHeight: 26, textAlign: 'right' }}>{splitPickup(order.request_text).body}</Text>
         </View>
       </View>
@@ -1247,8 +1258,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       </View>
       {order.loyalty_discount_minor ? <Text style={{ color: c.muted, fontSize: 11.5, textAlign: 'right' }}>خصم النقاط على حساب لَبّيك، وعمولتك محسوبة على أجرة التوصيل كاملة.</Text> : null}
       {['purchased', 'delivering'].includes(order.status) && order.purchase_amount_minor !== null && <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#B7FF30', borderRadius: 13, paddingHorizontal: 13, minHeight: 40 }}><Text style={{ color: '#0B1411', fontSize: 12.5, fontWeight: '800' }}>المطلوب تحصيله من الزبون</Text><Text style={{ color: '#0B1411', fontSize: 16, fontWeight: '900' }}>{numberFormatter.format(order.purchase_amount_minor + order.delivery_fee_minor - (order.loyalty_discount_minor ?? 0))} ل.س</Text></View>}
-      <Pressable onPress={() => setImagesOpen((current) => ({ ...current, [order.id]: !current[order.id] }))} accessibilityRole="button" accessibilityState={{ expanded: !!imagesOpen[order.id] }} style={{ minHeight: 46, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 13, borderRadius: 15, borderWidth: 1.5, borderColor: c.border, backgroundColor: c.surface }}><Text style={{ color: c.text, fontSize: 13.5, fontWeight: '800' }}>📷 صور الطلب</Text><Text style={{ color: c.primary, fontSize: 12.5, fontWeight: '900' }}>{imagesOpen[order.id] ? 'إخفاء ⌃' : 'عرض ⌄'}</Text></Pressable>
-      {imagesOpen[order.id] ? <AdminImageStrip orderId={order.id} size={76} emptyText="ما في صور بهالطلب." /> : null}
+      <DriverImagesRow orderId={order.id} />
       {['accepted', 'assigned'].includes(order.status) && <Pressable disabled={locked} onPress={() => void startShopping(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>{storeFacts[order.id]?.storeId ? '🏪 عالطريق للمحل ←' : 'بدء التسوق ←'}</Text></Pressable>}
       {order.status === 'shopping' && <View style={{ gap: 7 }}>
         <Text style={{ color: c.text, fontSize: 13, fontWeight: '800', textAlign: 'right' }}>{storeFacts[order.id]?.storeId ? `فاتورة ${storeFacts[order.id].storeName} · ل.س` : 'المبلغ اللي دفعته عند الصندوق · ل.س'}</Text>
@@ -1258,7 +1268,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       </View>}
       {!operationsAreStale && order.status === 'purchased' && <Pressable disabled={locked} onPress={() => void startDelivery(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>بدء التوصيل ←</Text></Pressable>}
       {order.status === 'delivering' && <Pressable disabled={locked} onPress={() => void startDeliveryPhoto(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>📷 تصوير التسليم</Text></Pressable>}
-      <SupportIssueForm orderId={order.id} status={order.status} disabled={operationsAreStale} userId={userId} />
+      <SupportIssueForm orderId={order.id} status={order.status} disabled={operationsAreStale} userId={userId} compactLink />
     </View>;
   };
   const live = offers.find((offer) => offer.id !== dismissedOfferId);
