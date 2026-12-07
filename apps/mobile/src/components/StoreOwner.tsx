@@ -353,14 +353,26 @@ function OrderCard({ p, order, group, now, busy, onSheet, onReady }: { p: Palett
   const cancelled = order.status === 'cancelled'; const rejected = order.store_status === 'rejected';
   const lines = order.request_text.replace(/^الشراء من: .*\n/, '').trim();
   const accent = group === 'new' ? p.accent : p.border;
-  return <View style={{ ...rtl, backgroundColor: p.surface, borderRadius: 22, borderWidth: group === 'new' ? 2 : 1, borderColor: accent, padding: 14, gap: 12, opacity: group === 'done' ? 0.8 : 1 }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+  // finished orders start folded to one row; a tap opens the details, another folds them again
+  const [expanded, setExpanded] = useState(false);
+  const folded = group === 'done' && !expanded;
+  const firstLine = (lines || order.request_text).split('\n')[0];
+  const Header = group === 'done' ? Pressable : View;
+  return <View style={{ ...rtl, backgroundColor: p.surface, borderRadius: 22, borderWidth: group === 'new' ? 2 : 1, borderColor: accent, padding: 14, gap: folded ? 8 : 12, opacity: group === 'done' ? 0.8 : 1 }}>
+    <Header {...(group === 'done' ? { onPress: () => setExpanded((v) => !v), accessibilityRole: 'button' as const, accessibilityState: { expanded }, accessibilityLabel: `طلب ${num}، ${expanded ? 'اضغط للطي' : 'اضغط لعرض التفاصيل'}` } : {})} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <View style={{ paddingHorizontal: 11, height: 30, borderRadius: 11, backgroundColor: p.raised, justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 15, fontWeight: '900' }}>{num}</Text></View>
         <Text style={{ color: p.muted, fontSize: 12 }}>{agoLabel(order.created_at, now)}</Text>
       </View>
-      <StatusBadge p={p} group={group} order={order} cancelled={cancelled} rejected={rejected} />
-    </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <StatusBadge p={p} group={group} order={order} cancelled={cancelled} rejected={rejected} />
+        {group === 'done' ? <Text style={{ color: p.muted, fontSize: 16, fontWeight: '900' }}>{expanded ? '⌃' : '⌄'}</Text> : null}
+      </View>
+    </Header>
+    {folded ? <Pressable onPress={() => setExpanded(true)} accessibilityRole="button" accessibilityLabel={`عرض تفاصيل الطلب ${num}`} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+      <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.muted, fontSize: 13, textAlign: 'right' }}>{firstLine}</Text>
+      {order.price_minor !== null ? <Text style={{ color: p.text, fontSize: 13.5, fontWeight: '900' }}>{money.format(order.price_minor)} ل.س</Text> : null}
+    </Pressable> : <>
     <View style={{ backgroundColor: p.raised, borderRadius: 16, padding: 12 }}><Text selectable style={{ color: p.text, fontSize: 15, lineHeight: 25, textAlign: 'right' }}>{lines || order.request_text}</Text></View>
     {order.price_minor !== null ? <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><Text style={{ color: p.muted, fontSize: 13 }}>سعر الطلب (بدون التوصيل)</Text><Text style={{ color: p.text, fontSize: 16, fontWeight: '900' }}>{money.format(order.price_minor)} ل.س</Text></View> : null}
     {order.driver_name && !cancelled ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 11, borderRadius: 16, backgroundColor: p.okBg }}>
@@ -374,6 +386,7 @@ function OrderCard({ p, order, group, now, busy, onSheet, onReady }: { p: Palett
     </View> : null}
     {group === 'preparing' || group === 'ready' ? <Btn p={p} tone="quiet" label="➕ إضافة شي للطلب" onPress={() => onSheet({ kind: 'add', order })} /> : null}
     {group === 'preparing' ? <Btn p={p} label="الطلب جاهز" busy={busy === `ready-${order.order_id}`} onPress={() => onReady(order)} /> : null}
+    </>}
   </View>;
 }
 function StatusBadge({ p, group, order, cancelled, rejected }: { p: Palette; group: string; order: OOrder; cancelled: boolean; rejected: boolean }) {
