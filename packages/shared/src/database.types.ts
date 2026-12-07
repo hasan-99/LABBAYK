@@ -744,6 +744,7 @@ export type Database = {
         Row: {
           store_reject_reason: string | null
           store_last_nag_at: string | null
+          store_released_at: string | null
           store_id: string | null
           store_status: string | null
           store_prep_minutes: number | null
@@ -797,6 +798,7 @@ export type Database = {
         Insert: {
           store_reject_reason?: string | null
           store_last_nag_at?: string | null
+          store_released_at?: string | null
           store_id?: string | null
           store_status?: string | null
           store_prep_minutes?: number | null
@@ -850,6 +852,7 @@ export type Database = {
         Update: {
           store_reject_reason?: string | null
           store_last_nag_at?: string | null
+          store_released_at?: string | null
           store_id?: string | null
           store_status?: string | null
           store_prep_minutes?: number | null
