@@ -2835,6 +2835,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const [storeOrders, setStoreOrders] = useState<Record<string, { storeId: string; status: string | null }>>({});
   const [storeNames, setStoreNames] = useState<Record<string, string>>({});
   const [storePhones, setStorePhones] = useState<Record<string, string>>({});
+  const [storeAreas, setStoreAreas] = useState<Record<string, string>>({});
   const [openFilter, setOpenFilter] = useState<'driver' | 'period' | 'status' | null>(null);
   const [visible, setVisible] = useState(25);
   // Settled and cancelled orders show as one compact row; tapping opens the full card (one at a time).
@@ -2916,7 +2917,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
         addressIds.length ? supabase.from('addresses').select('id,label,street,city,neighborhood,building,landmark,contact_phone').in('id', addressIds) : Promise.resolve(null),
         // Databases without the store columns just answer with an error: then every order counts as an ordinary one.
         supabase.from('orders').select('id,store_id,store_status').not('store_id', 'is', null).order('created_at', { ascending: false }).limit(200),
-        supabase.from('stores').select('id,name'),
+        supabase.from('stores').select('id,name,area'),
         supabase.from('store_contacts').select('store_id,phone'),
         // The owner's own number wins over the shop number; before the owner-phone migration this just errors.
         supabase.from('store_owners').select('store_id,phone').not('phone', 'is', null),
@@ -2928,7 +2929,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
         if (!ownerPhoneResult.error) for (const row of ownerPhoneResult.data ?? []) if (row.phone) merged[row.store_id] = row.phone;
         setStorePhones(merged);
       }
-      if (!storeNameResult.error) setStoreNames(Object.fromEntries((storeNameResult.data ?? []).map((row) => [row.id, row.name])));
+      if (!storeNameResult.error) { setStoreNames(Object.fromEntries((storeNameResult.data ?? []).map((row) => [row.id, row.name]))); setStoreAreas(Object.fromEntries((storeNameResult.data ?? []).map((row) => [row.id, row.area ?? '']))); }
       const declineMap: Record<string, string[]> = {};
       for (const row of declineResult?.data ?? []) if (row.actor_id) declineMap[row.order_id] = [...new Set([...(declineMap[row.order_id] ?? []), row.actor_id])];
       const pendingMap: Record<string, { driver_id: string; expires_at: string }[]> = {};
@@ -3152,6 +3153,10 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     const delivered = ['delivered', 'settled'].includes(sheet.status);
     const tone = toneForOrder(sheet);
     const card = { backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, padding: 12 } as const;
+    const sheetStoreId = storeOrders[sheet.id]?.storeId ?? '';
+    // one card, each part labelled and separated from the next
+    const section = (label: string, children: ReactNode) => <View style={{ padding: 12, gap: 8 }}><Text style={{ color: color.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{label}</Text>{children}</View>;
+    const divider = <View style={{ height: 1, backgroundColor: color.border }} />;
     const tag = (label: string, value: string) => <View key={label} style={{ direction: 'rtl', flexDirection: 'row', gap: 5, backgroundColor: color.raised, borderColor: color.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 9, paddingVertical: 4 }}><Text style={{ color: color.muted, fontSize: 12, textAlign: 'right', writingDirection: 'rtl' }}>{label}</Text><Text style={{ color: color.text, fontSize: 12, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{value}</Text></View>;
     const segment = (on: boolean) => ({ flex: 1, minHeight: 46, borderRadius: 13, borderWidth: 1.5, borderColor: on ? color.primary : color.border, backgroundColor: on ? color.primary : color.surface, alignItems: 'center' as const, justifyContent: 'center' as const });
     const chosenDriver = drivers.find((driver) => driver.user_id === driverId);
@@ -3163,13 +3168,16 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
           <View style={{ backgroundColor: tone.bg, borderRadius: 11, paddingHorizontal: 10, minHeight: 26, justifyContent: 'center' }}><Text style={{ color: tone.fg, fontSize: 11.5, fontWeight: '900' }}>{statusLabel(sheet)}</Text></View>
         </View>
         <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 14, gap: 10, paddingBottom: 20 }}>
-          <View style={card}>
+          <View style={[card, { padding: 0, overflow: 'hidden', borderColor: sheetStore && sheetStore.orderId === sheet.id && sheetStore.status === 'rejected' ? '#FF8A8A' : color.border }]}>
+            {section('العميل', <>
             <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11 }}>
               <View style={{ width: 42, height: 42, borderRadius: 21, borderWidth: 2, borderColor: color.primary, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 19 }}>👤</Text></View>
               <View style={{ flex: 1, alignItems: 'flex-start', minWidth: 0 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 18, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{customerTitle(sheet)}</Text>{address?.contact_phone ? <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'ltr' }}>{ltrPhone(address.contact_phone)}</Text> : null}</View>
               {address?.contact_phone ? <Pressable onPress={() => void Linking.openURL(`tel:${address.contact_phone}`)} accessibilityRole="button" accessibilityLabel="اتصال بالعميل" style={{ minHeight: 44, borderRadius: 13, backgroundColor: color.primary, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.background, fontSize: 14, fontWeight: '900' }}>📞 اتصال</Text></Pressable> : null}
             </View>
-            <View style={{ height: 1, backgroundColor: color.border, marginVertical: 10 }} />
+            </>)}
+            {divider}
+            {section('التوصيل إلى', <>
             <View style={{ direction: 'rtl', flexDirection: 'row', gap: 9, alignItems: 'flex-start' }}>
               <Text style={{ fontSize: 16 }}>📍</Text>
               <View style={{ flex: 1, alignItems: 'flex-start' }}>
@@ -3177,22 +3185,36 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
                 {address && [address.city, address.street, address.building ? 'بناء ' + address.building : '', address.landmark].some(Boolean) ? <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right', writingDirection: 'rtl' }}>{[address.city, address.street, address.building ? 'بناء ' + address.building : '', address.landmark].filter(Boolean).join(' · ')}</Text> : null}
               </View>
             </View>
-          </View>
-          <DeliveryCountdownChip acceptedAt={sheet.accepted_at} status={sheet.status} audience="admin" />
-          <View style={[card, { gap: 9 }]}>
-            <Text style={{ color: color.text, fontSize: 15, fontWeight: '700', lineHeight: 25, textAlign: 'right', writingDirection: 'rtl' }}>{body}</Text>
-            <AdminImageStrip orderId={sheet.id} />
-          </View>
-          {sheetStore && sheetStore.orderId === sheet.id ? <View style={[card, { gap: 6, borderColor: sheetStore.status === 'rejected' ? '#FF8A8A' : color.border }]}>
+            </>)}
+            {divider}
+            {section('الشراء من', sheetStoreId ? <View style={{ gap: 6, alignItems: 'flex-start' }}>
+              {sheetStore && sheetStore.orderId === sheet.id ? <>
             <Text style={{ color: sheetStore.status === 'rejected' ? '#FF8A8A' : color.text, fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>🏪 {sheetStore.name} · {sheetStore.status === 'rejected' ? 'رفض الطلب' : sheetStore.status === 'preparing' ? 'عم يجهّزه' : sheetStore.status === 'ready' ? 'الطلب جاهز' : sheetStore.status === 'picked' ? 'السائق استلم الطلب' : sheet.driver_id ? 'بانتظار رد المحل' : 'ما انبعت للمحل: بانتظار سائق'}</Text>
-            {sheet && storeOrders[sheet.id] && storePhones[storeOrders[sheet.id].storeId] ? <Pressable onPress={() => callStore(sheet)} accessibilityRole="button" accessibilityLabel="اتصل بالمحل" style={{ minHeight: 46, borderRadius: 14, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', marginTop: 4 }}><Text style={{ color: color.background, fontSize: 14.5, fontWeight: '900' }}>اتصل بالمحل</Text></Pressable> : null}
+              </> : <Text style={{ color: color.text, fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>🏪 {storeNames[sheetStoreId] ?? 'المحل'}</Text>}
+              {storeAreas[sheetStoreId] ? <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>📍 {storeAreas[sheetStoreId]}</Text> : null}
+            {sheet && storeOrders[sheet.id] && storePhones[storeOrders[sheet.id].storeId] ? <Pressable onPress={() => callStore(sheet)} accessibilityRole="button" accessibilityLabel="اتصل بالمحل" style={{ minHeight: 46, borderRadius: 14, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', marginTop: 2, alignSelf: 'stretch' }}><Text style={{ color: color.background, fontSize: 14.5, fontWeight: '900' }}>اتصل بالمحل</Text></Pressable> : null}
+              {sheetStore && sheetStore.orderId === sheet.id ? <>
             {sheetStore.status === 'rejected' ? <Text selectable style={{ color: color.text, fontSize: 14, lineHeight: 22, textAlign: 'right', writingDirection: 'rtl' }}>السبب: {sheetStore.reason ?? 'ما انكتب سبب'}</Text> : null}
             {sheetStore.price !== null && sheetStore.status !== 'rejected' ? <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>سعر المحل: <Text style={{ color: color.text, fontWeight: '900' }}>{numberFormatter.format(sheetStore.price)} ل.س</Text>{sheetStore.prep ? ` · تحضير ${sheetStore.prep} دقيقة` : ''}</Text> : null}
-          </View> : null}
+              </> : null}
+            </View> : <Text style={{ color: color.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>أقرب محل للسائق <Text style={{ color: color.muted, fontWeight: '500' }}>(طلب عادي، السائق بيختار المحل)</Text></Text>)}
+            {divider}
+            {section('السائق', sheet.driver_id ? <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11 }}>
+              <View style={{ width: 42, height: 42, borderRadius: 21, borderWidth: 2, borderColor: color.accent, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 19 }}>🛵</Text></View>
+              <View style={{ flex: 1, alignItems: 'flex-start', minWidth: 0 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 17, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{nameOf(sheet.driver_id)}</Text><Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'ltr' }}>{driverPhones[sheet.driver_id] ? ltrPhone(driverPhones[sheet.driver_id]) : 'ما في رقم مسجّل'}</Text></View>
+              {driverPhones[sheet.driver_id] ? <Pressable onPress={() => void Linking.openURL(`tel:${driverPhones[sheet.driver_id!]}`)} accessibilityRole="button" accessibilityLabel="اتصال بالسائق" style={{ minHeight: 44, borderRadius: 13, backgroundColor: color.primary, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.background, fontSize: 14, fontWeight: '900' }}>📞 اتصال</Text></Pressable> : null}
+            </View> : <Text style={{ color: color.muted, fontSize: 13.5, textAlign: 'right', writingDirection: 'rtl' }}>لسا ما انحدد سائق.</Text>)}
+            {divider}
+            {section('الطلب', <>
+            <Text style={{ color: color.text, fontSize: 15, fontWeight: '700', lineHeight: 25, textAlign: 'right', writingDirection: 'rtl' }}>{body}</Text>
+            <AdminImageStrip orderId={sheet.id} />
+            </>)}
+          </View>
+          <DeliveryCountdownChip acceptedAt={sheet.accepted_at} status={sheet.status} audience="admin" />
           {delivered && <ReceiptButton admin data={{ storeName: storeOrders[sheet.id] ? storeNames[storeOrders[sheet.id].storeId] : undefined, id: sheet.id, createdAt: sheet.created_at, deliveredAt: sheet.delivered_at, deliveryProofPath: sheet.delivery_proof_path, request: sheet.request_text, address: sheet.address_id ? addresses[sheet.address_id] ?? null : null, purchase: sheet.purchase_amount_minor, fee: sheet.delivery_fee_minor, loyaltyDiscount: sheet.loyalty_discount_minor, collected: cashCollected[sheet.id] ?? null, note: deliveryNotes[sheet.id] ?? null, driverName: nameOf(sheet.driver_id), customerName: customerLabel(sheet) }} />}
           {delivered && <View style={[card, { borderColor: color.accent, gap: 9 }]}>
             <Text style={{ color: color.accent, fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>✅ تم تسليم الطلب</Text>
-                        {sheet.driver_id && driverPhones[sheet.driver_id] ? <Pressable onPress={() => void Linking.openURL(`tel:${driverPhones[sheet.driver_id!]}`)} accessibilityRole="button" accessibilityLabel="اتصال بالسائق" style={{ minHeight: 44, borderRadius: 13, borderWidth: 1, borderColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.primary, fontSize: 14, fontWeight: '900' }}>📞 اتصال بالسائق · {ltrPhone(driverPhones[sheet.driver_id])}</Text></Pressable> : null}
+                        
           </View>}
           {(sheet.status === 'disputed' || openDisputes[sheet.id]) && <View style={[card, { borderColor: '#C98A2B', gap: 8 }]}>
             <Text style={{ color: '#F0CC83', fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>⚠️ بلاغ من {dispute ? dispute.opened_by === userId ? 'الإدارة' : (dispute.opened_by === sheet.customer_id ? 'العميل' : 'السائق') + ' ' + nameOf(dispute.opened_by) : '…'}</Text>
@@ -3399,7 +3421,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
                 <Text numberOfLines={3} style={{ flex: 1, color: color.text, fontSize: 15, fontWeight: '800', lineHeight: 23, textAlign: 'right', writingDirection: 'rtl' }}>{splitPickup(order.request_text).body}</Text>
               </View>
               <View style={{ gap: 6 }}>
-                <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 8 }}><View style={{ width: 10, height: 10, borderRadius: 5, borderWidth: 2, borderColor: color.primary }} /><Text numberOfLines={1} style={{ flex: 1, color: color.text, fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>من أقرب محل للسائق</Text></View>
+                <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 8 }}><View style={{ width: 10, height: 10, borderRadius: 5, borderWidth: 2, borderColor: color.primary }} /><Text numberOfLines={1} style={{ flex: 1, color: color.text, fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{storeOrders[order.id] ? `من ${storeNames[storeOrders[order.id].storeId] ?? 'المحل'}${storeAreas[storeOrders[order.id].storeId] ? ' · ' + storeAreas[storeOrders[order.id].storeId] : ''}` : 'من أقرب محل للسائق'}</Text></View>
                 <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 8 }}><View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: color.primary }} /><Text numberOfLines={1} style={{ flex: 1, color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>إلى {order.address_id && addresses[order.address_id] ? `${addresses[order.address_id].neighborhood}، ${addresses[order.address_id].city}` : '—'}</Text></View>
               </View>
               {order.status !== 'cancelled' ? <View style={{ direction: 'rtl', flexDirection: 'row', gap: 4 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{adminStages.map((stage, step) => { const doneSteps = adminDoneSteps[order.status] ?? 0; return <View key={stage} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: step < doneSteps ? color.accent : step === doneSteps ? color.primary : color.raised }} />; })}</View> : null}
@@ -3407,7 +3429,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
                 <Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, flex: 1, textAlign: 'right', writingDirection: 'rtl' }}>👤 {customerLabel(order)}</Text>
                 <Text style={{ color: color.primary, fontSize: 13, fontWeight: '900', textAlign: 'left', writingDirection: 'ltr' }}>{order.delivery_quote_set_at ? numberFormatter.format(order.delivery_fee_minor) + ' ل.س' : 'بلا أجرة'}</Text>
               </View>
-              {order.driver_id ? <Text numberOfLines={1} style={{ color: adminStatusGroup(order.status) === 'done' ? color.accent : color.muted, fontSize: 12.5, fontWeight: adminStatusGroup(order.status) === 'done' ? '800' : '400', textAlign: 'right', writingDirection: 'rtl' }}>{adminStatusGroup(order.status) === 'done' ? `✅ سلّمه ${nameOf(order.driver_id)}${order.delivered_at ? ' · ' + timeAgo(order.delivered_at) : ''}${(cashCollected[order.id] ?? null) !== null ? ' · استلم ' + numberFormatter.format(cashCollected[order.id] as number) : ''}` : `🛵 ${nameOf(order.driver_id)}`}</Text> : null}
+              {order.driver_id ? <Text numberOfLines={1} style={{ color: adminStatusGroup(order.status) === 'done' ? color.accent : color.muted, fontSize: 12.5, fontWeight: adminStatusGroup(order.status) === 'done' ? '800' : '400', textAlign: 'right', writingDirection: 'rtl' }}>{adminStatusGroup(order.status) === 'done' ? `✅ سلّمه ${nameOf(order.driver_id)}${order.delivered_at ? ' · ' + timeAgo(order.delivered_at) : ''}${(cashCollected[order.id] ?? null) !== null ? ' · استلم ' + numberFormatter.format(cashCollected[order.id] as number) : ''}` : `🛵 ${nameOf(order.driver_id)}${driverPhones[order.driver_id] ? ' · ' + ltrPhone(driverPhones[order.driver_id]) : ''}`}</Text> : null}
               {hasReport ? <View style={{ backgroundColor: 'rgba(240,204,131,0.12)', borderRadius: 12, paddingHorizontal: 11, paddingVertical: 8 }}><Text style={{ color: '#F0CC83', fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>⚠️ بلاغ مفتوح على هالطلب</Text></View> : null}
               {declinedNames.length ? <View style={{ backgroundColor: 'rgba(255,138,138,0.12)', borderRadius: 12, paddingHorizontal: 11, paddingVertical: 8 }}><Text style={{ color: '#FF8A8A', fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>⚠️ اعتذر {declinedNames.length} ({declinedNames.join('، ')})</Text></View> : null}
               {silent ? <View style={{ backgroundColor: 'rgba(240,204,131,0.12)', borderRadius: 12, paddingHorizontal: 11, paddingVertical: 8 }}><Text style={{ color: '#F0CC83', fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>⏰ ما حدا من السائقين رد من {Math.floor((clock - Date.parse(order.delivery_quote_set_at ?? order.created_at)) / 60000)} دقيقة. أعد الإرسال للكل أو أسنده لسائق.</Text></View> : null}
