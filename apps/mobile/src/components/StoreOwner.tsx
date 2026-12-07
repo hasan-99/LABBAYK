@@ -314,7 +314,7 @@ function HistoryTab({ p }: { p: Palette }) {
         const rejected = o.store_status === 'rejected'; const cancelled = o.status === 'cancelled';
         const label = rejected ? 'انرفض' : cancelled ? 'انلغى' : 'تم';
         const tone = rejected || cancelled ? p.danger : p.okFg;
-        const lines = o.request_text.replace(/^الشراء من: .*\n/, '').trim();
+        const lines = o.request_text.replace(/^الشراء من: .*\n/, '').replace(/ \(السعر يحدده المحل بعد التجهيز\)/g, '').trim();
         return <View key={o.order_id} style={{ ...rtl, backgroundColor: p.surface, borderRadius: 18, borderWidth: 1, borderColor: p.border, padding: 13, gap: 8 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
             <Text style={{ color: p.text, fontSize: 14, fontWeight: '900' }}>#{o.order_id.slice(0, 6)} · {new Date(o.created_at).toLocaleTimeString('ar', { hour: 'numeric', minute: '2-digit' })}</Text>
@@ -352,7 +352,7 @@ function OrdersTab({ p, orders, now, busy, paused, onSheet, onReady }: { p: Pale
 function OrderCard({ p, order, group, now, busy, onSheet, onReady }: { p: Palette; order: OOrder; group: 'new' | 'preparing' | 'ready' | 'done'; now: Date; busy: string | null; onSheet: (s: Sheet) => void; onReady: (o: OOrder) => void }) {
   const num = `#${order.order_id.slice(0, 6)}`;
   const cancelled = order.status === 'cancelled'; const rejected = order.store_status === 'rejected';
-  const lines = order.request_text.replace(/^الشراء من: .*\n/, '').trim();
+  const lines = order.request_text.replace(/^الشراء من: .*\n/, '').replace(/ \(السعر يحدده المحل بعد التجهيز\)/g, '').trim();
   const accent = group === 'new' ? p.accent : p.border;
   // finished orders start folded to one row; a tap opens the details, another folds them again
   const [expanded, setExpanded] = useState(false);
