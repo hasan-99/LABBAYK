@@ -77,13 +77,26 @@ assert.deepEqual(m.earnedOffers(store, { i3: 9 }, now).map((o) => o.id), [], 'ex
 assert.deepEqual(m.earnedOffers(store, { i1: 2, i2: 1 }, now).map((o) => o.id).sort(), ['o1', 'o2']);
 
 // ---------- the order text ----------
-const none = m.buildOrderBlock(store, {}, now); assert.equal(none.text, ''); assert.equal(none.count, 0);
-const one = m.buildOrderBlock(store, { i1: 1 }, now);
-assert.equal(one.text, '1 × سمنة عربية (علبة)\n'); assert.equal(one.gifts.length, 0);
-const full = m.buildOrderBlock(store, { i1: 2, i3: 1 }, now);
-assert.equal(full.text, '2 × سمنة عربية (علبة)\n1 × لوز (كيلو)\n🎁 هدية (عرض: اطلب 2 × سمنة عربية وخد هدية)\n');
-assert.equal(full.count, 3); assert.equal(full.gifts.length, 1);
-assert.equal(m.buildOrderBlock(store, { i1: 0, ghost: 4 }, now).text, '', 'zero quantities and unknown items are ignored');
+const L = (id, itemId, mode, value, qty) => ({ id, itemId, mode, value, qty });
+const none = m.buildOrderBlock(store, [], now); assert.equal(none.text, ''); assert.equal(none.count, 0);
+const one = m.buildOrderBlock(store, [L('a', 'i1', 'amount', 50000, 1)], now);
+assert.equal(one.text, '1 × سمنة عربية — بمبلغ 50,000 ل.س\n'); assert.equal(one.gifts.length, 0);
+const full = m.buildOrderBlock(store, [L('a', 'i1', 'amount', 25000, 1), L('b', 'i1', 'weight', 500, 1), L('c', 'i3', 'weight', 1000, 2)], now);
+assert.equal(full.text, '1 × سمنة عربية — بمبلغ 25,000 ل.س\n1 × سمنة عربية — بالوزن 500 غ (السعر يحدده المحل بعد التجهيز)\n2 × لوز — بالوزن 1 كغ (السعر يحدده المحل بعد التجهيز)\n🎁 هدية (عرض: اطلب 2 × سمنة عربية وخد هدية)\n');
+assert.equal(full.count, 4); assert.equal(full.gifts.length, 1, 'quantities of different selections of one item add up for offers');
+assert.equal(m.buildOrderBlock(store, [L('z', 'i1', 'amount', 5000, 0), L('y', 'ghost', 'weight', 250, 4), L('x', 'i1', 'weight', 0, 1)], now).text, '', 'zero quantities, zero values and unknown items are ignored');
+// selections: merge, edit, remove, validation
+let ls = m.addLine([], 'i1', 'weight', 500, 1, 'a'); ls = m.addLine(ls, 'i1', 'weight', 500, 2, 'b'); ls = m.addLine(ls, 'i1', 'amount', 500, 1, 'c');
+assert.deepEqual(ls.map((l) => [l.mode, l.value, l.qty]), [['weight', 500, 3], ['amount', 500, 1]], 'same item+mode+value merges; a different mode stays separate');
+assert.equal(m.addLine([], 'i1', 'weight', 0, 1, 'a'), null); assert.equal(m.addLine([], 'i1', 'amount', 50000, 0, 'a'), null);
+assert.equal(m.addLine([], 'i1', 'weight', 1.5, 1, 'a'), null); assert.equal(m.addLine([], 'i1', 'weight', m.MAX_WEIGHT_GRAMS + 1, 1, 'a'), null);
+assert.deepEqual(m.changeLineQty(ls, 'a', -1).map((l) => l.qty), [2, 1]); assert.deepEqual(m.changeLineQty(ls, 'c', -1).map((l) => l.id), ['a'], 'quantity 0 removes the line');
+assert.equal(m.changeLineQty([m.addLine([], 'i1', 'weight', 250, 50, 'q')[0]], 'q', 1)[0].qty, m.MAX_LINE_QTY);
+assert.deepEqual(m.qtyByItem(ls), { i1: 4 }); assert.equal(m.linesCount(ls), 4);
+assert.equal(m.requestedAmount([L('a', 'i1', 'amount', 25000, 2), L('b', 'i1', 'weight', 500, 3)]), 50000, 'weight lines are never priced');
+assert.equal(m.weightLabel(250), '250 غ'); assert.equal(m.weightLabel(1000), '1 كغ'); assert.equal(m.weightLabel(1500), '1.5 كغ'); assert.equal(m.weightWords(500), 'نص كيلو'); assert.equal(m.weightWords(750), '750 غ');
+assert.equal(m.amountLabel(100000), '100,000 ل.س'); assert.equal(m.amountLabel(500), '500 ل.س');
+assert.equal(m.parseWhole('٥٠٠٠٠', 1e6), 50000); assert.equal(m.parseWhole('12ab', 1e6), 12); assert.equal(m.parseWhole('', 1e6), null); assert.equal(m.parseWhole('0', 1e6), null); assert.equal(m.parseWhole('9999999', 1e6), null);
 assert.equal(m.stripOrderBlock(full.text + 'ربطة خبز', full.text), 'ربطة خبز');
 assert.equal(m.stripOrderBlock('كتبت شي ثاني', full.text), 'كتبت شي ثاني', 'a block that is no longer at the start stays untouched');
 assert.equal(m.stripOrderBlock('abc', ''), 'abc');
@@ -120,8 +133,8 @@ assert.equal(m.pauseEndLabel(null, at(8)), '');
 const gone = { soldOutUntil: '2026-12-07T02:00:00Z' };
 assert.equal(m.isSoldOut(gone, at(8)), true); assert.equal(m.isSoldOut(gone, new Date('2026-12-07T02:00:01Z')), false, 'back at 5am Damascus'); assert.equal(m.isSoldOut({ soldOutUntil: null }, at(8)), false);
 const withOut = { ...store, items: store.items.map((i, k) => k === 0 ? { ...i, soldOutUntil: gone.soldOutUntil } : i) };
-assert.ok(!m.buildOrderBlock(withOut, { i1: 2, i2: 1 }, at(8)).text.includes('سمنة عربية'), 'sold-out items never reach the order text');
-assert.ok(m.buildOrderBlock(withOut, { i1: 2, i2: 1 }, at(8)).text.includes('زيت زيتون'));
+assert.ok(!m.buildOrderBlock(withOut, [L('a', 'i1', 'weight', 500, 2), L('b', 'i2', 'amount', 50000, 1)], at(8)).text.includes('سمنة عربية'), 'sold-out items never reach the order text');
+assert.ok(m.buildOrderBlock(withOut, [L('a', 'i1', 'weight', 500, 2), L('b', 'i2', 'amount', 50000, 1)], at(8)).text.includes('زيت زيتون'));
 const rows = m.mapStoreRows([{ id: 'p', name: 'م', kind: 'bakery', area: 'ا', open_hour: 1, close_hour: 2, tags: [], icon: 'storefront', tone: 'lime', paused_until: '2026-12-07T05:00:00Z', store_items: [{ id: 'z', category: 'ج', name: 'خ', unit: 'ق', description: null, emoji: '🍞', sort_order: 0, sold_out_until: '2026-12-07T02:00:00Z' }], store_offers: [] }]);
 assert.equal(rows[0].pausedUntil, '2026-12-07T05:00:00Z'); assert.equal(rows[0].items[0].soldOutUntil, '2026-12-07T02:00:00Z');
 

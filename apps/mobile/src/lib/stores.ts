@@ -8,7 +8,15 @@ export type StoreIcon = 'storefront' | 'restaurant' | 'bakery_dining' | 'shoppin
 export type StoreItem = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sortOrder: number; soldOutUntil: string | null };
 export type StoreOffer = { id: string; itemId: string; need: number; reward: string; emoji: string; endsAt: string | null };
 export type Store = { id: string; name: string; kind: StoreKind; area: string; openHour: number; closeHour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logoUri: string | null; pausedUntil: string | null; items: StoreItem[]; offers: StoreOffer[] };
-export type Cart = Record<string, number>; // item id -> quantity
+export type Cart = Record<string, number>; // item id -> total quantity, what offers count
+/** One thing the customer picked: «by amount» (SYP to spend) or «by weight» (grams), plus how many of that selection. The shop sets prices. */
+export type StoreMode = 'amount' | 'weight';
+export type StoreLine = { id: string; itemId: string; mode: StoreMode; value: number; qty: number };
+export const WEIGHT_PRESETS = [{ grams: 250, label: 'ربع كيلو' }, { grams: 500, label: 'نص كيلو' }, { grams: 1000, label: 'كيلو' }] as const;
+export const AMOUNT_PRESETS = [25000, 50000, 100000] as const;
+export const MAX_LINE_QTY = 50;
+export const MAX_WEIGHT_GRAMS = 50000;
+export const MAX_AMOUNT = 10000000;
 
 export const STORE_KINDS: { key: StoreKind; label: string; plural: string }[] = [
   { key: 'bazouriya', label: 'بزورية', plural: 'بزوريات' },
@@ -102,18 +110,51 @@ export function perkText(item: Pick<StoreItem, 'unit'>, offer: StoreOffer, cart:
 }
 
 // ---------- The order text ----------
-export const cartCount = (cart: Cart) => Object.values(cart).reduce((a, b) => a + b, 0);
-/** Lines written at the top of the order request: the items, then each gift the person earned. */
-export function buildOrderBlock(store: Store, cart: Cart, now: Date = new Date()): { text: string; count: number; gifts: StoreOffer[] } {
-  const lines: string[] = [];
-  const available: Cart = {}; // sold-out items drop out, and so does any gift that depended on them
-  for (const [itemId, qty] of Object.entries(cart)) {
-    const item = itemOf(store, itemId);
-    if (item && qty > 0 && !isSoldOut(item, now)) { lines.push(`${qty} × ${item.name} (${item.unit})`); available[itemId] = qty; }
+const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+/** Digits only (Arabic-Indic too) as a positive safe integer under `max`, otherwise null. */
+export function parseWhole(text: string, max: number): number | null {
+  const digits = text.replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d))).replace(/\D/g, '');
+  if (!digits) return null; const n = Number(digits);
+  return Number.isSafeInteger(n) && n > 0 && n <= max ? n : null;
+}
+const plain = (n: number) => String(n);
+/** «500 غ», «1 كغ», «1.5 كغ». */
+export const weightLabel = (grams: number) => grams >= 1000 ? `${plain(Math.round((grams / 1000) * 1000) / 1000)} كغ` : `${plain(grams)} غ`;
+/** «50,000 ل.س». */
+export const amountLabel = (amount: number) => `${plain(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ',')} ل.س`;
+export const lineValueLabel = (line: Pick<StoreLine, 'mode' | 'value'>) => line.mode === 'amount' ? amountLabel(line.value) : weightLabel(line.value);
+export const PRICE_BY_SHOP = 'السعر يحدده المحل بعد التجهيز';
+/** The size picked for a line, in words («نص كيلو» for 500 g) when it is one of the quick choices. */
+export const weightWords = (grams: number) => WEIGHT_PRESETS.find((p) => p.grams === grams)?.label ?? weightLabel(grams);
+export const qtyByItem = (lines: StoreLine[]): Cart => { const cart: Cart = {}; for (const line of lines) if (line.qty > 0) cart[line.itemId] = (cart[line.itemId] ?? 0) + line.qty; return cart; };
+export const linesCount = (lines: StoreLine[]) => lines.reduce((total, line) => total + Math.max(0, line.qty), 0);
+/** Sum of the amounts the customer asked to spend. Weight lines are never priced here: the shop sets their price. */
+export const requestedAmount = (lines: StoreLine[]) => lines.reduce((total, line) => line.mode === 'amount' ? total + line.value * line.qty : total, 0);
+/** Adds a selection, merging with an identical one (same item, mode and value) by raising its quantity. Returns null when the selection is invalid. */
+export function addLine(lines: StoreLine[], itemId: string, mode: StoreMode, value: number, qty: number, id: string): StoreLine[] | null {
+  const cap = mode === 'amount' ? MAX_AMOUNT : MAX_WEIGHT_GRAMS;
+  if (!Number.isSafeInteger(value) || value <= 0 || value > cap || !Number.isSafeInteger(qty) || qty <= 0) return null;
+  const same = lines.find((l) => l.itemId === itemId && l.mode === mode && l.value === value);
+  if (same) return lines.map((l) => l === same ? { ...l, qty: Math.min(MAX_LINE_QTY, l.qty + qty) } : l);
+  return [...lines, { id, itemId, mode, value, qty: Math.min(MAX_LINE_QTY, qty) }];
+}
+/** Changes a line's quantity by delta; at zero the line is removed. */
+export const changeLineQty = (lines: StoreLine[], lineId: string, delta: 1 | -1): StoreLine[] =>
+  lines.flatMap((l) => l.id !== lineId ? [l] : l.qty + delta <= 0 ? [] : [{ ...l, qty: Math.min(MAX_LINE_QTY, l.qty + delta) }]);
+/** One order line as written in the request, so the store, the admin, the driver and the receipt all read the same words. */
+export const orderLineText = (name: string, line: Pick<StoreLine, 'mode' | 'value' | 'qty'>) =>
+  line.mode === 'amount' ? `${line.qty} × ${name} — بمبلغ ${amountLabel(line.value)}` : `${line.qty} × ${name} — بالوزن ${weightLabel(line.value)} (${PRICE_BY_SHOP})`;
+/** Lines written at the top of the order request: each selection, then each gift the person earned. */
+export function buildOrderBlock(store: Store, lines: StoreLine[], now: Date = new Date()): { text: string; count: number; gifts: StoreOffer[] } {
+  const out: string[] = [];
+  const kept: StoreLine[] = []; // sold-out items drop out, and so does any gift that depended on them
+  for (const line of lines) {
+    const item = itemOf(store, line.itemId);
+    if (item && line.qty > 0 && line.value > 0 && !isSoldOut(item, now)) { out.push(orderLineText(item.name, line)); kept.push(line); }
   }
-  const gifts = earnedOffers(store, available, now);
-  for (const offer of gifts) lines.push(`${offer.emoji} ${offer.reward} (عرض: ${offerTitle(store, offer)})`);
-  return { text: lines.length ? `${lines.join('\n')}\n` : '', count: cartCount(cart), gifts };
+  const gifts = earnedOffers(store, qtyByItem(kept), now);
+  for (const offer of gifts) out.push(`${offer.emoji} ${offer.reward} (عرض: ${offerTitle(store, offer)})`);
+  return { text: out.length ? `${out.join('\n')}\n` : '', count: linesCount(kept), gifts };
 }
 /** Removes a block written by buildOrderBlock when it is still the start of the text. */
 export const stripOrderBlock = (request: string, block: string) => block && request.startsWith(block) ? request.slice(block.length) : request;

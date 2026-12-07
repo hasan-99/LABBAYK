@@ -36,7 +36,7 @@ import { useStores } from '@/lib/stores-data';
 import { AdminStoresCard, AdminStoresPage } from '@/components/AdminStores';
 import { StoreOwnerWorkspace } from '@/components/StoreOwner';
 import { onRoleRefresh } from '@/lib/role-refresh';
-import { buildOrderBlock, earnedOffers, stripOrderBlock, type Cart, type Store } from '@/lib/stores';
+import { addLine, buildOrderBlock, changeLineQty, earnedOffers, qtyByItem, stripOrderBlock, type Store, type StoreLine, type StoreMode } from '@/lib/stores';
 import { AppExtrasSection } from '@/components/AppExtrasSection';
 import { isOnboardingDone, markOnboardingDone, maybeRequestInAppReview, noteAppSeen } from '@/lib/app-growth-device';
 import { isNewAccount, type OnboardingRole } from '@/lib/app-growth';
@@ -3543,18 +3543,17 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (best !== loyaltyPointsSelected) setLoyaltyPointsSelected(best);
   }, [offerLoaded, offerEnabled, loyaltyLoaded, loyaltyBalance, loyaltyPointsSelected]);
   const [urgent, setUrgent] = useState(false);
-  const [focusedField, setFocusedField] = useState<'request' | 'pickup' | null>(null);
+  const [focusedField, setFocusedField] = useState<'request' | null>(null);
   // Field borders: strong lime while typing in it, soft green once it has a value.
-  const fieldBorder = (field: 'request' | 'pickup', filled: boolean) => focusedField === field ? { borderColor: '#B7FF30', borderWidth: 1.5 } : filled ? { borderColor: 'rgba(183,255,48,0.38)' } : null;
+  const fieldBorder = (field: 'request', filled: boolean) => focusedField === field ? { borderColor: '#B7FF30', borderWidth: 1.5 } : filled ? { borderColor: 'rgba(183,255,48,0.38)' } : null;
   const [addressesDone, setAddressesDone] = useState(false);
   const [homeSettled, setHomeSettled] = useState(false);
   const [homeTimedOut, setHomeTimedOut] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setHomeTimedOut(true), 2500); return () => clearTimeout(timer); }, []);
-  const [pickup, setPickup] = useState('');
   // ----- partner stores: the stores tab, one open store, its basket, and the order the basket filled in -----
   const storesData = useStores(userId);
   const [openStoreId, setOpenStoreId] = useState<string | null>(null);
-  const [storeCart, setStoreCart] = useState<{ storeId: string | null; qty: Cart }>({ storeId: null, qty: {} });
+  const [storeCart, setStoreCart] = useState<{ storeId: string | null; lines: StoreLine[] }>({ storeId: null, lines: [] });
   const [celebration, setCelebration] = useState<Celebration | null>(null);
   const celebrationSeq = useRef(0);
   const [storeOrder, setStoreOrder] = useState<{ block: string; store: string; storeId: string; summary: string } | null>(null);
@@ -3603,39 +3602,39 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     Animated.spring(tabScale, { toValue: 1, useNativeDriver: true, speed: 22, bounciness: 7 }).start();
   }, [tab, tabScale]);
   const openStoreObj = storesData.stores?.find((store) => store.id === openStoreId) ?? null;
-  const cartForOpenStore: Cart = storeCart.storeId === openStoreId ? storeCart.qty : {};
-  const changeStoreQty = (store: Store, itemId: string, delta: 1 | -1) => {
-    const base = storeCart.storeId === store.id ? storeCart.qty : {};
-    const next = Math.max(0, (base[itemId] ?? 0) + delta);
-    const qty: Cart = { ...base }; if (next) qty[itemId] = next; else delete qty[itemId];
-    const before = earnedOffers(store, base).map((offer) => offer.id);
-    const fresh = earnedOffers(store, qty).find((offer) => !before.includes(offer.id));
-    setStoreCart({ storeId: store.id, qty });
+  const linesForOpenStore: StoreLine[] = storeCart.storeId === openStoreId ? storeCart.lines : [];
+  const lineSeq = useRef(0);
+  const updateStoreLines = (store: Store, update: (base: StoreLine[]) => StoreLine[] | null) => {
+    const base = storeCart.storeId === store.id ? storeCart.lines : [];
+    const lines = update(base); if (!lines) return;
+    const before = earnedOffers(store, qtyByItem(base)).map((offer) => offer.id);
+    const fresh = earnedOffers(store, qtyByItem(lines)).find((offer) => !before.includes(offer.id));
+    setStoreCart({ storeId: store.id, lines });
     if (fresh) { celebrationSeq.current += 1; setCelebration({ id: celebrationSeq.current, reward: fresh.reward }); }
   };
+  const addStoreLine = (store: Store, itemId: string, mode: StoreMode, value: number, qty: number) => { lineSeq.current += 1; updateStoreLines(store, (base) => addLine(base, itemId, mode, value, qty, `l${lineSeq.current}`)); };
+  const changeStoreLine = (store: Store, lineId: string, delta: 1 | -1) => updateStoreLines(store, (base) => changeLineQty(base, lineId, delta));
+  const removeStoreLine = (store: Store, lineId: string) => updateStoreLines(store, (base) => base.filter((line) => line.id !== lineId));
   // Takes the order lines (and the store name) the basket wrote away again, leaving whatever the person typed.
-  const dropStoreOrder = (nextPickup?: string) => {
+  const dropStoreOrder = () => {
     if (!storeOrder) return;
     const block = storeOrder.block;
     setRequest((current) => stripOrderBlock(current, block));
-    if (nextPickup !== undefined) setPickup(nextPickup);
-    else if (pickup === storeOrder.store) setPickup('');
     setStoreOrder(null);
   };
   const changeRequestText = (value: string) => {
     draftDirty.current = true; setRequest(value);
-    if (storeOrder && !value.startsWith(storeOrder.block)) { if (pickup === storeOrder.store) setPickup(''); setStoreOrder(null); }
+    if (storeOrder && !value.startsWith(storeOrder.block)) setStoreOrder(null);
   };
   const continueStoreOrder = () => {
     const store = openStoreObj; if (!store) return;
-    const { text, count, gifts } = buildOrderBlock(store, cartForOpenStore);
+    const { text, count, gifts } = buildOrderBlock(store, linesForOpenStore);
     if (!text) return;
     const previous = storeOrder?.block ?? '';
     draftDirty.current = true;
     setRequest((current) => text + stripOrderBlock(current, previous));
-    setPickup(store.name);
     setStoreOrder({ block: text, store: store.name, storeId: store.id, summary: `${count} ${count === 1 ? 'صنف' : 'أصناف'}${gifts.length ? ' + ' + gifts.map((gift) => `${gift.emoji} ${gift.reward}`).join('، ') : ''}` });
-    setStoreCart({ storeId: null, qty: {} }); setOpenStoreId(null);
+    setStoreCart({ storeId: null, lines: [] }); setOpenStoreId(null);
     navigate('home');
   };
   useEffect(() => {
@@ -3879,7 +3878,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     await saveCustomerOrderDraft(userId, { schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: pendingOrderId || undefined, images: orderImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
     let orderId = pendingOrderId;
     if (!orderId) {
-      const orderArgs = { p_idempotency_key: requestKey.current, p_address_id: addressId, p_request_text: composeRequest(pickup, request), p_is_urgent: urgent, p_loyalty_discount_tier_points: loyaltyPointsSelected };
+      const orderArgs = { p_idempotency_key: requestKey.current, p_address_id: addressId, p_request_text: composeRequest(storeOrder?.store ?? '', request), p_is_urgent: urgent, p_loyalty_discount_tier_points: loyaltyPointsSelected };
       // An order built from a partner store goes to that store's owner as well; everything else is the usual order.
       let { data, error } = storeOrder ? await supabase.rpc('create_store_order', { p_store_id: storeOrder.storeId, ...orderArgs }) : await supabase.rpc('create_customer_order', orderArgs);
       if (storeOrder && error && /create_store_order|schema cache|Could not find the function/i.test(error.message)) ({ data, error } = await supabase.rpc('create_customer_order', orderArgs));
@@ -3947,7 +3946,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     await clearCustomerOrderDraft(userId);
     forgetOrderImages('order-images', orderId);
     refreshOrdersRef.current?.();
-    requestKey.current = newRequestKey(); setRequest(''); setLoyaltyPointsSelected(0); setUrgent(false); setPickup(''); setStoreOrder(null); setOrderImages([]); setPendingOrderId(''); setRequestMessage('وصلنا طلبك! الإدارة رح تحدد أجرة التوصيل وتتابع إسناده لسائق.'); navigate('orders');
+    requestKey.current = newRequestKey(); setRequest(''); setLoyaltyPointsSelected(0); setUrgent(false); setStoreOrder(null); setOrderImages([]); setPendingOrderId(''); setRequestMessage('وصلنا طلبك! الإدارة رح تحدد أجرة التوصيل وتتابع إسناده لسائق.'); navigate('orders');
   };
   const pickOrderImages = async () => {
     if (sending) return;
@@ -4021,7 +4020,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       <View style={s.header}><View style={s.brand}><View style={s.brandMark}><Image source={require('../../assets/images/labbayk-delivery-logo.png')} style={s.brandLogo} contentFit="contain" accessibilityLabel="شعار لَبّيك"/></View><View><Text style={s.brandName}>لَبّيك</Text><Text style={s.brandTag}>اطلب، والباقي علينا.</Text></View></View><View style={s.headerActions}><Pressable onPress={() => navigate('notifications')} accessibilityRole="button" accessibilityLabel={notificationCount > 0 ? `التنبيهات، ${notificationCount} غير مقروء` : 'التنبيهات'} style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center', marginLeft: 6 }}><SymbolView name={{ ios: notificationCount > 0 ? 'bell.badge.fill' : 'bell.fill', android: notificationCount > 0 ? 'notifications_active' : 'notifications', web: notificationCount > 0 ? 'notifications_active' : 'notifications' }} tintColor={notificationCount > 0 ? c.primary : c.text} size={21} />{notificationCount > 0 ? <View style={[s.navigationNotificationBadge, { top: -4, right: undefined, left: -4, backgroundColor: '#FF4D4D', borderColor: c.background }]}><Text style={[s.navigationNotificationBadgeText, { color: '#FFFFFF' }]}>{notificationCount > 99 ? '99+' : notificationCount}</Text></View> : null}</Pressable><Pressable onPress={() => navigate('profile')} style={s.accountAvatar} accessibilityRole="button" accessibilityLabel="فتح حسابي">{profileAvatarUrl ? <Image source={avatarSource(profileAvatarUrl, profileAvatarPath)} cachePolicy="memory-disk" style={s.avatarImage} contentFit="cover" accessibilityLabel="صورة الحساب"/> : <Text style={s.accountAvatarText}>{accountInitial}</Text>}</Pressable></View></View>
       <KeyboardScroll ref={bodyScrollRef} style={s.bodyScroll} contentContainerStyle={s.content} refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={() => void pullRefresh()} tintColor={c.primary} colors={[c.primary]} progressBackgroundColor={c.surface} />}>
       <StaggeredSections transitionKey={`${tab}-${tab === 'orders' && ordersLoading ? 'loading' : 'ready'}`}>
-      {tab === 'stores' ? <EntranceSection transitionKey={tab}><StoresFlow stores={storesData.stores} loading={storesData.loading} failed={storesData.failed} online={online} theme={theme} openStoreId={openStoreId} onOpenStore={setOpenStoreId} cart={cartForOpenStore} onChangeQty={changeStoreQty} onRefresh={() => void storesData.refresh(true)} onAnywhere={() => navigate('home')} scrollRef={bodyScrollRef} /></EntranceSection> : tab === 'offers' ? <EntranceSection transitionKey={tab}><OffersScreen balance={loyaltyBalance} lifetime={lifetimePointsEarned} enabled={offerEnabled} onBack={goBack} /></EntranceSection> : tab === 'addresses' ? <EntranceSection transitionKey={tab}><AddressBook userId={userId} onBack={goBack} backLabel={`العودة إلى ${tabHistory[tabHistory.length - 1] === 'profile' ? 'حسابي' : 'الرئيسية'}`} onAddressSaved={(address) => { addressIdRef.current = address.id; setAddressId(address.id); setAddressSummary(`${address.label} · ${address.neighborhood}`); setSelectedAddress(address); }} /></EntranceSection> : tab === 'home' && !homeSettled ? <CustomerHomeSkeleton /> : tab === 'home' ? <>
+      {tab === 'stores' ? <EntranceSection transitionKey={tab}><StoresFlow stores={storesData.stores} loading={storesData.loading} failed={storesData.failed} online={online} theme={theme} openStoreId={openStoreId} onOpenStore={setOpenStoreId} lines={linesForOpenStore} onAddLine={addStoreLine} onRefresh={() => void storesData.refresh(true)} onAnywhere={() => navigate('home')} scrollRef={bodyScrollRef} /></EntranceSection> : tab === 'offers' ? <EntranceSection transitionKey={tab}><OffersScreen balance={loyaltyBalance} lifetime={lifetimePointsEarned} enabled={offerEnabled} onBack={goBack} /></EntranceSection> : tab === 'addresses' ? <EntranceSection transitionKey={tab}><AddressBook userId={userId} onBack={goBack} backLabel={`العودة إلى ${tabHistory[tabHistory.length - 1] === 'profile' ? 'حسابي' : 'الرئيسية'}`} onAddressSaved={(address) => { addressIdRef.current = address.id; setAddressId(address.id); setAddressSummary(`${address.label} · ${address.neighborhood}`); setSelectedAddress(address); }} /></EntranceSection> : tab === 'home' && !homeSettled ? <CustomerHomeSkeleton /> : tab === 'home' ? <>
       {tab === 'home' && showArrival && arrivalOrder && <DeliveryArrivalCard deliveredAt={arrivalOrder.delivered_at} online={online} onPress={() => { setSeenArrivals((ids) => [...ids, arrivalOrder.id]); setNotificationOrderId(arrivalOrder.id); navigate('orders'); }} />}
       {tab === 'home' && countdownOrder && <DeliveryCountdownCard acceptedAt={countdownOrder.accepted_at} status={countdownOrder.status} online={online} onPress={() => { setOrderFilter('live'); navigate('orders'); }} />}
       {tab === 'home' && !countdownOrder && activeCustomerOrders.length > 0 && <Pressable onPress={() => { setOrderFilter('live'); navigate('orders'); }} accessibilityRole="button" accessibilityLabel={activeCustomerOrders.length === 1 ? `${bannerLabels[activeCustomerOrders[0].status] ?? 'طلبك جارٍ'}. تتبّع الطلب` : `لديك ${activeCustomerOrders.length} طلبات جارية. عرض`} style={{ backgroundColor: c.surface, borderColor: '#3F6A2E', borderWidth: 1, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 10, gap: 8, marginBottom: 10 }}>
@@ -4039,7 +4038,6 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       <View pointerEvents={sending ? 'none' : 'auto'} style={[s.formCard, sending && { opacity: 0.45 }]}><View style={s.formHeader}><View style={{ width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(183,255,48,0.1)', borderWidth: 1, borderColor: 'rgba(183,255,48,0.28)' }}><SymbolView name={{ ios: 'bag', android: 'shopping_bag', web: 'shopping_bag' }} tintColor="#B7FF30" size={15}/></View><View style={s.formHeaderCopy}><Text style={s.formTitle}>شو بدك نجيبلك؟</Text></View></View>{draftSaveError ? <Text style={s.formMessage}>تعذّر حفظ المسودة على هذا الجهاز.</Text> : null}
         {storeOrder ? <View accessibilityRole="summary" style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(183,255,48,0.35)', backgroundColor: 'rgba(183,255,48,0.1)' }}><Text style={{ fontSize: 22 }}>🎁</Text><View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: c.text, fontSize: 13, fontWeight: '900' }}>طلب من {storeOrder.store}</Text><Text numberOfLines={2} style={{ color: c.muted, fontSize: 11.5, lineHeight: 18 }}>{storeOrder.summary}</Text></View><Pressable onPress={() => dropStoreOrder()} hitSlop={6} accessibilityRole="button" accessibilityLabel="إلغاء الطلب من المحل" style={{ width: 32, height: 32, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(11,20,17,0.8)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' }}><Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>✕</Text></Pressable></View> : null}
         <View style={s.formSection}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}><Text style={s.label}>تفاصيل الطلب</Text><UrgentChip on={urgent} disabled={!!pendingOrderId || sending} onPress={() => setUrgent((value) => !value)} /></View><TextInput editable={draftReady && !pendingOrderId} value={request} onChangeText={changeRequestText} maxLength={4000} multiline textAlignVertical="top" placeholder="مثال: ربطة خبز، كيلو بندورة، وعلبة حليب." placeholderTextColor="#809087" onFocus={() => setFocusedField('request')} onBlur={() => setFocusedField((current) => current === 'request' ? null : current)} style={[s.input,s.orderRequestInput,fieldBorder('request', request.trim().length > 0),urgent&&{borderColor:'#F5A623'}]} accessibilityLabel="اكتب تفاصيل طلبك" /></View>
-        <View style={[s.formSection, { position: 'relative' }]}><TextInput editable={draftReady && !pendingOrderId} value={pickup} onChangeText={(value) => { const next = value.slice(0, 120); if (storeOrder && next !== storeOrder.store) dropStoreOrder(next); else setPickup(next); }} maxLength={120} placeholder="عندك محلّ مفضّل نشتري منه؟ (اختياري)" placeholderTextColor="#809087" onFocus={() => setFocusedField('pickup')} onBlur={() => setFocusedField((current) => current === 'pickup' ? null : current)} style={[s.input, { minHeight: 54, paddingVertical: 0, borderRadius: 16, textAlign: 'right', writingDirection: 'rtl' }, pickup ? { paddingLeft: 52 } : null, fieldBorder('pickup', pickup.trim().length > 0)]} accessibilityLabel="مكان الشراء"/>{pickup && !pendingOrderId ? <Pressable onPress={() => { if (storeOrder) dropStoreOrder(''); else setPickup(''); }} hitSlop={6} accessibilityRole="button" accessibilityLabel="مسح مكان الشراء" style={{ position: 'absolute', left: 10, top: 10, width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' }}><Text style={{ color: c.text, fontSize: 13, fontWeight: '900' }}>✕</Text></Pressable> : null}</View>
         {offerEnabled && <View style={{ marginTop: 14, marginBottom: 8, gap: 5 }}>
           {(() => { const bestTier = bestLoyaltyTier(loyaltyBalance); const canUse = bestTier > 0; const on = loyaltyPointsSelected > 0 && canUse; const locked = sending || !!pendingOrderId; return <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, borderColor: on ? c.primary : c.border, backgroundColor: c.raised }}>
             <View accessibilityLabel={`رصيدك ${loyaltyBalance} نقطة`} style={{ minWidth: 48, height: 36, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 8, borderRadius: 11, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border }}><SymbolView name={{ ios: 'star.fill', android: 'stars', web: 'stars' }} tintColor={c.primary} size={12} /><Text style={{ color: c.primary, fontSize: 13, fontWeight: '900' }}>{numberFormatter.format(loyaltyBalance)}</Text></View>
@@ -4200,7 +4198,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         <NotificationInbox userId={userId} refreshKey={notificationsRefreshKey} standalone={tab === 'notifications'} active={tab === 'notifications'} onUnreadCountChange={setNotificationCount} onOpenOrder={(orderId) => { setNotificationOrderId(orderId); navigate('orders'); }}/>
       </View>
       </KeyboardScroll>
-      {tab === 'stores' && openStoreObj ? <StoreBasket store={openStoreObj} cart={cartForOpenStore} theme={theme} onContinue={continueStoreOrder} onCancel={() => setStoreCart({ storeId: null, qty: {} })} /> : null}
+      {tab === 'stores' && openStoreObj ? <StoreBasket store={openStoreObj} lines={linesForOpenStore} theme={theme} onContinue={continueStoreOrder} onCancel={() => setStoreCart({ storeId: null, lines: [] })} onChangeLine={(id, delta) => changeStoreLine(openStoreObj, id, delta)} onRemoveLine={(id) => removeStoreLine(openStoreObj, id)} /> : null}
       <View style={s.footer}>
         {[{ key: 'home', label: 'الرئيسية', symbol: 'house.fill' }, { key: 'stores', label: 'المتاجر', symbol: 'storefront.fill' }, { key: 'orders', label: 'طلباتي', symbol: 'list.bullet.rectangle' }, { key: 'profile', label: 'حسابي', symbol: 'person.crop.circle.fill' }].map(({ key, label, symbol }) => {
           const materialSymbol = (key === 'home' ? 'home' : key === 'stores' ? 'storefront' : key === 'orders' ? 'receipt_long' : key === 'notifications' ? 'notifications' : 'person') as AndroidSymbol;
