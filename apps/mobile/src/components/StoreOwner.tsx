@@ -263,7 +263,7 @@ function dayTitle(iso: string, now: Date) {
   const d = new Date(iso); return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
 }
 type HistoryRow = Pick<OOrder, 'order_id' | 'store_status' | 'status' | 'created_at' | 'request_text' | 'price_minor'>;
-const isSale = (o: HistoryRow) => (o.store_status === 'picked' || o.status === 'delivered' || o.status === 'settled') && o.store_status !== 'rejected' && o.price_minor !== null;
+const isSale = (o: HistoryRow) => (o.store_status === 'picked' || ['purchased', 'delivering', 'delivered', 'settled'].includes(o.status)) && o.store_status !== 'rejected' && o.price_minor !== null;
 function HistoryTab({ p }: { p: Palette }) {
   const [rows, setRows] = useState<OOrder[]>([]);
   const [loading, setLoading] = useState(true);
@@ -312,7 +312,7 @@ function HistoryTab({ p }: { p: Palette }) {
       </View>
       {day.list.map((o) => {
         const rejected = o.store_status === 'rejected'; const cancelled = o.status === 'cancelled';
-        const label = rejected ? 'انرفض' : cancelled ? 'انلغى' : o.store_status === 'picked' ? 'استلمها السائق' : 'تم التوصيل';
+        const label = rejected ? 'انرفض' : cancelled ? 'انلغى' : o.status === 'delivered' || o.status === 'settled' ? 'تم التوصيل' : 'تم · استلمها السائق';
         const tone = rejected || cancelled ? p.danger : p.okFg;
         const lines = o.request_text.replace(/^الشراء من: .*\n/, '').trim();
         return <View key={o.order_id} style={{ ...rtl, backgroundColor: p.surface, borderRadius: 18, borderWidth: 1, borderColor: p.border, padding: 13, gap: 8 }}>
@@ -332,14 +332,15 @@ function HistoryTab({ p }: { p: Palette }) {
 
 // ---------------------------------------------------------------- orders
 function OrdersTab({ p, orders, now, busy, paused, onSheet, onReady }: { p: Palette; orders: OOrder[]; now: Date; busy: string | null; paused: boolean; onSheet: (s: Sheet) => void; onReady: (o: OOrder) => void }) {
-  const openOrders = orders.filter((o) => o.store_status !== 'picked');
   const groupOf = (o: OOrder) => ownerOrderGroup({ orderId: o.order_id, storeStatus: o.store_status, status: o.status });
-  const sections: { key: 'new' | 'preparing' | 'ready' | 'done'; title: string }[] = [{ key: 'new', title: 'طلبات جديدة' }, { key: 'preparing', title: 'عم نجهّزها' }, { key: 'ready', title: 'جاهزة' }, { key: 'done', title: 'انتهت' }];
+  // Finished, cancelled and picked-up orders live in the history tab; this tab is only what still needs the shop.
+  const openOrders = orders.filter((o) => groupOf(o) !== 'done');
+  const sections: { key: 'new' | 'preparing' | 'ready' | 'done'; title: string }[] = [{ key: 'new', title: 'طلبات جديدة' }, { key: 'preparing', title: 'عم نجهّزها' }, { key: 'ready', title: 'جاهزة' }];
   if (!openOrders.length) return <View style={{ alignItems: 'center', gap: 8, paddingVertical: 50 }}>
     <Text style={{ fontSize: 44 }}>🍽️</Text><Text style={{ color: p.text, fontSize: 16, fontWeight: '900' }}>ما في طلبات هلأ</Text>
-    <Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'center' }}>{orders.some((o) => o.store_status === 'picked') ? 'استلم السائق الطلبات الجاهزة. بتلاقي مبيعاتها مسجّلة بتبويب «السجل».' : paused ? 'استقبال الطلبات موقّف. فعّله من تبويب «المحل».' : 'أول ما يطلب حدا، رح يوصلك إشعار وبيظهر الطلب هون.'}</Text></View>;
+    <Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'center' }}>{orders.some((o) => groupOf(o) === 'done') ? 'الطلبات المنتهية والملغية بتلاقيها بتبويب «السجل».' : paused ? 'استقبال الطلبات موقّف. فعّله من تبويب «المحل».' : 'أول ما يطلب حدا، رح يوصلك إشعار وبيظهر الطلب هون.'}</Text></View>;
   return <>{sections.map((section) => {
-    const list = openOrders.filter((o) => groupOf(o) === section.key).slice(0, section.key === 'done' ? 12 : 50);
+    const list = openOrders.filter((o) => groupOf(o) === section.key).slice(0, 50);
     if (!list.length) return null;
     return <View key={section.key} style={{ gap: 10 }}>
       <Text style={{ color: p.muted, fontSize: 13, fontWeight: '900', textAlign: 'right', marginTop: 6 }}>{section.title} · {list.length}</Text>

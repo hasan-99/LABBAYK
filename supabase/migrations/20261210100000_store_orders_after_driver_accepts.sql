@@ -229,7 +229,7 @@ returns table(
   ) picked on true
   where o.store_id is not null
     and o.store_released_at is not null
-    and (o.status in ('delivered', 'settled', 'cancelled') or o.store_status in ('picked', 'rejected'))
+    and (o.status in ('purchased', 'delivering', 'delivered', 'settled', 'cancelled') or o.store_status in ('picked', 'rejected'))
     and coalesce(picked.created_at, o.created_at) > now() - interval '90 days'
     and (p_before is null or coalesce(picked.created_at, o.created_at) < p_before)
     and exists (select 1 from public.store_owners so where so.store_id = o.store_id and so.user_id = auth.uid())
