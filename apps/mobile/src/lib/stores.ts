@@ -11,7 +11,7 @@ export type Store = { id: string; name: string; kind: StoreKind; area: string; o
 export type Cart = Record<string, number>; // item id -> total quantity, what offers count
 /** One thing the customer picked: «by amount» (SYP to spend) or «by weight» (grams), plus how many of that selection. The shop sets prices. */
 export type StoreMode = 'amount' | 'weight';
-export type StoreLine = { id: string; itemId: string; mode: StoreMode; value: number; qty: number };
+export type StoreLine = { id: string; itemId: string; mode: StoreMode; value: number; qty: number; customName?: string; customNote?: string };
 export const WEIGHT_PRESETS = [{ grams: 250, label: 'ربع كيلو' }, { grams: 500, label: 'نص كيلو' }, { grams: 1000, label: 'كيلو' }] as const;
 export const AMOUNT_PRESETS = [25000, 50000, 100000] as const;
 export const MAX_LINE_QTY = 50;
@@ -126,7 +126,7 @@ export const lineValueLabel = (line: Pick<StoreLine, 'mode' | 'value'>) => line.
 export const PRICE_BY_SHOP = 'السعر يحدده المحل بعد التجهيز';
 /** The size picked for a line, in words («نص كيلو» for 500 g) when it is one of the quick choices. */
 export const weightWords = (grams: number) => WEIGHT_PRESETS.find((p) => p.grams === grams)?.label ?? weightLabel(grams);
-export const qtyByItem = (lines: StoreLine[]): Cart => { const cart: Cart = {}; for (const line of lines) if (line.qty > 0) cart[line.itemId] = (cart[line.itemId] ?? 0) + line.qty; return cart; };
+export const qtyByItem = (lines: StoreLine[]): Cart => { const cart: Cart = {}; for (const line of lines) if (line.qty > 0 && !line.customName) cart[line.itemId] = (cart[line.itemId] ?? 0) + line.qty; return cart; };
 export const linesCount = (lines: StoreLine[]) => lines.reduce((total, line) => total + Math.max(0, line.qty), 0);
 /** Sum of the amounts the customer asked to spend. Weight lines are never priced here: the shop sets their price. */
 export const requestedAmount = (lines: StoreLine[]) => lines.reduce((total, line) => line.mode === 'amount' ? total + line.value * line.qty : total, 0);
@@ -137,6 +137,14 @@ export function addLine(lines: StoreLine[], itemId: string, mode: StoreMode, val
   const same = lines.find((l) => l.itemId === itemId && l.mode === mode && l.value === value);
   if (same) return lines.map((l) => l === same ? { ...l, qty: Math.min(MAX_LINE_QTY, l.qty + qty) } : l);
   return [...lines, { id, itemId, mode, value, qty: Math.min(MAX_LINE_QTY, qty) }];
+}
+/** Adds an unlisted product. It stays in the store order but never affects catalog offers. */
+export function addCustomLine(lines: StoreLine[], name: string, note: string, mode: StoreMode, value: number, qty: number, id: string): StoreLine[] | null {
+  const cleanName = name.trim().slice(0, 80);
+  const cleanNote = note.trim().slice(0, 160);
+  const cap = mode === 'amount' ? MAX_AMOUNT : MAX_WEIGHT_GRAMS;
+  if (!cleanName || !Number.isSafeInteger(value) || value <= 0 || value > cap || !Number.isSafeInteger(qty) || qty <= 0 || qty > MAX_LINE_QTY) return null;
+  return [...lines, { id, itemId: `custom:${id}`, customName: cleanName, ...(cleanNote ? { customNote: cleanNote } : {}), mode, value, qty }];
 }
 /** Changes a line's quantity by delta; at zero the line is removed. */
 export const changeLineQty = (lines: StoreLine[], lineId: string, delta: 1 | -1): StoreLine[] =>
@@ -150,7 +158,11 @@ export function buildOrderBlock(store: Store, lines: StoreLine[], now: Date = ne
   const kept: StoreLine[] = []; // sold-out items drop out, and so does any gift that depended on them
   for (const line of lines) {
     const item = itemOf(store, line.itemId);
-    if (item && line.qty > 0 && line.value > 0 && !isSoldOut(item, now)) { out.push(orderLineText(item.name, line)); kept.push(line); }
+    const name = line.customName ?? item?.name;
+    if (name && line.qty > 0 && line.value > 0 && (!item || !isSoldOut(item, now))) {
+      out.push(`${orderLineText(name, line)}${line.customNote ? ` — ملاحظة: ${line.customNote}` : ''}`);
+      kept.push(line);
+    }
   }
   const gifts = earnedOffers(store, qtyByItem(kept), now);
   for (const offer of gifts) out.push(`${offer.emoji} ${offer.reward} (عرض: ${offerTitle(store, offer)})`);
