@@ -830,7 +830,8 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   const [ordersSyncedAt, setOrdersSyncedAt] = useState('');
   const [purchaseDrafts, setPurchaseDrafts] = useState<Record<string,string>>({});
   // Orders placed with a partner store: the store's own invoice total (entered by its owner) is what the driver pays.
-  const [storeFacts, setStoreFacts] = useState<Record<string, { price: number | null; status: string | null }>>({});
+  const [storeFacts, setStoreFacts] = useState<Record<string, { storeId: string | null; storeName: string | null; price: number | null; status: string | null }>>({});
+  const [storeFactsLoaded, setStoreFactsLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [, setMessage] = useToastMessage();
@@ -876,9 +877,18 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       currentOrders = (assigned.data ?? []).map((order) => ({ ...order, address: order.address ?? null }));
       setActiveOrders(currentOrders);
       setActiveOrdersCount(currentOrders.length);
-      if (currentOrders.length) void supabase.from('orders').select('id,store_price_minor,store_status').in('id', currentOrders.map((order) => order.id)).not('store_id', 'is', null).then(({ data: facts, error: factsError }) => {
-        if (!factsError && facts) setStoreFacts(Object.fromEntries(facts.map((row) => [row.id, { price: row.store_price_minor, status: row.store_status }])));
-      });
+      setStoreFactsLoaded(false);
+      if (currentOrders.length) {
+        const { data: facts, error: factsError } = await supabase.from('orders').select('id,store_id,store_price_minor,store_status').in('id', currentOrders.map((order) => order.id));
+        if (factsError || !facts) setStoreFacts({});
+        else {
+          const storeIds = [...new Set(facts.flatMap((row) => row.store_id ? [row.store_id] : []))];
+          const { data: stores } = storeIds.length ? await supabase.from('stores').select('id,name').in('id', storeIds) : { data: [] };
+          const storeNames = Object.fromEntries((stores ?? []).map((row) => [row.id, row.name]));
+          setStoreFacts(Object.fromEntries(facts.map((row) => [row.id, { storeId: row.store_id, storeName: row.store_id ? storeNames[row.store_id] ?? 'المحل' : null, price: row.store_price_minor, status: row.store_status }])));
+          setStoreFactsLoaded(true);
+        }
+      } else { setStoreFacts({}); setStoreFactsLoaded(true); }
       void saveDriverOrdersSnapshot(userId, currentOrders).then((snapshot) => setOrdersSyncedAt(snapshot.syncedAt)).catch(() => {});
     }
     if (!offerRows.error) {
@@ -1010,6 +1020,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   };
   const confirmPurchase = async (orderId: string) => {
     if (!supabase || !online || operationsAreStale) { setMessage('هالإجراء يحتاج اتصالاً بالخادم. تأكد من الإنترنت وحدّث الصفحة.'); return; }
+    if (!storeFactsLoaded || !Object.prototype.hasOwnProperty.call(storeFacts, orderId)) { setMessage('عم نتحقق من بيانات المحل. حدّث القائمة بعد لحظة.'); return; }
     const existing = activeOrders.find((order) => order.id === orderId)?.purchase_amount_minor ?? null;
     const draft = (purchaseDrafts[orderId] ?? '').trim();
     const fact = storeFacts[orderId];
@@ -1026,10 +1037,12 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
         return;
       }
     }
-    const { error: confirmError } = await supabase.rpc('confirm_order_purchase', { p_order_id: orderId });
+    const { error: confirmError } = fact?.storeId
+      ? await supabase.rpc('store_mark_order_picked', { p_order_id: orderId })
+      : await supabase.rpc('confirm_order_purchase', { p_order_id: orderId });
     setBusy(false);
     if (confirmError) { setMessage('انسجل المبلغ لكن ما قدرنا نأكد الشراء. جرّب مرة ثانية.'); void refreshNow(); return; }
-    patchOrder(orderId, { status: 'purchased', purchase_amount_minor: amount }); setMessage('تم تأكيد الشراء. ابدأ التوصيل لما تكون جاهز.'); void refreshNow();
+    patchOrder(orderId, { status: 'purchased', purchase_amount_minor: amount }); setMessage(fact?.storeId ? `دفعت الفاتورة واستلمت الطلب من ${fact.storeName ?? 'المحل'}. ابدأ التوصيل لما تكون جاهز.` : 'تم تأكيد الشراء. ابدأ التوصيل لما تكون جاهز.'); void refreshNow();
   };
   const startDelivery = async (orderId: string) => {
     if (!supabase || !online || operationsAreStale) { setMessage('هالإجراء يحتاج اتصالاً بالخادم. تأكد من الإنترنت وحدّث الصفحة.'); return; }
@@ -1215,10 +1228,6 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
           <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>🛒 المطلوب شراؤه</Text>
           <Text selectable style={{ color: c.text, fontSize: 16, fontWeight: '900', lineHeight: 26, textAlign: 'right' }}>{splitPickup(order.request_text).body}</Text>
         </View>
-        {splitPickup(order.request_text).pickup ? <View style={{ gap: 3, borderTopWidth: 1, borderTopColor: c.border, paddingTop: 9 }}>
-          <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>🏪 الشراء من</Text>
-          <Text selectable style={{ color: c.primary, fontSize: 15.5, fontWeight: '900', lineHeight: 24, textAlign: 'right' }}>{splitPickup(order.request_text).pickup}</Text>
-        </View> : null}
       </View>
       <View style={{ flexDirection: 'row-reverse', alignItems: 'flex-start', justifyContent: 'space-between', marginHorizontal: 4 }}>
         <View style={{ position: 'absolute', top: 10, right: '12%', left: '12%', height: 3, backgroundColor: c.border }} />
@@ -1244,10 +1253,10 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       {imagesOpen[order.id] ? <AdminImageStrip orderId={order.id} size={76} emptyText="ما في صور بهالطلب." /> : null}
       {['accepted', 'assigned'].includes(order.status) && <Pressable disabled={locked} onPress={() => void startShopping(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>بدء التسوق ←</Text></Pressable>}
       {order.status === 'shopping' && <View style={{ gap: 7 }}>
-        <Text style={{ color: c.text, fontSize: 13, fontWeight: '800', textAlign: 'right' }}>{storeFacts[order.id] ? 'فاتورة المحل · ل.س' : 'المبلغ اللي دفعته عند الصندوق · ل.س'}</Text>
-        {storeFacts[order.id] ? <Text style={{ color: c.muted, fontSize: 12, lineHeight: 19, textAlign: 'right' }}>{storeFacts[order.id].price === null ? `🏪 الطلب من محل شريك (${storeFacts[order.id].status === 'preparing' ? 'عم يجهّزه' : storeFacts[order.id].status === 'ready' ? 'جاهز' : 'بانتظار المحل'}). المحل بيسجّل مجموع المشتريات وبيظهرلك هون.` : '🏪 المبلغ سجّله المحل نفسه. ادفعه وخد الطلب.'}</Text> : null}
+        <Text style={{ color: c.text, fontSize: 13, fontWeight: '800', textAlign: 'right' }}>{storeFacts[order.id]?.storeId ? `فاتورة ${storeFacts[order.id].storeName} · ل.س` : 'المبلغ اللي دفعته عند الصندوق · ل.س'}</Text>
+        {storeFacts[order.id]?.storeId ? <Text style={{ color: c.muted, fontSize: 12, lineHeight: 19, textAlign: 'right' }}>{storeFacts[order.id].status === 'preparing' ? `🏪 ${storeFacts[order.id].storeName} عم يجهّز الطلب. رح تقدر تأكد الدفع والاستلام لما يصير جاهز.` : storeFacts[order.id].status === 'ready' ? `🏪 ادفع فاتورة ${storeFacts[order.id].storeName} وخد الطلب من المحل، بعدين أكّد الاستلام هون.` : storeFacts[order.id].status === 'picked' ? `🏪 سجّل السائق استلام الطلب من ${storeFacts[order.id].storeName}.` : `🏪 الطلب من ${storeFacts[order.id].storeName}. بانتظار ردّ المحل.`}</Text> : null}
         <TextInput editable={!storeFacts[order.id]} value={storeFacts[order.id]?.price != null ? String(storeFacts[order.id].price) : (purchaseDrafts[order.id] ?? (order.purchase_amount_minor !== null ? String(order.purchase_amount_minor) : ''))} onChangeText={(value) => setPurchaseDrafts((current) => ({ ...current, [order.id]: value.replace(/\D/g, '') }))} keyboardType="number-pad" textAlign="left" placeholder="مثال: 25000" placeholderTextColor="#839188" style={[s.field, { fontSize: 20, fontWeight: '900', color: c.primary, textAlign: 'left', writingDirection: 'ltr' }]} accessibilityLabel="قيمة المشتريات" />
-        <Pressable disabled={locked} onPress={() => void confirmPurchase(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>{busy ? 'لحظة…' : 'تأكيد الشراء ←'}</Text></Pressable>
+        <Pressable disabled={locked || !storeFactsLoaded || (storeFacts[order.id]?.storeId ? !['ready', 'picked'].includes(storeFacts[order.id].status ?? '') : false)} onPress={() => void confirmPurchase(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>{busy ? 'لحظة…' : storeFacts[order.id]?.storeId ? `دفعت واستلمت من ${storeFacts[order.id].storeName ?? 'المحل'} ←` : 'تأكيد الشراء ←'}</Text></Pressable>
       </View>}
       {!operationsAreStale && order.status === 'purchased' && <Pressable disabled={locked} onPress={() => void startDelivery(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>بدء التوصيل ←</Text></Pressable>}
       {order.status === 'delivering' && <Pressable disabled={locked} onPress={() => void startDeliveryPhoto(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>📷 تصوير التسليم</Text></Pressable>}
@@ -1743,7 +1752,7 @@ function SignedInHome({ userId, email, accountCreatedAt, inviteToken, openOrderI
   }, [online, userId, roleTick]);
   if (supabase && online && !checked) return <AppShellSkeleton />;
   if (roles.includes('super_admin')) return <AdminWorkspace userId={userId} email={email} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme}/>;
-  if (isOwner && reviewStatus !== 'approved') return <StoreOwnerWorkspace userId={userId} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} />;
+  if (isOwner && reviewStatus !== 'approved') return <StoreOwnerWorkspace userId={userId} email={email} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} />;
   const guide = guideRole ? <OnboardingFlow key={guideRole} role={guideRole} visible theme={theme} onDone={closeGuide} /> : null;
   if (reviewStatus !== 'approved') return <><CustomerHome key={inviteToken ?? 'customer-home'} userId={userId} email={email} inviteToken={inviteToken} openOrderId={openOrderId} showDriverFlow={!!inviteToken || !!reviewStatus} driverStatus={reviewStatus} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme} onShowGuide={() => setGuideRole('customer')}/>{guide}</>;
   return <><DriverWorkspace userId={userId} email={email} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme} onShowGuide={() => setGuideRole('driver')}/>{guide}</>;
@@ -1752,9 +1761,8 @@ function SignedInHome({ userId, email, accountCreatedAt, inviteToken, openOrderI
 type AdminMobileOrder = Pick<Database['public']['Tables']['orders']['Row'], 'accepted_at'|'loyalty_discount_tier_points'|'id'|'customer_id'|'address_id'|'delivered_at'|'delivery_proof_path'|'purchase_amount_minor'|'request_text'|'status'|'delivery_fee_minor'|'delivery_quote_set_at'|'driver_id'|'created_at'|'cash_collected_minor'|'delivery_note'|'loyalty_points_redeemed'|'loyalty_discount_minor'|'shopping_admin_alerted_at'|'delivery_admin_alerted_at'> & { is_urgent?: boolean };
 type AdminMobileDriver = Pick<Database['public']['Tables']['driver_profiles']['Row'], 'user_id'|'vehicle_description'>;
 
-const pickupPrefix = 'الشراء من: ';
-const composeRequest = (pickup: string, request: string) => pickup.trim() ? `${pickupPrefix}${pickup.trim()}\n${request.trim()}` : request.trim();
-const splitPickup = (text: string) => { const match = text.match(/^الشراء من: (.+)\n([\s\S]*)$/); return match ? { pickup: match[1].trim(), body: match[2].trim() } : { pickup: '', body: text }; };
+// Strip the old optional shop preference from historical orders without showing it again.
+const splitPickup = (text: string) => { const match = text.match(/^الشراء من: .*\n([\s\S]*)$/); return { body: match ? match[1].trim() : text }; };
 type AdminAddress = Pick<Database['public']['Tables']['addresses']['Row'], 'id' | 'label' | 'street' | 'city' | 'neighborhood' | 'building' | 'landmark' | 'contact_phone'>;
 type CachedImage = { path: string; url: string; key: string };
 /** Remote avatars get a stable cache key so the photo is downloaded once; local drafts don't. */
@@ -1877,7 +1885,7 @@ function OrderReceipt({ data, admin = false, customer = false }: { data: Receipt
   const ink = '#1B241E'; const muted = '#6B756D'; const line = '#DAD8CC'; const good = '#0F7A52'; const bad = '#B3341F';
   const rowDirection = 'row' as const;
   const textSide = 'right' as const;
-  const { pickup, body } = splitPickup(data.request);
+  const { body } = splitPickup(data.request);
   const loyaltyDiscount = Math.min(data.fee, data.loyaltyDiscount ?? 0);
   const expected = (data.purchase ?? 0) + data.fee - loyaltyDiscount;
   const diff = data.collected === null ? 0 : data.collected - expected;
@@ -1904,7 +1912,7 @@ function OrderReceipt({ data, admin = false, customer = false }: { data: Receipt
     </View> : null}
     <View style={section}>
       <Text style={{ color: ink, fontSize: 14.5, fontWeight: '800', lineHeight: 22, textAlign: textSide }}>{body}</Text>
-      <Text style={{ color: muted, fontSize: 12.5, textAlign: textSide }}>من: {data.storeName ? `🏪 ${data.storeName}` : pickup || 'أقرب محل للسائق'}</Text>
+      {data.storeName ? <Text style={{ color: muted, fontSize: 12.5, textAlign: textSide }}>المتجر: 🏪 {data.storeName}</Text> : null}
       {!customer ? <Text style={{ color: muted, fontSize: 12.5, textAlign: textSide }}>إلى: {data.address ? `${data.address.neighborhood}، ${data.address.city}` : '—'}</Text> : null}
       {customer && data.driverName ? <Text style={{ color: muted, fontSize: 12.5, textAlign: textSide }}>السائق: {data.driverName}</Text> : null}
       {admin && (data.driverName || data.customerName) ? <View style={{ direction: 'rtl', flexDirection: 'row', justifyContent: 'space-between', gap: 8, marginTop: 4 }}><Text style={{ color: muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>الزبون: <Text style={{ color: good, fontWeight: '900' }}>{data.customerName ?? '—'}</Text></Text><Text style={{ color: muted, fontSize: 12.5, textAlign: 'left', writingDirection: 'rtl' }}>السائق: {data.driverName ?? '—'}</Text></View> : null}
@@ -2667,7 +2675,6 @@ function AdminMoreTab({ email, theme, onToggleTheme, onSignOut, feedbackUnread =
   const { colors: color } = useMobileTheme();
   const [storesOpen, setStoresOpen] = useState(false);
   const [storesRefresh, setStoresRefresh] = useState(0);
-  const webOnly = ['التسعير ونسبة العمولة', 'المستخدمون وإيقاف الحسابات', 'مناطق الخدمة', 'التنبيهات'];
   const sectionHeading = (title: string, hint: string, symbol: string, androidSymbol: AndroidSymbol) => <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 9, marginBottom: 9 }}><View style={{ width: 32, height: 32, borderRadius: 11, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: symbol as SFSymbol, android: androidSymbol, web: androidSymbol }} tintColor={color.primary} size={17} /></View><View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{title}</Text><Text style={{ color: color.muted, fontSize: 11.5, textAlign: 'right', marginTop: 1 }}>{hint}</Text></View></View>;
   const row = (title: string, hint: string | null, icon: string, androidIcon: AndroidSymbol, onPress: (() => void) | null, tint?: string, trailing?: ReactNode) => <Pressable key={title} disabled={!onPress} onPress={onPress ?? undefined} accessibilityRole="button" accessibilityState={{ disabled: !onPress }} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 11, minHeight: 64, paddingHorizontal: 12, paddingVertical: 9, opacity: onPress ? 1 : 0.68 }}>
     <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: icon as SFSymbol, android: androidIcon, web: androidIcon }} tintColor={tint ?? color.primary} size={19} /></View>
@@ -2689,8 +2696,6 @@ function AdminMoreTab({ email, theme, onToggleTheme, onSignOut, feedbackUnread =
       {row('تسجيل الخروج', 'الخروج من حساب الإدارة على هذا الجهاز', 'rectangle.portrait.and.arrow.right', 'logout', () => { void confirmAction('تسجيل الخروج؟', 'رح تحتاج تدخل ببريد الإدارة وكلمة السر مرة ثانية.', 'خروج').then((ok) => { if (ok) onSignOut(); }); }, adminTone.bad.fg)}
     </View></View>
     <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, backgroundColor: color.raised, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10 }}><SymbolView name={{ ios: 'clock.arrow.circlepath', android: 'update', web: 'update' }} tintColor={color.muted} size={16} /><Text style={{ color: color.muted, fontSize: 11.5, textAlign: 'right', flex: 1 }}>{buildStamp}</Text></View>
-    <View>{sectionHeading('أقسام لوحة الويب', 'هذه الأدوات متاحة حالياً من لوحة الإدارة على الويب', 'globe', 'language')}
-    <View style={box}>{webOnly.map((title, index) => <View key={title}>{index ? <View style={{ height: 1, backgroundColor: color.border, marginHorizontal: 12 }} /> : null}{row(title, 'متاح على لوحة الويب حالياً', 'globe', 'language', null)}</View>)}</View></View>
   </AdminTabShell>;
 }
 
@@ -3145,7 +3150,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
 
   if (sheet) {
     const address = sheet.address_id ? addresses[sheet.address_id] : undefined;
-    const { pickup, body } = splitPickup(sheet.request_text);
+    const { body } = splitPickup(sheet.request_text);
     const delivered = ['delivered', 'settled'].includes(sheet.status);
     const tone = toneForOrder(sheet);
     const card = { backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, padding: 12 } as const;
@@ -3178,7 +3183,6 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
           <DeliveryCountdownChip acceptedAt={sheet.accepted_at} status={sheet.status} audience="admin" />
           <View style={[card, { gap: 9 }]}>
             <Text style={{ color: color.text, fontSize: 15, fontWeight: '700', lineHeight: 25, textAlign: 'right', writingDirection: 'rtl' }}>{body}</Text>
-            <View style={{ direction: 'rtl', flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{[...(pickup ? [tag('الشراء من', pickup)] : [])]}</View>
             <AdminImageStrip orderId={sheet.id} />
           </View>
           {sheetStore && sheetStore.orderId === sheet.id ? <View style={[card, { gap: 6, borderColor: sheetStore.status === 'rejected' ? '#FF8A8A' : color.border }]}>
@@ -3304,7 +3308,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       {open ? <View style={{ borderTopWidth: 1, borderTopColor: color.border, backgroundColor: color.background, padding: 14, gap: 12 }}>
         {!cancelled ? <View style={{ flexDirection: 'row', gap: 4 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{adminStages.map((stage) => <View key={stage} style={{ flex: 1, height: 5, borderRadius: 3, backgroundColor: color.accent }} />)}</View> : null}
         <View style={{ gap: 7 }}>
-          <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 9 }}><View style={{ width: 11, height: 11, borderRadius: 6, borderWidth: 2, borderColor: color.primary }} /><Text numberOfLines={1} style={{ flex: 1, color: color.text, fontSize: 14.5, textAlign: 'right', writingDirection: 'rtl' }}>{parsed.pickup ? `من ${parsed.pickup}` : 'من أقرب محل للسائق'}</Text></View>
+          <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 9 }}><View style={{ width: 11, height: 11, borderRadius: 6, borderWidth: 2, borderColor: color.primary }} /><Text numberOfLines={1} style={{ flex: 1, color: color.text, fontSize: 14.5, textAlign: 'right', writingDirection: 'rtl' }}>من أقرب محل للسائق</Text></View>
           <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 9 }}><View style={{ width: 11, height: 11, borderRadius: 6, backgroundColor: color.primary }} /><Text numberOfLines={1} style={{ flex: 1, color: color.text, fontSize: 14.5, textAlign: 'right', writingDirection: 'rtl' }}>إلى {order.address_id && addresses[order.address_id] ? `${addresses[order.address_id].neighborhood}، ${addresses[order.address_id].city}` : '—'}</Text></View>
         </View>
         <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 14, padding: 10 }}>
@@ -3397,7 +3401,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
                 <Text numberOfLines={3} style={{ flex: 1, color: color.text, fontSize: 15, fontWeight: '800', lineHeight: 23, textAlign: 'right', writingDirection: 'rtl' }}>{splitPickup(order.request_text).body}</Text>
               </View>
               <View style={{ gap: 6 }}>
-                <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 8 }}><View style={{ width: 10, height: 10, borderRadius: 5, borderWidth: 2, borderColor: color.primary }} /><Text numberOfLines={1} style={{ flex: 1, color: color.text, fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{splitPickup(order.request_text).pickup ? `من ${splitPickup(order.request_text).pickup}` : 'من أقرب محل للسائق'}</Text></View>
+                <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 8 }}><View style={{ width: 10, height: 10, borderRadius: 5, borderWidth: 2, borderColor: color.primary }} /><Text numberOfLines={1} style={{ flex: 1, color: color.text, fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>من أقرب محل للسائق</Text></View>
                 <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 8 }}><View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: color.primary }} /><Text numberOfLines={1} style={{ flex: 1, color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>إلى {order.address_id && addresses[order.address_id] ? `${addresses[order.address_id].neighborhood}، ${addresses[order.address_id].city}` : '—'}</Text></View>
               </View>
               {order.status !== 'cancelled' ? <View style={{ direction: 'rtl', flexDirection: 'row', gap: 4 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{adminStages.map((stage, step) => { const doneSteps = adminDoneSteps[order.status] ?? 0; return <View key={stage} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: step < doneSteps ? color.accent : step === doneSteps ? color.primary : color.raised }} />; })}</View> : null}
@@ -3544,8 +3548,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   }, [offerLoaded, offerEnabled, loyaltyLoaded, loyaltyBalance, loyaltyPointsSelected]);
   const [urgent, setUrgent] = useState(false);
   const [focusedField, setFocusedField] = useState<'request' | null>(null);
-  // Field borders: strong lime while typing in it, soft green once it has a value.
-  const fieldBorder = (field: 'request', filled: boolean) => focusedField === field ? { borderColor: '#B7FF30', borderWidth: 1.5 } : filled ? { borderColor: 'rgba(183,255,48,0.38)' } : null;
+  // Field border: strong lime while typing, soft green once it has a value.
+  const fieldBorder = (filled: boolean) => focusedField === 'request' ? { borderColor: '#B7FF30', borderWidth: 1.5 } : filled ? { borderColor: 'rgba(183,255,48,0.38)' } : null;
   const [addressesDone, setAddressesDone] = useState(false);
   const [homeSettled, setHomeSettled] = useState(false);
   const [homeTimedOut, setHomeTimedOut] = useState(false);
@@ -3878,7 +3882,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     await saveCustomerOrderDraft(userId, { schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: pendingOrderId || undefined, images: orderImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
     let orderId = pendingOrderId;
     if (!orderId) {
-      const orderArgs = { p_idempotency_key: requestKey.current, p_address_id: addressId, p_request_text: composeRequest(storeOrder?.store ?? '', request), p_is_urgent: urgent, p_loyalty_discount_tier_points: loyaltyPointsSelected };
+      const orderArgs = { p_idempotency_key: requestKey.current, p_address_id: addressId, p_request_text: request.trim(), p_is_urgent: urgent, p_loyalty_discount_tier_points: loyaltyPointsSelected };
       // An order built from a partner store goes to that store's owner as well; everything else is the usual order.
       let { data, error } = storeOrder ? await supabase.rpc('create_store_order', { p_store_id: storeOrder.storeId, ...orderArgs }) : await supabase.rpc('create_customer_order', orderArgs);
       if (storeOrder && error && /create_store_order|schema cache|Could not find the function/i.test(error.message)) ({ data, error } = await supabase.rpc('create_customer_order', orderArgs));
@@ -4037,7 +4041,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       <StoreCirclesRow stores={storesData.stores} loading={storesData.loading} theme={theme} onOpenStore={(id) => { setOpenStoreId(id); navigate('stores'); }} onSeeAll={() => { setOpenStoreId(null); navigate('stores'); }} />
       <View pointerEvents={sending ? 'none' : 'auto'} style={[s.formCard, sending && { opacity: 0.45 }]}><View style={s.formHeader}><View style={{ width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(183,255,48,0.1)', borderWidth: 1, borderColor: 'rgba(183,255,48,0.28)' }}><SymbolView name={{ ios: 'bag', android: 'shopping_bag', web: 'shopping_bag' }} tintColor="#B7FF30" size={15}/></View><View style={s.formHeaderCopy}><Text style={s.formTitle}>شو بدك نجيبلك؟</Text></View></View>{draftSaveError ? <Text style={s.formMessage}>تعذّر حفظ المسودة على هذا الجهاز.</Text> : null}
         {storeOrder ? <View accessibilityRole="summary" style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(183,255,48,0.35)', backgroundColor: 'rgba(183,255,48,0.1)' }}><Text style={{ fontSize: 22 }}>🎁</Text><View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: c.text, fontSize: 13, fontWeight: '900' }}>طلب من {storeOrder.store}</Text><Text numberOfLines={2} style={{ color: c.muted, fontSize: 11.5, lineHeight: 18 }}>{storeOrder.summary}</Text></View><Pressable onPress={() => dropStoreOrder()} hitSlop={6} accessibilityRole="button" accessibilityLabel="إلغاء الطلب من المحل" style={{ width: 32, height: 32, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(11,20,17,0.8)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' }}><Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>✕</Text></Pressable></View> : null}
-        <View style={s.formSection}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}><Text style={s.label}>تفاصيل الطلب</Text><UrgentChip on={urgent} disabled={!!pendingOrderId || sending} onPress={() => setUrgent((value) => !value)} /></View><TextInput editable={draftReady && !pendingOrderId} value={request} onChangeText={changeRequestText} maxLength={4000} multiline textAlignVertical="top" placeholder="مثال: ربطة خبز، كيلو بندورة، وعلبة حليب." placeholderTextColor="#809087" onFocus={() => setFocusedField('request')} onBlur={() => setFocusedField((current) => current === 'request' ? null : current)} style={[s.input,s.orderRequestInput,fieldBorder('request', request.trim().length > 0),urgent&&{borderColor:'#F5A623'}]} accessibilityLabel="اكتب تفاصيل طلبك" /></View>
+        <View style={s.formSection}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}><Text style={s.label}>تفاصيل الطلب</Text><UrgentChip on={urgent} disabled={!!pendingOrderId || sending} onPress={() => setUrgent((value) => !value)} /></View><TextInput editable={draftReady && !pendingOrderId} value={request} onChangeText={changeRequestText} maxLength={4000} multiline textAlignVertical="top" placeholder="مثال: ربطة خبز، كيلو بندورة، وعلبة حليب." placeholderTextColor="#809087" onFocus={() => setFocusedField('request')} onBlur={() => setFocusedField((current) => current === 'request' ? null : current)} style={[s.input,s.orderRequestInput,fieldBorder(request.trim().length > 0),urgent&&{borderColor:'#F5A623'}]} accessibilityLabel="اكتب تفاصيل طلبك" /></View>
         {offerEnabled && <View style={{ marginTop: 14, marginBottom: 8, gap: 5 }}>
           {(() => { const bestTier = bestLoyaltyTier(loyaltyBalance); const canUse = bestTier > 0; const on = loyaltyPointsSelected > 0 && canUse; const locked = sending || !!pendingOrderId; return <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, borderColor: on ? c.primary : c.border, backgroundColor: c.raised }}>
             <View accessibilityLabel={`رصيدك ${loyaltyBalance} نقطة`} style={{ minWidth: 48, height: 36, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 8, borderRadius: 11, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border }}><SymbolView name={{ ios: 'star.fill', android: 'stars', web: 'stars' }} tintColor={c.primary} size={12} /><Text style={{ color: c.primary, fontSize: 13, fontWeight: '900' }}>{numberFormatter.format(loyaltyBalance)}</Text></View>

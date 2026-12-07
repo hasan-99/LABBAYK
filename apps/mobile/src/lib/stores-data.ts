@@ -48,13 +48,30 @@ export function useStores(userId: string, enabled = true): StoresState {
     } finally { running.current = false; setLoading(false); }
   }, [key]);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !supabase) return;
     let active = true;
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    const db = supabase;
+    const refreshSoon = () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => { refreshTimer = null; void refresh(true); }, 250);
+    };
+    const channel = db.channel(`store-catalog:${userId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'stores' }, refreshSoon)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'store_items' }, refreshSoon)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'store_offers' }, refreshSoon)
+      .subscribe();
     void readPersisted<Store[]>(key, STALE_OK_MS).then((entry) => { if (active && entry) setStores((current) => current ?? entry.value); });
     void refresh();
     const timer = setInterval(() => { if (AppState.currentState === 'active') void refresh(true); }, POLL_MS);
     const sub = AppState.addEventListener('change', (state) => { if (state === 'active') void refresh(); });
-    return () => { active = false; clearInterval(timer); sub.remove(); };
-  }, [enabled, key, refresh]);
+    return () => {
+      active = false;
+      if (refreshTimer) clearTimeout(refreshTimer);
+      clearInterval(timer);
+      sub.remove();
+      void db.removeChannel(channel);
+    };
+  }, [enabled, key, refresh, userId]);
   return { stores, loading, failed, refresh };
 }

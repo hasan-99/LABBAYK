@@ -85,9 +85,11 @@ async function loadAll(userId: string): Promise<{ stores: OStore[]; items: OItem
   return { stores: s.data as unknown as OStore[], items: i.data as unknown as OItem[], orders: o.data ?? [], phones };
 }
 
-export function StoreOwnerWorkspace({ userId, theme, onToggleTheme, onSignOut }: { userId: string; theme: Theme; onToggleTheme: () => void; onSignOut: () => void }) {
+export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSignOut }: { userId: string; email: string; theme: Theme; onToggleTheme: () => void; onSignOut: () => void }) {
   const p = palettes[theme];
   const toast = useAppToast();
+  const [ownerName, setOwnerName] = useState('');
+  const [profileLoaded, setProfileLoaded] = useState(false);
   const [tab, setTab] = useState<'orders' | 'menu' | 'history' | 'store'>('orders');
   const [data, setData] = useState<{ stores: OStore[]; items: OItem[]; orders: OOrder[]; phones: Record<string, string | null> } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -97,6 +99,17 @@ export function StoreOwnerWorkspace({ userId, theme, onToggleTheme, onSignOut }:
   const [busy, setBusy] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
   const seenNew = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void supabase?.from('profiles').select('display_name').eq('id', userId).maybeSingle().then(({ data, error }) => {
+      if (!active) return;
+      if (error) toast('ما قدرنا نحمّل اسم صاحب المحل. اسحب لتحديث الصفحة.');
+      else setOwnerName(data?.display_name?.trim() ?? '');
+      setProfileLoaded(true);
+    });
+    return () => { active = false; };
+  }, [toast, userId]);
 
   const refresh = useCallback(async () => {
     // Fallback for databases without pg_cron: this also makes the unanswered-order reminders go out.
@@ -118,6 +131,12 @@ export function StoreOwnerWorkspace({ userId, theme, onToggleTheme, onSignOut }:
   }, [refresh]);
 
   const store = useMemo(() => data?.stores.find((s) => s.id === storeId) ?? data?.stores[0] ?? null, [data, storeId]);
+  const ownerPhone = store ? data?.phones[store.id] ?? '' : '';
+  const ownerNameReady = ownerName.trim().length >= 2;
+  const emailReady = email.trim().length > 0;
+  const phoneReady = /^\d{10}$/.test(ownerPhone);
+  const ownerDetailsReady = profileLoaded && ownerNameReady && emailReady && phoneReady;
+  const activeTab = ownerDetailsReady ? tab : 'store';
   const orders = useMemo(() => (data?.orders ?? []).filter((o) => !store || o.store_id === store.id), [data, store]);
   const items = useMemo(() => (data?.items ?? []).filter((i) => !store || i.store_id === store.id), [data, store]);
   const newCount = orders.filter((o) => ownerOrderGroup({ orderId: o.order_id, storeStatus: o.store_status, status: o.status }) === 'new').length;
@@ -155,7 +174,7 @@ export function StoreOwnerWorkspace({ userId, theme, onToggleTheme, onSignOut }:
     <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Sym name="storefront" size={24} color={p.accent} /></View>
     <View style={{ flex: 1, minWidth: 0 }}>
       <Text numberOfLines={1} style={{ color: p.text, fontSize: 18, fontWeight: '900', textAlign: 'right' }}>{store?.name ?? 'محلّي'}</Text>
-      <Text style={{ color: pausedNowColor(p, pausedNow), fontSize: 12, fontWeight: '800', textAlign: 'right' }}>{!store ? 'صاحب محل' : pausedNow ? `⏸️ موقّف الطلبات ${pauseEndLabel(store.paused_until, now)}` : '🟢 عم يستقبل طلبات'}</Text>
+      <Text style={{ color: !ownerDetailsReady ? p.goldFg : pausedNowColor(p, pausedNow), fontSize: 12, fontWeight: '800', textAlign: 'right' }}>{!store ? 'صاحب محل' : !ownerDetailsReady ? '⚠️ أكمل بيانات صاحب المحل لبدء استقبال الطلبات' : pausedNow ? `⏸️ موقّف الطلبات ${pauseEndLabel(store.paused_until, now)}` : '🟢 عم يستقبل طلبات'}</Text>
     </View>
     <Pressable onPress={onToggleTheme} accessibilityRole="button" accessibilityLabel="تبديل المظهر" style={{ width: 42, height: 42, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Sym name={theme === 'dark' ? 'light_mode' : 'dark_mode'} size={20} color={p.text} /></Pressable>
   </View>;
@@ -174,14 +193,28 @@ export function StoreOwnerWorkspace({ userId, theme, onToggleTheme, onSignOut }:
   } else {
     body = <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void refresh().finally(() => setRefreshing(false)); }} tintColor={p.accent} />} contentContainerStyle={{ ...rtl, paddingHorizontal: 18, paddingBottom: 24, gap: 12 }}>
       {data.stores.length > 1 ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, flexDirection: 'row' }}>{data.stores.map((s) => <Chip key={s.id} p={p} label={s.name} on={s.id === store.id} onPress={() => setStoreId(s.id)} />)}</ScrollView> : null}
-      {tab === 'orders' && newCount ? <View accessibilityRole="alert" style={{ padding: 12, borderRadius: 16, backgroundColor: p.accent }}><Text style={{ color: p.onAccent, fontSize: 14.5, fontWeight: '900', textAlign: 'center' }}>🔔 {newCount === 1 ? 'في طلب بانتظار ردّك' : `في ${newCount} طلبات بانتظار ردّك`}</Text></View> : null}
+      {activeTab === 'orders' && newCount ? <View accessibilityRole="alert" style={{ padding: 12, borderRadius: 16, backgroundColor: p.accent }}><Text style={{ color: p.onAccent, fontSize: 14.5, fontWeight: '900', textAlign: 'center' }}>🔔 {newCount === 1 ? 'في طلب بانتظار ردّك' : `في ${newCount} طلبات بانتظار ردّك`}</Text></View> : null}
       {failed ? <View style={{ padding: 10, borderRadius: 14, backgroundColor: p.goldBg }}><Text style={{ color: p.goldFg, fontSize: 12.5, textAlign: 'right' }}>ما في اتصال: عم نعرض آخر نسخة، وفيك تسحب لتحديثها.</Text></View> : null}
-      {tab === 'orders' ? <OrdersTab p={p} orders={orders} now={now} busy={busy} paused={pausedNow} onSheet={setSheet}
+      {activeTab === 'orders' ? <OrdersTab p={p} orders={orders} now={now} busy={busy} paused={pausedNow} onSheet={setSheet}
         onReady={async (order) => { if (await ask('الطلب جاهز؟', `رح نبلّغ السائق والزبون إنو طلب #${order.order_id.slice(0, 6)} جاهز للاستلام.`, 'جاهز')) void run(`ready-${order.order_id}`, () => supabase!.rpc('store_mark_order_ready', { p_order_id: order.order_id }), 'الطلب جاهز وبلّغنا السائق والزبون'); }}
-        onPicked={(order) => void run(`pick-${order.order_id}`, () => supabase!.rpc('store_mark_order_picked', { p_order_id: order.order_id }), 'تمام، سجّلنا إنو السائق استلم الطلب')} />
-        : tab === 'history' ? <HistoryTab p={p} />
-        : tab === 'menu' ? <MenuTab p={p} items={items} now={now} busy={busy} onToggle={(item, available) => void run(`item-${item.id}`, () => supabase!.rpc('store_set_item_available', { p_item_id: item.id, p_available: available }), available ? `${item.name} رجع متوفر` : `${item.name} خلص لليوم`)} />
-          : <StoreTab p={p} store={store} now={now} busy={busy} paused={pausedNow} onSignOut={onSignOut} phone={data.phones[store.id] ?? ''} onSavePhone={(value) => run('phone', () => supabase!.rpc('store_set_owner_phone', { p_store_id: store.id, p_phone: value || null }), value ? 'انحفظ رقمك' : 'انمسح رقمك')}
+        />
+        : activeTab === 'history' ? <HistoryTab p={p} />
+        : activeTab === 'menu' ? <MenuTab p={p} items={items} now={now} busy={busy} onToggle={(item, available) => void run(`item-${item.id}`, () => supabase!.rpc('store_set_item_available', { p_item_id: item.id, p_available: available }), available ? `${item.name} رجع متوفر` : `${item.name} خلص لليوم`)} />
+          : <StoreTab p={p} store={store} now={now} busy={busy} paused={pausedNow} ownerName={ownerName} email={email} profileComplete={ownerDetailsReady} phone={ownerPhone} profileLoaded={profileLoaded} onSignOut={onSignOut}
+            onSaveDetails={async (nameValue, phoneValue) => {
+              const name = nameValue.trim();
+              if (name !== ownerName.trim()) {
+                const saved = await run('owner-name', () => supabase!.from('profiles').update({ display_name: name }).eq('id', userId));
+                if (!saved) return false;
+                setOwnerName(name);
+              }
+              if (phoneValue !== ownerPhone) {
+                const saved = await run('phone', () => supabase!.rpc('store_set_owner_phone', { p_store_id: store.id, p_phone: phoneValue }));
+                if (!saved) return false;
+              }
+              toast('انحفظت بيانات صاحب المحل');
+              return true;
+            }}
             onPause={(kind) => void run('pause', () => supabase!.rpc('store_set_paused', { p_store_id: store.id, p_until: pauseUntil(kind) }), 'وقّفنا استقبال الطلبات. الزباين بيشوفوا المحل معلّق')}
             onResume={() => void run('pause', () => supabase!.rpc('store_set_paused', { p_store_id: store.id, p_until: null }), 'رجع المحل يستقبل طلبات')} />}
     </ScrollView>;
@@ -194,7 +227,7 @@ export function StoreOwnerWorkspace({ userId, theme, onToggleTheme, onSignOut }:
     {header}
     <View style={{ flex: 1 }}>{body}</View>
     <View style={{ ...rtl, flexDirection: 'row', borderTopWidth: 1, borderTopColor: p.border, backgroundColor: p.surface, paddingTop: 6, paddingBottom: 6 }}>
-      {tabs.map((t) => { const on = tab === t.key; return <Pressable key={t.key} onPress={() => setTab(t.key)} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={t.badge ? `${t.label}، ${t.badge} جديد` : t.label} style={{ flex: 1, alignItems: 'center', gap: 2, minHeight: 54, justifyContent: 'center' }}>
+      {tabs.map((t) => { const on = activeTab === t.key; return <Pressable key={t.key} disabled={!ownerDetailsReady && t.key !== 'store'} onPress={() => setTab(t.key)} accessibilityRole="tab" accessibilityState={{ selected: on, disabled: !ownerDetailsReady && t.key !== 'store' }} accessibilityLabel={t.badge ? `${t.label}، ${t.badge} جديد` : t.label} style={{ flex: 1, alignItems: 'center', gap: 2, minHeight: 54, justifyContent: 'center', opacity: !ownerDetailsReady && t.key !== 'store' ? 0.45 : 1 }}>
         <View><Sym name={t.icon} size={24} color={on ? p.accent : p.muted} />{t.badge ? <View style={{ position: 'absolute', top: -6, right: -10, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: p.danger, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 }}><Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>{t.badge}</Text></View> : null}</View>
         <Text style={{ color: on ? p.accent : p.muted, fontSize: 11.5, fontWeight: '800' }}>{t.label}</Text>
       </Pressable>; })}
@@ -216,7 +249,8 @@ function dayTitle(iso: string, now: Date) {
   if (dayKey(iso) === dayKey(new Date(now.getTime() - 86400000).toISOString())) return 'أمس';
   const d = new Date(iso); return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
 }
-const isSale = (o: OOrder) => (o.status === 'delivered' || o.status === 'settled') && o.store_status !== 'rejected' && o.price_minor !== null;
+type HistoryRow = Pick<OOrder, 'order_id' | 'store_status' | 'status' | 'created_at' | 'request_text' | 'price_minor'>;
+const isSale = (o: HistoryRow) => (o.store_status === 'picked' || o.status === 'delivered' || o.status === 'settled') && o.store_status !== 'rejected' && o.price_minor !== null;
 function HistoryTab({ p }: { p: Palette }) {
   const [rows, setRows] = useState<OOrder[]>([]);
   const [loading, setLoading] = useState(true);
@@ -245,28 +279,27 @@ function HistoryTab({ p }: { p: Palette }) {
   const now = new Date();
   const todayRows = rows.filter((o) => dayKey(o.created_at) === dayKey(now.toISOString()));
   const weekRows = rows.filter((o) => Date.parse(o.created_at) > now.getTime() - 7 * 86400000);
-  const sum = (list: OOrder[]) => list.filter(isSale).reduce((t, o) => t + (o.price_minor ?? 0), 0);
-  const count = (list: OOrder[]) => list.filter(isSale).length;
-  const days: { key: string; title: string; list: OOrder[] }[] = [];
+  const sum = (list: HistoryRow[]) => list.filter(isSale).reduce((t, o) => t + (o.price_minor ?? 0), 0);
+  const count = (list: HistoryRow[]) => list.filter(isSale).length;
+  const days: { key: string; title: string; list: HistoryRow[] }[] = [];
   for (const o of rows) { const k = dayKey(o.created_at); const last = days[days.length - 1]; if (last && last.key === k) last.list.push(o); else days.push({ key: k, title: dayTitle(o.created_at, now), list: [o] }); }
-  const tile = (title: string, list: OOrder[]) => <View style={{ flex: 1, backgroundColor: p.surface, borderRadius: 18, borderWidth: 1, borderColor: p.border, padding: 13, gap: 3 }}>
+  const tile = (title: string, list: HistoryRow[]) => <View style={{ flex: 1, backgroundColor: p.surface, borderRadius: 18, borderWidth: 1, borderColor: p.border, padding: 13, gap: 3 }}>
     <Text style={{ color: p.muted, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>{title}</Text>
     <Text style={{ color: p.text, fontSize: 18, fontWeight: '900', textAlign: 'right' }}>{money.format(sum(list))} ل.س</Text>
-    <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{count(list)} طلب انستلم</Text>
+    <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{count(list)} طلب مكتمل للمحل</Text>
   </View>;
   return <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 30 }}>
     <View style={{ flexDirection: 'row', gap: 10 }}>{tile('اليوم', todayRows)}{tile('آخر 7 أيام', weekRows)}</View>
-    <Text style={{ color: p.muted, fontSize: 11.5, lineHeight: 18, textAlign: 'right' }}>المجموع من سعر المحل للطلبات اللي انستلمت بس، بدون التوصيل. الطلبات المرفوضة والملغية ما بتنحسب.</Text>
     {failed ? <Pressable onPress={() => void load(null)} accessibilityRole="button" style={{ padding: 14, borderRadius: 16, backgroundColor: p.surface, borderWidth: 1, borderColor: p.border }}><Text style={{ color: p.text, textAlign: 'center', fontWeight: '800' }}>ما قدرنا نحمّل السجل. اضغط لإعادة المحاولة</Text></Pressable> : null}
-    {!loading && !failed && !rows.length ? <Text style={{ color: p.muted, fontSize: 14, textAlign: 'center', marginTop: 20 }}>ما في طلبات منتهية لسا. بتظهر هون بعد ما تخلص.</Text> : null}
+    {!loading && !failed && !rows.length ? <Text style={{ color: p.muted, fontSize: 14, textAlign: 'center', marginTop: 10 }}>ما في طلبات منتهية لسا. بتظهر هون بعد ما تخلص.</Text> : null}
     {days.map((day) => <View key={day.key} style={{ gap: 8 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
         <Text style={{ color: p.text, fontSize: 15, fontWeight: '900' }}>{day.title}</Text>
-        <Text style={{ color: p.muted, fontSize: 12.5 }}>{count(day.list)} طلب · {money.format(sum(day.list))} ل.س</Text>
+        <Text style={{ color: p.muted, fontSize: 12.5 }}>{day.list.length} طلب · مبيعات {money.format(sum(day.list))} ل.س</Text>
       </View>
       {day.list.map((o) => {
         const rejected = o.store_status === 'rejected'; const cancelled = o.status === 'cancelled';
-        const label = rejected ? 'انرفض' : cancelled ? 'انلغى' : 'انستلم';
+        const label = rejected ? 'انرفض' : cancelled ? 'انلغى' : o.store_status === 'picked' ? 'استلمها السائق' : 'تم التوصيل';
         const tone = rejected || cancelled ? p.danger : p.okFg;
         const lines = o.request_text.replace(/^الشراء من: .*\n/, '').trim();
         return <View key={o.order_id} style={{ ...rtl, backgroundColor: p.surface, borderRadius: 18, borderWidth: 1, borderColor: p.border, padding: 13, gap: 8 }}>
@@ -285,23 +318,24 @@ function HistoryTab({ p }: { p: Palette }) {
 }
 
 // ---------------------------------------------------------------- orders
-function OrdersTab({ p, orders, now, busy, paused, onSheet, onReady, onPicked }: { p: Palette; orders: OOrder[]; now: Date; busy: string | null; paused: boolean; onSheet: (s: Sheet) => void; onReady: (o: OOrder) => void; onPicked: (o: OOrder) => void }) {
+function OrdersTab({ p, orders, now, busy, paused, onSheet, onReady }: { p: Palette; orders: OOrder[]; now: Date; busy: string | null; paused: boolean; onSheet: (s: Sheet) => void; onReady: (o: OOrder) => void }) {
+  const openOrders = orders.filter((o) => o.store_status !== 'picked');
   const groupOf = (o: OOrder) => ownerOrderGroup({ orderId: o.order_id, storeStatus: o.store_status, status: o.status });
   const sections: { key: 'new' | 'preparing' | 'ready' | 'done'; title: string }[] = [{ key: 'new', title: 'طلبات جديدة' }, { key: 'preparing', title: 'عم نجهّزها' }, { key: 'ready', title: 'جاهزة' }, { key: 'done', title: 'انتهت' }];
-  if (!orders.length) return <View style={{ alignItems: 'center', gap: 8, paddingVertical: 50 }}>
+  if (!openOrders.length) return <View style={{ alignItems: 'center', gap: 8, paddingVertical: 50 }}>
     <Text style={{ fontSize: 44 }}>🍽️</Text><Text style={{ color: p.text, fontSize: 16, fontWeight: '900' }}>ما في طلبات هلأ</Text>
-    <Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'center' }}>{paused ? 'استقبال الطلبات موقّف. فعّله من تبويب «المحل».' : 'أول ما يطلب حدا، رح يوصلك إشعار وبيظهر الطلب هون.'}</Text></View>;
+    <Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'center' }}>{orders.some((o) => o.store_status === 'picked') ? 'استلم السائق الطلبات الجاهزة. بتلاقي مبيعاتها مسجّلة بتبويب «السجل».' : paused ? 'استقبال الطلبات موقّف. فعّله من تبويب «المحل».' : 'أول ما يطلب حدا، رح يوصلك إشعار وبيظهر الطلب هون.'}</Text></View>;
   return <>{sections.map((section) => {
-    const list = orders.filter((o) => groupOf(o) === section.key).slice(0, section.key === 'done' ? 12 : 50);
+    const list = openOrders.filter((o) => groupOf(o) === section.key).slice(0, section.key === 'done' ? 12 : 50);
     if (!list.length) return null;
     return <View key={section.key} style={{ gap: 10 }}>
       <Text style={{ color: p.muted, fontSize: 13, fontWeight: '900', textAlign: 'right', marginTop: 6 }}>{section.title} · {list.length}</Text>
-      {list.map((order) => <OrderCard key={order.order_id} p={p} order={order} group={section.key} now={now} busy={busy} onSheet={onSheet} onReady={onReady} onPicked={onPicked} />)}
+      {list.map((order) => <OrderCard key={order.order_id} p={p} order={order} group={section.key} now={now} busy={busy} onSheet={onSheet} onReady={onReady} />)}
     </View>;
   })}</>;
 }
 
-function OrderCard({ p, order, group, now, busy, onSheet, onReady, onPicked }: { p: Palette; order: OOrder; group: 'new' | 'preparing' | 'ready' | 'done'; now: Date; busy: string | null; onSheet: (s: Sheet) => void; onReady: (o: OOrder) => void; onPicked: (o: OOrder) => void }) {
+function OrderCard({ p, order, group, now, busy, onSheet, onReady }: { p: Palette; order: OOrder; group: 'new' | 'preparing' | 'ready' | 'done'; now: Date; busy: string | null; onSheet: (s: Sheet) => void; onReady: (o: OOrder) => void }) {
   const num = `#${order.order_id.slice(0, 6)}`;
   const cancelled = order.status === 'cancelled'; const rejected = order.store_status === 'rejected';
   const lines = order.request_text.replace(/^الشراء من: .*\n/, '').trim();
@@ -327,7 +361,6 @@ function OrderCard({ p, order, group, now, busy, onSheet, onReady, onPicked }: {
     </View> : null}
     {group === 'preparing' || group === 'ready' ? <Btn p={p} tone="quiet" label="➕ إضافة شي للطلب" onPress={() => onSheet({ kind: 'add', order })} /> : null}
     {group === 'preparing' ? <Btn p={p} label="الطلب جاهز" busy={busy === `ready-${order.order_id}`} onPress={() => onReady(order)} /> : null}
-    {group === 'ready' ? <Btn p={p} tone="quiet" label="السائق استلم الطلب" busy={busy === `pick-${order.order_id}`} onPress={() => onPicked(order)} /> : null}
   </View>;
 }
 function StatusBadge({ p, group, order, cancelled, rejected }: { p: Palette; group: string; order: OOrder; cancelled: boolean; rejected: boolean }) {
@@ -393,15 +426,20 @@ function MenuTab({ p, items, now, busy, onToggle }: { p: Palette; items: OItem[]
 }
 
 // ---------------------------------------------------------------- the store
-function StoreTab({ p, store, now, busy, paused, phone, onSavePhone, onPause, onResume, onSignOut }: { p: Palette; store: OStore; now: Date; busy: string | null; paused: boolean; phone: string; onSavePhone: (value: string) => PromiseLike<boolean>; onPause: (kind: 'hour' | 'tomorrow') => void; onResume: () => void; onSignOut: () => void }) {
+function StoreTab({ p, store, now, busy, paused, ownerName, email, profileComplete, phone, profileLoaded, onSaveDetails, onPause, onResume, onSignOut }: { p: Palette; store: OStore; now: Date; busy: string | null; paused: boolean; ownerName: string; email: string; profileComplete: boolean; phone: string; profileLoaded: boolean; onSaveDetails: (name: string, phone: string) => PromiseLike<boolean>; onPause: (kind: 'hour' | 'tomorrow') => void; onResume: () => void; onSignOut: () => void }) {
+  const [editingDetails, setEditingDetails] = useState(false);
+  const [nameText, setNameText] = useState(ownerName);
   const [phoneText, setPhoneText] = useState(phone);
   const support = useSupportContact();
+  useEffect(() => setNameText(ownerName), [ownerName]);
+  useEffect(() => setPhoneText(phone), [phone, store.id]);
+  useEffect(() => { if (editingDetails) { setNameText(ownerName); setPhoneText(phone); } }, [editingDetails, ownerName, phone]);
   const confirmPause = async (kind: 'hour' | 'tomorrow') => { if (await ask('توقيف استقبال الطلبات؟', kind === 'hour' ? 'المحل رح يظهر معلّق عند الزباين لمدة ساعة.' : 'المحل رح يظهر معلّق عند الزباين لبكرا الصبح.', 'توقيف')) onPause(kind); };
   return <>
     <View style={{ backgroundColor: paused ? p.goldBg : p.surface, borderRadius: 22, borderWidth: 1, borderColor: paused ? p.goldFg : p.border, padding: 16, gap: 12 }}>
-      <Text style={{ color: paused ? p.goldFg : p.text, fontSize: 17, fontWeight: '900', textAlign: 'right' }}>{paused ? `⏸️ استقبال الطلبات موقّف ${pauseEndLabel(store.paused_until, now)}` : '🟢 عم نستقبل طلبات'}</Text>
-      <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{paused ? 'الزباين بيشوفوا المحل «معلّق» وما بيقدروا يطلبوا. الطلبات اللي وصلت قبل بتضل معك.' : 'إذا المحل مزدحم أو بدك ترتاح، وقّف الطلبات. بيظهر معلّق عند الزباين فوراً.'}</Text>
-      {paused ? <Btn p={p} label="رجّع استقبال الطلبات" busy={busy === 'pause'} onPress={onResume} />
+      <Text style={{ color: !profileComplete ? p.goldFg : paused ? p.goldFg : p.text, fontSize: 17, fontWeight: '900', textAlign: 'right' }}>{!profileComplete ? '⚠️ كمّل بيانات صاحب المحل لبدء استقبال الطلبات' : paused ? `⏸️ استقبال الطلبات موقّف ${pauseEndLabel(store.paused_until, now)}` : '🟢 عم نستقبل طلبات'}</Text>
+      <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{!profileComplete ? 'الاسم والبريد الإلكتروني ورقم الهاتف مطلوبة. بعد حفظها بيقدر المحل يستقبل الطلبات.' : paused ? 'الزباين بيشوفوا المحل «معلّق» وما بيقدروا يطلبوا. الطلبات اللي وصلت قبل بتضل معك.' : 'إذا المحل مزدحم أو بدك ترتاح، وقّف الطلبات. بيظهر معلّق عند الزباين فوراً.'}</Text>
+      {!profileComplete ? null : paused ? <Btn p={p} label="رجّع استقبال الطلبات" busy={busy === 'pause'} onPress={onResume} />
         : <View style={{ flexDirection: 'row', gap: 10 }}><Btn p={p} flex tone="quiet" label="وقّف ساعة" busy={busy === 'pause'} onPress={() => void confirmPause('hour')} /><Btn p={p} flex tone="quiet" label="وقّف لبكرا الصبح" busy={busy === 'pause'} onPress={() => void confirmPause('tomorrow')} /></View>}
     </View>
     <View style={{ backgroundColor: p.surface, borderRadius: 22, borderWidth: 1, borderColor: p.border, paddingHorizontal: 16 }}>
@@ -410,17 +448,33 @@ function StoreTab({ p, store, now, busy, paused, phone, onSavePhone, onPause, on
         <View style={{ flex: 1 }}><Text style={{ color: p.muted, fontSize: 11.5, textAlign: 'right' }}>{title}</Text><Text style={{ color: p.text, fontSize: 14, fontWeight: '800', textAlign: 'right' }}>{text}</Text></View>
       </View>)}
     </View>
-    <View style={{ backgroundColor: p.surface, borderRadius: 22, borderWidth: 1, borderColor: phone ? p.border : p.goldFg, padding: 16, gap: 10 }}>
-      <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>رقم تلفونك</Text>
-      <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{phone ? 'الإدارة بتتصل فيك على هالرقم إذا في طلب بدو متابعة.' : 'حط رقمك حتى تقدر الإدارة تتصل فيك لما يصير في طلب بدو متابعة.'} الرقم ما بيشوفو الزباين ولا السائقين.</Text>
-      <TextInput value={phoneText} onChangeText={(v) => setPhoneText(v.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[^0-9+]/g, '').slice(0, 16))} keyboardType="phone-pad" placeholder="مثال: 0944123456" placeholderTextColor={p.muted} accessibilityLabel="رقم تلفونك" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, minHeight: 52, textAlign: 'left', writingDirection: 'ltr', fontSize: 18, fontWeight: '800' }} />
-      <Btn p={p} label="حفظ الرقم" disabled={phoneText === phone || (phoneText !== '' && !/^\+?[0-9]{7,15}$/.test(phoneText))} busy={busy === 'phone'} onPress={() => void onSavePhone(phoneText)} />
+    <View style={{ backgroundColor: p.surface, borderRadius: 20, borderWidth: 1, borderColor: profileComplete ? p.border : p.goldFg, padding: 14, gap: 10 }}>
+      <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <View style={{ flex: 1, gap: 3 }}><Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>بيانات صاحب المحل</Text>{!profileComplete ? <Text style={{ color: p.goldFg, fontSize: 11.5, textAlign: 'right' }}>الاسم والإيميل والجوال مطلوبين لاستقبال الطلبات</Text> : null}</View>
+        <Pressable disabled={!profileLoaded} onPress={() => setEditingDetails(true)} accessibilityRole="button" accessibilityLabel="تعديل بيانات صاحب المحل" style={{ minHeight: 38, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: p.accent, alignItems: 'center', justifyContent: 'center', opacity: profileLoaded ? 1 : 0.5 }}><Text style={{ color: p.accent, fontSize: 13, fontWeight: '900' }}>تعديل ✎</Text></Pressable>
+      </View>
+      <View style={{ gap: 8 }}>
+        {[[ 'الاسم', ownerName || 'غير مضاف' ], [ 'الإيميل', email || 'غير مضاف' ], [ 'رقم الجوال', phone || 'غير مضاف' ]].map(([label, value], index) => <View key={label} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: index ? 8 : 2, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
+          <Text style={{ color: p.muted, fontSize: 12, width: 78, textAlign: 'right' }}>{label}</Text><Text selectable style={{ color: value === 'غير مضاف' ? p.goldFg : p.text, flex: 1, fontSize: 13.5, fontWeight: '800', textAlign: label === 'الإيميل' || label === 'رقم الجوال' ? 'left' : 'right', writingDirection: label === 'الإيميل' || label === 'رقم الجوال' ? 'ltr' : 'rtl' }}>{value}</Text>
+        </View>)}
+      </View>
     </View>
     <View style={{ flexDirection: 'row', gap: 10 }}>
       {support?.phone ? <Pressable onPress={() => void Linking.openURL(`tel:${support.phone}`).catch(() => undefined)} accessibilityRole="button" accessibilityLabel="اتصل بالإدارة" style={{ flex: 1, minHeight: 50, borderRadius: 15, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 14, fontWeight: '900' }}>📞 اتصل بالإدارة</Text></Pressable> : null}
       {support?.whatsapp ? <Pressable onPress={() => void Linking.openURL(whatsappUrl(support.whatsapp as string)).catch(() => undefined)} accessibilityRole="button" accessibilityLabel="واتساب الإدارة" style={{ flex: 1, minHeight: 50, borderRadius: 15, backgroundColor: '#25D366', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#06210F', fontSize: 14, fontWeight: '900' }}>💬 واتساب الإدارة</Text></Pressable> : null}
     </View>
-    <Text style={{ color: p.muted, fontSize: 12, lineHeight: 20, textAlign: 'right' }}>لتعديل الاسم أو ساعات العمل أو الأصناف، تواصل مع الإدارة.</Text>
+    <Text style={{ color: p.muted, fontSize: 12, lineHeight: 20, textAlign: 'right' }}>لتعديل ساعات العمل أو الأصناف، تواصل مع الإدارة.</Text>
     <Btn p={p} tone="quiet" label="تسجيل الخروج" onPress={onSignOut} />
+    {editingDetails ? <Sheet_ p={p} title="تعديل بيانات صاحب المحل" onClose={() => setEditingDetails(false)}>
+      <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>الإيميل المرتبط بالحساب: {email || 'غير مضاف'}</Text>
+      <Text style={{ color: p.muted, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>الاسم</Text>
+      <TextInput value={nameText} onChangeText={(value) => setNameText(value.slice(0, 120))} maxLength={120} autoCapitalize="words" placeholder="اكتب اسمك الكامل" placeholderTextColor={p.muted} accessibilityLabel="اسم صاحب المحل" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, minHeight: 52, textAlign: 'right', fontSize: 16, fontWeight: '800' }} />
+      <Text style={{ color: p.muted, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>رقم الجوال · 10 أرقام</Text>
+      <TextInput value={phoneText} onChangeText={(value) => setPhoneText(value.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/\D/g, '').slice(0, 10))} keyboardType="phone-pad" maxLength={10} placeholder="مثال: 0944123456" placeholderTextColor={p.muted} accessibilityLabel="رقم الجوال، 10 أرقام" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, minHeight: 52, textAlign: 'left', writingDirection: 'ltr', fontSize: 18, fontWeight: '800' }} />
+      {nameText.trim().length < 2 ? <Text style={{ color: p.goldFg, fontSize: 12, textAlign: 'right' }}>اكتب الاسم الكامل.</Text> : null}
+      {email.trim() === '' ? <Text style={{ color: p.goldFg, fontSize: 12, textAlign: 'right' }}>لازم يكون في إيميل مرتبط بحسابك.</Text> : null}
+      {phoneText !== '' && !/^\d{10}$/.test(phoneText) ? <Text style={{ color: p.goldFg, fontSize: 12, textAlign: 'right' }}>أدخل رقمًا مؤلفًا من 10 أرقام.</Text> : null}
+      <Btn p={p} label="حفظ البيانات" disabled={nameText.trim().length < 2 || !email.trim() || !/^\d{10}$/.test(phoneText)} busy={busy === 'owner-name' || busy === 'phone'} onPress={() => void onSaveDetails(nameText, phoneText).then((saved) => { if (saved) setEditingDetails(false); })} />
+    </Sheet_> : null}
   </>;
 }
