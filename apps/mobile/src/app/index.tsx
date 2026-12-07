@@ -1,7 +1,8 @@
 import { Children, Component, Fragment, createContext, isValidElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { confirmDialog } from '@/components/ConfirmDialog';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import type { Metadata } from 'expo-router/server';
-import { AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Switch, TextInput, View, type ScrollViewProps } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, AppState, Easing, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Switch, TextInput, View, type ScrollViewProps } from 'react-native';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import * as Notifications from 'expo-notifications';
 import { useNetworkState } from 'expo-network';
@@ -213,10 +214,7 @@ function KeyboardScroll(props: ScrollViewProps & { ref?: React.Ref<ScrollHandle>
   return Platform.OS === 'android' ? <KeyboardAvoidingView style={{ flex: 1 }} behavior="height">{scroll}</KeyboardAvoidingView> : scroll;
 }
 
-function confirmAction(title: string, message: string, confirmLabel: string): Promise<boolean> {
-  if (Platform.OS === 'web') return Promise.resolve(typeof window !== 'undefined' ? window.confirm(`${title}\n\n${message}`) : true);
-  return new Promise((resolve) => Alert.alert(title, message, [{ text: 'رجوع', style: 'cancel', onPress: () => resolve(false) }, { text: confirmLabel, style: 'destructive', onPress: () => resolve(true) }], { cancelable: true, onDismiss: () => resolve(false) }));
-}
+const confirmAction = (title: string, message: string, confirmLabel: string) => confirmDialog(title, message, confirmLabel, { danger: true });
 
 // One shared pulse for every skeleton block: a loading screen has 20–40 blocks, and one animation
 // per block kept the UI thread busy on cheap phones exactly while data was arriving.

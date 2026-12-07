@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Alert, AppState, Keyboard, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Switch, TextInput, Vibration, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, AppState, Keyboard, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Switch, TextInput, Vibration, View, useWindowDimensions } from 'react-native';
+import { confirmDialog } from '@/components/ConfirmDialog';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SymbolView, type AndroidSymbol } from 'expo-symbols';
 import { sfName } from '@/lib/sf-symbols';
@@ -35,10 +36,7 @@ const REJECT_REASONS = ['خلص صنف من الطلب', 'المحل مشغول 
 function Sym({ name, size = 18, color }: { name: AndroidSymbol; size?: number; color: string }) {
   return <SymbolView name={{ ios: sfName(name), android: name, web: name }} tintColor={color} size={size} />;
 }
-function ask(title: string, message: string, label: string): Promise<boolean> {
-  if (Platform.OS === 'web') return Promise.resolve(typeof window !== 'undefined' ? window.confirm(`${title}\n\n${message}`) : true);
-  return new Promise((resolve) => Alert.alert(title, message, [{ text: 'رجوع', style: 'cancel', onPress: () => resolve(false) }, { text: label, onPress: () => resolve(true) }], { cancelable: true, onDismiss: () => resolve(false) }));
-}
+const ask = (title: string, message: string, label: string) => confirmDialog(title, message, label);
 const errorText = (message: string) =>
   message.includes('already answered') ? 'تم الرد على هالطلب من قبل.' : message.includes('closed') ? 'هالطلب انتهى أو انلغى.' : message.includes('not being prepared') ? 'لازم تقبل الطلب أول.'
     : message.includes('Purchase already recorded') ? 'سعر هالطلب مسجّل من قبل.' : message.includes('Invalid item text') ? 'اكتب اسم الصنف (من حرفين لـ 60 حرف).' : message.includes('too long') ? 'نص الطلب صار طويل كتير.' : message.includes('Invalid price') ? 'اكتب السعر بشكل صحيح.' : message.includes('Preparation time') ? 'اختار وقت التجهيز.'

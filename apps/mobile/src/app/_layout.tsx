@@ -2,6 +2,7 @@ import { Stack } from 'expo-router';
 import { useFonts } from 'expo-font';
 import { useEffect } from 'react';
 import { ActivityIndicator, I18nManager, Platform, View } from 'react-native';
+import { ConfirmHost } from '@/components/ConfirmDialog';
 
 // Keep the Arabic app RTL even when the device language is English.
 if (Platform.OS !== 'web') {
@@ -25,5 +26,5 @@ export default function RootLayout() {
     void navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => undefined);
   }, []);
   if (!loaded) return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#0B1411' }}><ActivityIndicator color="#B7FF30" /></View>;
-  return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#0B1411' } }} />;
+  return <><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#0B1411' } }} /><ConfirmHost /></>;
 }

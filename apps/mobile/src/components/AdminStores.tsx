@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type ComponentType, type ReactNode } from 'react';
+import { confirmDialog } from '@/components/ConfirmDialog';
 import * as ImagePicker from 'expo-image-picker';
 import { Image } from 'expo-image';
 import { shrinkPhoto } from '@/lib/image-compress';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Share, Switch, TextInput, View, Linking } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Share, Switch, TextInput, View, Linking } from 'react-native';
 import { SymbolView, type AndroidSymbol } from 'expo-symbols';
 import { sfName } from '@/lib/sf-symbols';
 import { AppText as Text } from '@/components/AppText';
@@ -37,10 +38,7 @@ const ICON_SYMBOL: Record<StoreIcon, AndroidSymbol> = { storefront: 'storefront'
 function Sym({ name, size = 18, color }: { name: AndroidSymbol; size?: number; color: string }) {
   return <SymbolView name={{ ios: sfName(name), android: name, web: name }} tintColor={color} size={size} />;
 }
-function ask(title: string, message: string, label: string): Promise<boolean> {
-  if (Platform.OS === 'web') return Promise.resolve(typeof window !== 'undefined' ? window.confirm(`${title}\n\n${message}`) : true);
-  return new Promise((resolve) => Alert.alert(title, message, [{ text: 'رجوع', style: 'cancel', onPress: () => resolve(false) }, { text: label, style: 'destructive', onPress: () => resolve(true) }], { cancelable: true, onDismiss: () => resolve(false) }));
-}
+const ask = (title: string, message: string, label: string) => confirmDialog(title, message, label, { danger: true });
 const rtl = { direction: 'rtl' } as const;
 const logoUrl = (path: string | null) => (path && supabase ? supabase.storage.from('store-logos').getPublicUrl(path).data.publicUrl : null);
 type LogoChange = { draft: { uri: string; mimeType: string; extension: string } | null; remove: boolean };

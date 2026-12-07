@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Linking, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { confirmDialog } from '@/components/ConfirmDialog';
+import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Link, useRouter } from 'expo-router';
 import { AppText as Text } from '@/components/AppText';
@@ -147,14 +148,7 @@ export function LegalPage({ page }: { page: PageName }) {
   };
   const requestDeletion = async () => {
     if (account) {
-      if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        if (window.confirm('سيُحذف حساب العميل وعناوينه وصوره ووصف طلباته. لن يمكن التراجع عن ذلك. هل تريد المتابعة؟')) void deleteSignedInAccount();
-        return;
-      }
-      Alert.alert('تأكيد حذف الحساب', 'سيُحذف حساب العميل وعناوينه وصوره ووصف طلباته. لن يمكن التراجع عن ذلك.', [
-        { text: 'إلغاء', style: 'cancel' },
-        { text: 'حذف الحساب', style: 'destructive', onPress: () => { void deleteSignedInAccount(); } },
-      ]);
+      if (await confirmDialog('تأكيد حذف الحساب', 'سيُحذف حساب العميل وعناوينه وصوره ووصف طلباته. لن يمكن التراجع عن ذلك.', 'حذف الحساب', { danger: true, cancelLabel: 'إلغاء' })) void deleteSignedInAccount();
       return;
     }
     const normalized = email.trim().toLowerCase();
