@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
-import { AccessibilityInfo, Animated, Easing, Modal, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Keyboard, Modal, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { AppText as Text } from '@/components/AppText';
@@ -234,6 +234,7 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   const [customOpen, setCustomOpen] = useState(false);
   const [flash] = useState(() => new Animated.Value(0));
   const rowRefs = useRef<Record<string, View | null>>({});
+  const searchRowRef = useRef<ComponentRef<typeof View> | null>(null);
   const hoursOpen = isOpenNow(store, now); const paused = isPaused(store, now); const open = hoursOpen && !paused;
   const offers = activeOffers(store, now);
   const normalizedQuery = normalizeArabic(query);
@@ -248,6 +249,15 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
       if (!node || !inner) return;
       (node as unknown as { measureLayout: (to: unknown, ok: (x: number, y: number) => void, fail: () => void) => void }).measureLayout(inner, (_x, y) => scrollRef?.current?.scrollTo({ y: Math.max(0, y - 140), animated: true }), () => undefined);
     }, 120);
+  };
+  const revealSearchAboveKeyboard = () => {
+    if (Platform.OS === 'web') return;
+    setTimeout(() => {
+      const node = searchRowRef.current;
+      const inner = (scrollRef?.current as unknown as { getInnerViewRef?: () => View | null } | null)?.getInnerViewRef?.();
+      if (!node || !inner) return;
+      (node as unknown as { measureLayout: (to: unknown, ok: (x: number, y: number) => void, fail: () => void) => void }).measureLayout(inner, (_x, y) => scrollRef?.current?.scrollTo({ y: Math.max(0, y - 24), animated: true }), () => undefined);
+    }, 300);
   };
   useEffect(() => { if (focusItemId) goToItem(focusItemId); }, [focusItemId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -278,16 +288,17 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
         <Text style={{ color: tab === key ? INK : p.muted, fontSize: 13.5, fontWeight: '800' }}>{label}</Text></Pressable>)}
     </View>
     {tab === 'menu' ? <View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, height: 46, marginTop: 12, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface }}>
-        <Sym ios="magnifyingglass" android="search" size={19} color={p.muted} />
-        <TextInput value={query} onChangeText={(value) => { setQuery(value); if (customOpen && normalizeArabic(value) !== normalizedQuery) setCustomOpen(false); }} placeholder="دوّر على صنف بالمحل" placeholderTextColor={p.muted} accessibilityLabel="بحث عن صنف في المحل" style={{ flex: 1, minWidth: 0, color: p.text, fontSize: 14, fontFamily: 'Tajawal_500Medium', textAlign: 'right', writingDirection: 'rtl', paddingVertical: 0 }} />
-        {query ? <Pressable onPress={() => { setQuery(''); setCustomOpen(false); }} hitSlop={8} accessibilityRole="button" accessibilityLabel="مسح البحث"><Sym ios="xmark.circle.fill" android="close" size={19} color={p.muted} /></Pressable> : null}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 }}>
+        <View ref={searchRowRef} style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 9, height: 46, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface }}>
+          <Sym ios="magnifyingglass" android="search" size={19} color={p.muted} />
+          <TextInput value={query} onFocus={revealSearchAboveKeyboard} onChangeText={(value) => { setQuery(value); if (customOpen && normalizeArabic(value) !== normalizedQuery) setCustomOpen(false); }} placeholder="دوّر على صنف بالمحل" placeholderTextColor={p.muted} accessibilityLabel="بحث عن صنف في المحل" style={{ flex: 1, minWidth: 0, color: p.text, fontSize: 14, fontFamily: 'Tajawal_500Medium', textAlign: 'right', writingDirection: 'rtl', paddingVertical: 0 }} />
+          {query ? <Pressable onPress={() => { setQuery(''); setCustomOpen(false); }} hitSlop={8} accessibilityRole="button" accessibilityLabel="مسح البحث"><Sym ios="xmark.circle.fill" android="close" size={19} color={p.muted} /></Pressable> : null}
+        </View>
+        <Pressable disabled={!open} onPress={() => { Keyboard.dismiss(); setCustomOpen(true); }} accessibilityRole="button" accessibilityLabel={isRestaurant ? 'أرسل طلباً خاصاً للمطعم' : 'اطلب صنفاً كتابة'} style={{ minWidth: 112, minHeight: 46, paddingHorizontal: 10, borderRadius: 14, backgroundColor: open ? LIME : p.raised, alignItems: 'center', justifyContent: 'center', opacity: open ? 1 : 0.55 }}>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ color: open ? INK : p.muted, fontSize: 12.5, fontWeight: '900' }}>{isRestaurant ? '＋ طلب خاص' : '✍ اطلب كتابة'}</Text>
+        </Pressable>
       </View>
-      <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: p.tintLine, backgroundColor: p.tint }}>
-        <Sym ios="info.circle" android="info" size={16} color={p.muted} />
-        <Text style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 19 }}>الوجبات ذات السعر الثابت بتشوف مجموعها قبل الإرسال. المحل بيأكد السعر النهائي للطلب قبل التجهيز.</Text>
-      </View>
-      {groups.length === 0 && !normalizedQuery ? <View style={{ marginTop: 14, padding: 16, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border, gap: 10 }}><Text style={{ color: p.muted, fontSize: 13.5, lineHeight: 22, textAlign: 'center' }}>{isRestaurant ? 'المنيو قيد التجهيز. فيك تبعت للمطعم طلب خاص.' : 'لسا ما أضفنا أصناف لهالمحل. فيك تطلب منه من الرئيسية وتكتب طلبك.'}</Text>{isRestaurant ? <Pressable disabled={!open} onPress={() => setCustomOpen(true)} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 13, backgroundColor: open ? LIME : p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: open ? INK : p.muted, fontSize: 14, fontWeight: '900' }}>＋ طلب خاص</Text></Pressable> : null}</View>
+      {groups.length === 0 && !normalizedQuery ? <View style={{ marginTop: 14, padding: 16, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border, gap: 10 }}><Text style={{ color: p.muted, fontSize: 13.5, lineHeight: 22, textAlign: 'center' }}>{isRestaurant ? 'المنيو قيد التجهيز. فيك تبعت طلبك الخاص من الزر فوق.' : 'ما أضفنا أصنافاً لهالمحل لسا؛ فيك تكتب الصنف اللي بدك ياه من الزر فوق.'}</Text></View>
         : groups.map((group) => <View key={group.category}>
           <Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900', marginTop: 18, marginBottom: 2 }}>{group.category}</Text>
           {group.items.map((item) => {
@@ -309,9 +320,6 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
         </View>)}
       {normalizedQuery && groups.length === 0 ? <View style={{ marginTop: 14, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, gap: 9 }}>
         <Text style={{ color: p.text, fontSize: 13.5, lineHeight: 21, textAlign: 'right' }}>ما لقينا «{query.trim()}» ضمن أصناف {store.name}.</Text>
-        <Pressable disabled={!open} onPress={() => { setCustomOpen(true); }} accessibilityRole="button" accessibilityLabel={`اطلب ${query.trim()} كتابة`} style={{ minHeight: 46, borderRadius: 13, backgroundColor: open ? LIME : p.raised, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 }}>
-          <Text style={{ color: open ? INK : p.muted, fontSize: 14, fontWeight: '900' }}>{open ? (isRestaurant ? '＋ أضف كطلب خاص' : '＋ اطلبه كتابة') : 'المحل لا يستقبل طلبات حالياً'}</Text>
-        </Pressable>
       </View> : null}
       {customOpen ? <CustomItemForm p={p} theme={theme} restaurant={isRestaurant} initialName={query.trim()} onCancel={() => setCustomOpen(false)} onAdd={(name, note, mode, value, qty) => { onAddCustomLine(store, name, note, mode, value, qty); setCustomOpen(false); setQuery(''); }} /> : null}
     </View> : <View style={{ marginTop: 6 }}>
