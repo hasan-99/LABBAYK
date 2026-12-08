@@ -298,6 +298,7 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ color: open ? INK : p.muted, fontSize: 12.5, fontWeight: '900' }}>{isRestaurant ? '＋ طلب خاص' : '✍ اطلب كتابة'}</Text>
         </Pressable>
       </View>
+      {customOpen ? <CustomItemForm p={p} theme={theme} restaurant={isRestaurant} initialName={query.trim()} onCancel={() => setCustomOpen(false)} onAdd={(name, note, mode, value, qty) => { onAddCustomLine(store, name, note, mode, value, qty); setCustomOpen(false); setQuery(''); }} /> : null}
       {groups.length === 0 && !normalizedQuery ? <View style={{ marginTop: 14, padding: 16, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border, gap: 10 }}><Text style={{ color: p.muted, fontSize: 13.5, lineHeight: 22, textAlign: 'center' }}>{isRestaurant ? 'المنيو قيد التجهيز. فيك تبعت طلبك الخاص من الزر فوق.' : 'ما أضفنا أصنافاً لهالمحل لسا؛ فيك تكتب الصنف اللي بدك ياه من الزر فوق.'}</Text></View>
         : groups.map((group) => <View key={group.category}>
           <Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900', marginTop: 18, marginBottom: 2 }}>{group.category}</Text>
@@ -321,7 +322,6 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
       {normalizedQuery && groups.length === 0 ? <View style={{ marginTop: 14, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, gap: 9 }}>
         <Text style={{ color: p.text, fontSize: 13.5, lineHeight: 21, textAlign: 'right' }}>ما لقينا «{query.trim()}» ضمن أصناف {store.name}.</Text>
       </View> : null}
-      {customOpen ? <CustomItemForm p={p} theme={theme} restaurant={isRestaurant} initialName={query.trim()} onCancel={() => setCustomOpen(false)} onAdd={(name, note, mode, value, qty) => { onAddCustomLine(store, name, note, mode, value, qty); setCustomOpen(false); setQuery(''); }} /> : null}
     </View> : <View style={{ marginTop: 6 }}>
       {[['📍', 'الموقع', store.area], ['🕐', 'ساعات العمل', `${hoursLabel(store)}${paused ? ' · معلّق مؤقتاً' : open ? ' · مفتوح الآن' : ' · مغلق الآن'}`], ['💵', 'الدفع', 'كاش عند الاستلام'],
         ['🛵', 'كيف بيوصل طلبك', 'سائق من فريق لَبّيك بيشتري من المحل وبيوصلك. أجرة التوصيل بتحددها الإدارة وبتظهرلك بالتطبيق.'],
