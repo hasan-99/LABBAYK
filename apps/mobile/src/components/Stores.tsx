@@ -99,7 +99,7 @@ type FlowProps = {
   stores: Store[] | null; loading: boolean; failed: boolean; online: boolean; theme: Theme;
   openStoreId: string | null; onOpenStore: (id: string | null) => void;
   lines: StoreLine[]; onAddLine: (store: Store, itemId: string, mode: StoreMode, value: number, qty: number) => void;
-  onAddCustomLine: (store: Store, name: string, note: string, mode: StoreMode, value: number, qty: number) => void;
+  onAddCustomLine: (store: Store, name: string, note: string, mode: Exclude<StoreMode, 'fixed'>, value: number, qty: number) => void;
   onRefresh: () => void; onAnywhere: () => void;
   scrollRef?: RefObject<ComponentRef<typeof ScrollView> | null>;
   focusItemId?: string | null;
@@ -224,6 +224,7 @@ function Ribbon({ store, count, onPress }: { store: Store; count: number; onPres
 function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, onOpenStore, scrollRef, focusItemId }: FlowProps & { store: Store }) {
   const p = palettes[theme];
   const cart = qtyByItem(lines);
+  const isRestaurant = store.kind === 'restaurant';
   const [pickId, setPickId] = useState<string | null>(null);
   const now = useClock();
   const [tab, setTab] = useState<'menu' | 'info'>('menu');
@@ -236,7 +237,7 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   const hoursOpen = isOpenNow(store, now); const paused = isPaused(store, now); const open = hoursOpen && !paused;
   const offers = activeOffers(store, now);
   const normalizedQuery = normalizeArabic(query);
-  const groups = groupItems(store.items).map((group) => ({ ...group, items: group.items.filter((item) => !normalizedQuery || normalizeArabic(item.name).includes(normalizedQuery)) })).filter((group) => group.items.length > 0);
+  const groups = groupItems(store.items).map((group) => ({ ...group, items: group.items.filter((item) => (!isRestaurant || item.fixedPriceMinor != null) && (!normalizedQuery || normalizeArabic(item.name).includes(normalizedQuery))) })).filter((group) => group.items.length > 0);
   const reduce = useReduceMotion();
 
   const goToItem = (itemId: string) => {
@@ -284,9 +285,9 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
       </View>
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: p.tintLine, backgroundColor: p.tint }}>
         <Sym ios="info.circle" android="info" size={16} color={p.muted} />
-        <Text style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 19 }}>المحل نفسه بيسجّل مجموع المشتريات لما يجهّز طلبك، وبيظهرلك مع أجرة التوصيل. الصور للتوضيح.</Text>
+        <Text style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 19 }}>الوجبات ذات السعر الثابت بتشوف مجموعها قبل الإرسال. المحل بيأكد السعر النهائي للطلب قبل التجهيز.</Text>
       </View>
-      {groups.length === 0 && !normalizedQuery ? <View style={{ marginTop: 14, padding: 20, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border }}><Text style={{ color: p.muted, fontSize: 13.5, lineHeight: 22, textAlign: 'center' }}>لسا ما أضفنا أصناف لهالمحل. فيك تطلب منه من الرئيسية وتكتب طلبك.</Text></View>
+      {groups.length === 0 && !normalizedQuery ? <View style={{ marginTop: 14, padding: 16, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border, gap: 10 }}><Text style={{ color: p.muted, fontSize: 13.5, lineHeight: 22, textAlign: 'center' }}>{isRestaurant ? 'المنيو قيد التجهيز. فيك تبعت للمطعم طلب خاص.' : 'لسا ما أضفنا أصناف لهالمحل. فيك تطلب منه من الرئيسية وتكتب طلبك.'}</Text>{isRestaurant ? <Pressable disabled={!open} onPress={() => setCustomOpen(true)} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 13, backgroundColor: open ? LIME : p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: open ? INK : p.muted, fontSize: 14, fontWeight: '900' }}>＋ طلب خاص</Text></Pressable> : null}</View>
         : groups.map((group) => <View key={group.category}>
           <Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900', marginTop: 18, marginBottom: 2 }}>{group.category}</Text>
           {group.items.map((item) => {
@@ -297,11 +298,11 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
             return <Animated.View key={item.id} ref={(node) => { rowRefs.current[item.id] = node as unknown as View | null; }} collapsable={false} style={{ borderBottomWidth: 1, borderBottomColor: p.divider, paddingVertical: 12, opacity: out ? 0.5 : 1, backgroundColor: flashing ? flash.interpolate({ inputRange: [0, 1], outputRange: ['rgba(183,255,48,0)', 'rgba(183,255,48,0.18)'] }) : 'transparent' }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                 <View style={{ width: 64, height: 64, borderRadius: 18, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 33 }}>{item.emoji}</Text></View>
-                <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800' }}>{item.name}</Text><Text style={{ color: out ? '#FF8A8A' : p.muted, fontSize: 11.5, lineHeight: 18, fontWeight: out ? '800' : '400' }}>{out ? 'خلص لليوم' : `بالوزن أو بالمبلغ${item.description ? ` · ${item.description}` : ''}`}</Text></View>
+                <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800' }}>{item.name}</Text><Text style={{ color: out ? '#FF8A8A' : p.muted, fontSize: 11.5, lineHeight: 18, fontWeight: out ? '800' : '400' }}>{out ? 'خلص لليوم' : item.fixedPriceMinor != null ? `${amountLabel(item.fixedPriceMinor)} · ${item.unit}${item.description ? ` · ${item.description}` : ''}` : `بالوزن أو بالمبلغ${item.description ? ` · ${item.description}` : ''}`}</Text></View>
                 <Pressable disabled={!can} onPress={() => setPickId(picking ? null : item.id)} accessibilityRole="button" accessibilityState={{ expanded: picking }} accessibilityLabel={picking ? `إغلاق خيارات ${item.name}` : `إضافة ${item.name}`} style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center', opacity: can ? 1 : 0.35 }}><Text style={{ color: INK, fontSize: 20, fontWeight: '900', lineHeight: 22, transform: [{ rotate: picking ? '45deg' : '0deg' }] }}>+</Text></Pressable>
               </View>
-              {mine.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>{mine.map((line) => <View key={line.id} style={{ alignSelf: 'flex-start', paddingHorizontal: 11, paddingVertical: 4, borderRadius: 11, backgroundColor: p.tint }}><Text style={{ color: theme === 'dark' ? LIME : '#405D1B', fontSize: 11.5, fontWeight: '800' }}>{line.mode === 'amount' ? 'بمبلغ' : 'بالوزن'} {lineValueLabel(line)} × {line.qty}</Text></View>)}</View> : null}
-              {picking ? <ItemPicker item={item} p={p} theme={theme} onAdd={(mode, value, qty) => { onAddLine(store, item.id, mode, value, qty); setPickId(null); }} /> : null}
+              {mine.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>{mine.map((line) => <View key={line.id} style={{ alignSelf: 'flex-start', paddingHorizontal: 11, paddingVertical: 4, borderRadius: 11, backgroundColor: p.tint }}><Text style={{ color: theme === 'dark' ? LIME : '#405D1B', fontSize: 11.5, fontWeight: '800' }}>{line.mode === 'request' ? 'طلب خاص' : line.mode === 'fixed' ? `${line.qty} ×` : line.mode === 'amount' ? 'بمبلغ' : 'بالوزن'} {line.mode === 'request' ? '' : lineValueLabel(line)}</Text></View>)}</View> : null}
+              {picking ? item.fixedPriceMinor ? <FixedPricePicker item={item} price={item.fixedPriceMinor} p={p} theme={theme} onAdd={(qty) => { onAddLine(store, item.id, 'fixed', item.fixedPriceMinor!, qty); setPickId(null); }} /> : <ItemPicker item={item} p={p} theme={theme} onAdd={(mode, value, qty) => { onAddLine(store, item.id, mode, value, qty); setPickId(null); }} /> : null}
               {perks.map((offer) => { const line = perkText(item, offer, cart); return <PerkLine key={offer.id} offer={offer} text={line.text} earned={line.earned} have={Math.min(q, offer.need)} p={p} theme={theme} />; })}
             </Animated.View>;
           })}
@@ -309,10 +310,10 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
       {normalizedQuery && groups.length === 0 ? <View style={{ marginTop: 14, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, gap: 9 }}>
         <Text style={{ color: p.text, fontSize: 13.5, lineHeight: 21, textAlign: 'right' }}>ما لقينا «{query.trim()}» ضمن أصناف {store.name}.</Text>
         <Pressable disabled={!open} onPress={() => { setCustomOpen(true); }} accessibilityRole="button" accessibilityLabel={`اطلب ${query.trim()} كتابة`} style={{ minHeight: 46, borderRadius: 13, backgroundColor: open ? LIME : p.raised, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 }}>
-          <Text style={{ color: open ? INK : p.muted, fontSize: 14, fontWeight: '900' }}>{open ? '＋ اطلبه كتابة' : 'المحل لا يستقبل طلبات حالياً'}</Text>
+          <Text style={{ color: open ? INK : p.muted, fontSize: 14, fontWeight: '900' }}>{open ? (isRestaurant ? '＋ أضف كطلب خاص' : '＋ اطلبه كتابة') : 'المحل لا يستقبل طلبات حالياً'}</Text>
         </Pressable>
       </View> : null}
-      {customOpen ? <CustomItemForm p={p} theme={theme} initialName={query.trim()} onCancel={() => setCustomOpen(false)} onAdd={(name, note, mode, value, qty) => { onAddCustomLine(store, name, note, mode, value, qty); setCustomOpen(false); setQuery(''); }} /> : null}
+      {customOpen ? <CustomItemForm p={p} theme={theme} restaurant={isRestaurant} initialName={query.trim()} onCancel={() => setCustomOpen(false)} onAdd={(name, note, mode, value, qty) => { onAddCustomLine(store, name, note, mode, value, qty); setCustomOpen(false); setQuery(''); }} /> : null}
     </View> : <View style={{ marginTop: 6 }}>
       {[['📍', 'الموقع', store.area], ['🕐', 'ساعات العمل', `${hoursLabel(store)}${paused ? ' · معلّق مؤقتاً' : open ? ' · مفتوح الآن' : ' · مغلق الآن'}`], ['💵', 'الدفع', 'كاش عند الاستلام'],
         ['🛵', 'كيف بيوصل طلبك', 'سائق من فريق لَبّيك بيشتري من المحل وبيوصلك. أجرة التوصيل بتحددها الإدارة وبتظهرلك بالتطبيق.'],
@@ -326,29 +327,48 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   </View>;
 }
 
-function CustomItemForm({ p, theme, initialName, onCancel, onAdd }: { p: Palette; theme: Theme; initialName: string; onCancel: () => void; onAdd: (name: string, note: string, mode: StoreMode, value: number, qty: number) => void }) {
+function CustomItemForm({ p, theme, restaurant, initialName, onCancel, onAdd }: { p: Palette; theme: Theme; restaurant: boolean; initialName: string; onCancel: () => void; onAdd: (name: string, note: string, mode: Exclude<StoreMode, 'fixed'>, value: number, qty: number) => void }) {
   const [name, setName] = useState(initialName);
   const [note, setNote] = useState('');
   const ink = theme === 'dark' ? LIME : '#405D1B';
   return <View style={{ marginTop: 12, padding: 12, borderRadius: 16, backgroundColor: p.surface, borderWidth: 1, borderColor: p.tintLine, gap: 9 }}>
     <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>طلب صنف مو موجود</Text>
-    <Text style={{ color: p.muted, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>اكتب اسمه، والمحل بيأكد توفره وسعره قبل التجهيز.</Text>
+    <Text style={{ color: p.muted, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>{restaurant ? 'اكتب شو حابب تطلب. الطلب بيروح للمطعم كنص، والمطعم بيحدد سعره قبل التأكيد.' : 'اكتب اسمه، والمحل بيأكد توفره وسعره قبل التجهيز.'}</Text>
     <TextInput value={name} onChangeText={setName} placeholder="اسم الصنف" placeholderTextColor={p.muted} accessibilityLabel="اسم الصنف المطلوب" maxLength={80} style={{ minHeight: 46, paddingHorizontal: 12, borderRadius: 13, borderWidth: 1, borderColor: p.border, backgroundColor: p.field, color: p.text, fontSize: 14, fontFamily: 'Tajawal_500Medium', textAlign: 'right', writingDirection: 'rtl' }} />
     <TextInput value={note} onChangeText={setNote} placeholder="ملاحظة للمحل (اختياري)" placeholderTextColor={p.muted} accessibilityLabel="ملاحظة اختيارية للصنف" maxLength={160} multiline style={{ minHeight: 44, maxHeight: 84, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 13, borderWidth: 1, borderColor: p.border, backgroundColor: p.field, color: p.text, fontSize: 13, fontFamily: 'Tajawal_500Medium', textAlign: 'right', textAlignVertical: 'top', writingDirection: 'rtl' }} />
-    <ItemPicker item={{ name: name.trim() || 'الصنف' }} p={p} theme={theme} disabled={!name.trim()} onAdd={(mode, value, qty) => onAdd(name, note, mode, value, qty)} />
+    {restaurant ? <Pressable disabled={!name.trim()} onPress={() => onAdd(name, note, 'request', 1, 1)} accessibilityRole="button" style={{ minHeight: 46, borderRadius: 14, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center', opacity: name.trim() ? 1 : 0.4 }}><Text style={{ color: INK, fontSize: 14, fontWeight: '900' }}>أضف الطلب الخاص للسلة</Text></Pressable> : <ItemPicker item={{ name: name.trim() || 'الصنف' }} p={p} theme={theme} disabled={!name.trim()} onAdd={(mode, value, qty) => onAdd(name, note, mode, value, qty)} />}
     <Pressable onPress={onCancel} accessibilityRole="button" style={{ minHeight: 42, borderRadius: 12, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 13, fontWeight: '800' }}>إلغاء</Text></Pressable>
   </View>;
 }
 
+function FixedPricePicker({ item, price, p, theme, onAdd }: { item: { name: string; unit: string }; price: number; p: Palette; theme: Theme; onAdd: (qty: number) => void }) {
+  const [qty, setQty] = useState(1);
+  const total = price * qty;
+  const ink = theme === 'dark' ? LIME : '#405D1B';
+  return <View style={{ marginTop: 12, padding: 12, borderRadius: 16, backgroundColor: p.surface, borderWidth: 1, borderColor: p.border, gap: 10 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Pressable disabled={qty <= 1} onPress={() => setQty((n) => Math.max(1, n - 1))} accessibilityRole="button" accessibilityLabel={`تقليل عدد ${item.name}`} style={{ width: 40, height: 40, borderRadius: 13, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', opacity: qty <= 1 ? 0.4 : 1 }}><Text style={{ color: p.text, fontSize: 21, fontWeight: '900' }}>−</Text></Pressable>
+        <Text accessibilityLiveRegion="polite" style={{ minWidth: 22, textAlign: 'center', color: p.text, fontSize: 16, fontWeight: '900' }}>{qty}</Text>
+        <Pressable disabled={qty >= MAX_LINE_QTY} onPress={() => setQty((n) => Math.min(MAX_LINE_QTY, n + 1))} accessibilityRole="button" accessibilityLabel={`زيادة عدد ${item.name}`} style={{ width: 40, height: 40, borderRadius: 13, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', opacity: qty >= MAX_LINE_QTY ? 0.4 : 1 }}><Text style={{ color: p.text, fontSize: 21, fontWeight: '900' }}>+</Text></Pressable>
+      </View>
+      <View style={{ alignItems: 'flex-end' }}><Text style={{ color: p.muted, fontSize: 11 }}>سعر {item.unit}</Text><Text style={{ color: ink, fontSize: 14, fontWeight: '900' }}>{amountLabel(price)}</Text></View>
+    </View>
+    <Pressable onPress={() => onAdd(qty)} accessibilityRole="button" accessibilityLabel={`أضف ${qty} من ${item.name} للسلة، المجموع ${amountLabel(total)}`} style={{ minHeight: 46, borderRadius: 14, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 }}>
+      <Text style={{ color: INK, fontSize: 14, fontWeight: '900' }}>أضف للسلة · المجموع {amountLabel(total)}</Text>
+    </Pressable>
+  </View>;
+}
+
 /** The panel that opens under an item: how to order it (weight or amount), the size, and how many. The shop sets prices. */
-function ItemPicker({ item, p, theme, disabled = false, onAdd }: { item: { name: string }; p: Palette; theme: Theme; disabled?: boolean; onAdd: (mode: StoreMode, value: number, qty: number) => void }) {
-  const [mode, setMode] = useState<StoreMode>('weight');
+function ItemPicker({ item, p, theme, disabled = false, onAdd }: { item: { name: string }; p: Palette; theme: Theme; disabled?: boolean; onAdd: (mode: 'amount' | 'weight', value: number, qty: number) => void }) {
+  const [mode, setMode] = useState<'amount' | 'weight'>('weight');
   const [value, setValue] = useState<number | null>(500);
   const [custom, setCustom] = useState('');
   const [qty, setQty] = useState(1);
   const cap = mode === 'amount' ? MAX_AMOUNT : MAX_WEIGHT_GRAMS;
   const ink = theme === 'dark' ? LIME : '#405D1B';
-  const switchMode = (next: StoreMode) => { setMode(next); setValue(next === 'weight' ? 500 : 50000); setCustom(''); };
+  const switchMode = (next: 'amount' | 'weight') => { setMode(next); setValue(next === 'weight' ? 500 : 50000); setCustom(''); };
   const onCustom = (text: string) => {
     const digits = text.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/\D/g, '').slice(0, 8);
     setCustom(digits); setValue(parseWhole(digits, cap));
@@ -415,7 +435,7 @@ function OffersSheet({ visible, store, cart, offers, p, now, onClose, onPick }: 
 }
 
 // ---------------------------------------------------------------- basket bar and celebration
-export function StoreBasket({ store, lines, theme, onContinue, onCancel, onChangeLine, onRemoveLine }: { store: Store; lines: StoreLine[]; theme: Theme; onContinue: () => void; onCancel: () => void; onChangeLine: (lineId: string, delta: 1 | -1) => void; onRemoveLine: (lineId: string) => void }) {
+export function StoreBasket({ store, lines, theme, onContinue, onCancel, onChangeLine, onRemoveLine, onSetLineNote }: { store: Store; lines: StoreLine[]; theme: Theme; onContinue: () => void; onCancel: () => void; onChangeLine: (lineId: string, delta: 1 | -1) => void; onRemoveLine: (lineId: string) => void; onSetLineNote: (lineId: string, note: string) => void }) {
   const p = palettes[theme];
   const n = linesCount(lines); const gifts = earnedOffers(store, qtyByItem(lines));
   const [sheet, setSheet] = useState(false);
@@ -437,20 +457,20 @@ export function StoreBasket({ store, lines, theme, onContinue, onCancel, onChang
       </Pressable>
       <Pressable onPress={onCancel} accessibilityRole="button" accessibilityLabel="إلغاء كل الأصناف في السلة" style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: p.surface, borderWidth: 1.5, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 16, fontWeight: '900' }}>✕</Text></Pressable>
     </Animated.View>
-    <BasketSheet visible={sheet} store={store} lines={lines} gifts={gifts} p={p} theme={theme} onClose={() => setSheet(false)} onContinue={() => { setSheet(false); onContinue(); }} onChangeLine={onChangeLine} onRemoveLine={onRemoveLine} />
+    <BasketSheet visible={sheet} store={store} lines={lines} gifts={gifts} p={p} theme={theme} onClose={() => setSheet(false)} onContinue={() => { setSheet(false); onContinue(); }} onChangeLine={onChangeLine} onRemoveLine={onRemoveLine} onSetLineNote={onSetLineNote} />
   </>;
 }
 
-function BasketSheet({ visible, store, lines, gifts, p, theme, onClose, onContinue, onChangeLine, onRemoveLine }: { visible: boolean; store: Store; lines: StoreLine[]; gifts: StoreOffer[]; p: Palette; theme: Theme; onClose: () => void; onContinue: () => void; onChangeLine: (lineId: string, delta: 1 | -1) => void; onRemoveLine: (lineId: string) => void }) {
+function BasketSheet({ visible, store, lines, gifts, p, theme, onClose, onContinue, onChangeLine, onRemoveLine, onSetLineNote }: { visible: boolean; store: Store; lines: StoreLine[]; gifts: StoreOffer[]; p: Palette; theme: Theme; onClose: () => void; onContinue: () => void; onChangeLine: (lineId: string, delta: 1 | -1) => void; onRemoveLine: (lineId: string) => void; onSetLineNote: (lineId: string, note: string) => void }) {
   const ink = theme === 'dark' ? LIME : '#405D1B';
-  const amountTotal = requestedAmount(lines); const hasAmount = lines.some((l) => l.mode === 'amount'); const hasWeight = lines.some((l) => l.mode === 'weight');
+  const amountTotal = requestedAmount(lines); const hasAmount = lines.some((l) => l.mode === 'amount'); const hasFixed = lines.some((l) => l.mode === 'fixed'); const hasWeight = lines.some((l) => l.mode === 'weight');
   return <Modal visible={visible} transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
     <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: p.scrim }}>
       <Pressable style={{ flex: 1 }} onPress={onClose} accessibilityLabel="إغلاق" />
       <View style={{ direction: 'rtl', maxHeight: '86%', width: '100%', maxWidth: 560, alignSelf: 'center', backgroundColor: p.sheet, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: p.border, paddingTop: 10, paddingBottom: 18 }}>
         <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: p.border, marginBottom: 10 }} />
         <Text style={{ color: p.text, fontSize: 18, fontWeight: '900', paddingHorizontal: 18 }}>🧺 سلة {store.name}</Text>
-        <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, paddingHorizontal: 18, paddingTop: 2, paddingBottom: 8 }}>راجع أصنافك. الكمية بتنضرب بالمبلغ أو بالوزن اللي اخترته.</Text>
+        <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, paddingHorizontal: 18, paddingTop: 2, paddingBottom: 8 }}>{store.kind === 'restaurant' ? 'راجع وجباتك. سعر كل وجبة ثابت، والطلب الخاص بيتحدد سعره من المطعم.' : 'راجع أصنافك. الكمية بتنضرب بالمبلغ أو بالوزن اللي اخترته.'}</Text>
         <ScrollView style={{ flexGrow: 0 }}>
           {lines.map((line, index) => { const item = itemOf(store, line.itemId); const name = line.customName ?? item?.name; if (!name) return null;
             return <View key={line.id} style={{ paddingHorizontal: 14, paddingVertical: 12, borderTopWidth: index ? 1 : 0, borderTopColor: p.divider }}>
@@ -458,24 +478,29 @@ function BasketSheet({ visible, store, lines, gifts, p, theme, onClose, onContin
                 <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 23 }}>{line.customName ? '✍️' : item?.emoji}</Text></View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={{ color: p.text, fontSize: 14, fontWeight: '900' }}>{name}</Text>
-                  <View style={{ alignSelf: 'flex-start', marginTop: 2, paddingHorizontal: 8, paddingVertical: 1, borderRadius: 9, backgroundColor: p.tint }}><Text style={{ color: ink, fontSize: 11, fontWeight: '800' }}>{line.customName ? 'طلب خاص' : line.mode === 'amount' ? 'بالمبلغ' : 'بالوزن'}</Text></View>
+                  <View style={{ alignSelf: 'flex-start', marginTop: 2, paddingHorizontal: 8, paddingVertical: 1, borderRadius: 9, backgroundColor: p.tint }}><Text style={{ color: ink, fontSize: 11, fontWeight: '800' }}>{line.customName ? 'طلب خاص' : line.mode === 'fixed' ? `سعر ${item?.unit ?? 'الوحدة'} ثابت` : line.mode === 'amount' ? 'بالمبلغ' : 'بالوزن'}</Text></View>
                 </View>
-                <Text style={{ color: p.text, fontSize: 13, fontWeight: '900' }}>{lineValueLabel(line)}</Text>
+              <Text style={{ color: p.text, fontSize: 13, fontWeight: '900' }}>{line.mode === 'request' ? 'طلب خاص' : line.mode === 'fixed' ? `${line.qty} × ${lineValueLabel(line)}` : lineValueLabel(line)}</Text>
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                {line.mode === 'request' ? <Text style={{ color: p.muted, fontSize: 11.5 }}>سعره يحدده المطعم</Text> : <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                   <Pressable onPress={() => onChangeLine(line.id, -1)} accessibilityRole="button" accessibilityLabel={`تقليل ${name}`} style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 20, fontWeight: '900', lineHeight: 22 }}>−</Text></Pressable>
                   <Text accessibilityLiveRegion="polite" style={{ minWidth: 20, textAlign: 'center', color: p.text, fontSize: 15, fontWeight: '900' }}>{line.qty}</Text>
                   <Pressable disabled={line.qty >= MAX_LINE_QTY} onPress={() => onChangeLine(line.id, 1)} accessibilityRole="button" accessibilityLabel={`زيادة ${name}`} style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', opacity: line.qty >= MAX_LINE_QTY ? 0.35 : 1 }}><Text style={{ color: p.text, fontSize: 20, fontWeight: '900', lineHeight: 22 }}>+</Text></Pressable>
-                </View>
-                <Text style={{ flex: 1, minWidth: 0, color: p.muted, fontSize: 11.5, lineHeight: 18 }}>{line.customNote ? `ملاحظة: ${line.customNote}` : line.mode === 'amount' ? `المطلوب: ${amountLabel(line.value * line.qty)}` : PRICE_BY_SHOP}</Text>
+                </View>}
+                <Text style={{ flex: 1, minWidth: 0, color: p.muted, fontSize: 11.5, lineHeight: 18 }}>{store.kind === 'restaurant' && line.mode === 'fixed' ? `الإجمالي: ${amountLabel(line.value * line.qty)}` : line.customNote ? `ملاحظة: ${line.customNote}` : line.mode === 'request' ? 'الطلب الخاص غير داخل بالمجموع' : line.mode === 'amount' || line.mode === 'fixed' ? `الإجمالي: ${amountLabel(line.value * line.qty)}` : PRICE_BY_SHOP}</Text>
                 <Pressable onPress={() => onRemoveLine(line.id)} hitSlop={6} accessibilityRole="button" accessibilityLabel={`حذف ${name} ${lineValueLabel(line)}`} style={{ height: 34, paddingHorizontal: 10, justifyContent: 'center' }}><Text style={{ color: '#FF8A8A', fontSize: 12.5, fontWeight: '800' }}>حذف</Text></Pressable>
               </View>
+              {store.kind === 'restaurant' && line.mode === 'fixed' && !line.customName ? <View style={{ marginTop: 10, gap: 6 }}>
+                <Text style={{ color: p.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>ملاحظة للمطعم · اختياري</Text>
+                <TextInput value={line.customNote ?? ''} onChangeText={(value) => onSetLineNote(line.id, value)} placeholder="مثلاً: بدون توم، زيادة توم، أو دبس رمان" placeholderTextColor={p.muted} accessibilityLabel={`ملاحظة للمطعم على ${name}`} maxLength={160} multiline style={{ minHeight: 44, maxHeight: 84, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, borderWidth: 1, borderColor: p.border, backgroundColor: p.field, color: p.text, fontSize: 12.5, lineHeight: 18, fontFamily: 'Tajawal_500Medium', textAlign: 'right', textAlignVertical: 'top', writingDirection: 'rtl' }} />
+              </View> : null}
             </View>; })}
         </ScrollView>
         <View style={{ marginHorizontal: 14, marginTop: 6, padding: 12, borderRadius: 14, borderWidth: 1, borderColor: p.tintLine, backgroundColor: p.tint, gap: 4 }}>
-          {hasAmount ? <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={{ color: p.text, fontSize: 14, fontWeight: '900' }}>مجموع المبالغ المطلوبة</Text><Text style={{ color: p.text, fontSize: 14, fontWeight: '900' }}>{amountLabel(amountTotal)}</Text></View> : null}
-          {hasWeight ? <Text style={{ color: p.muted, fontSize: 12, lineHeight: 19 }}>{hasAmount ? 'أصناف الوزن مو داخلة بالمجموع، والمحل بيحدد سعرها بعد التجهيز.' : PRICE_BY_SHOP + '.'}</Text> : null}
+          {hasAmount || hasFixed ? <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}><Text style={{ color: p.text, fontSize: 14, fontWeight: '900' }}>{store.kind === 'restaurant' ? (lines.some((line) => line.mode === 'request') ? 'المجموع المعروف (بدون الطلب الخاص)' : 'المجموع') : 'مجموع الأسعار الثابتة والمبالغ'}</Text><Text style={{ color: p.text, fontSize: 14, fontWeight: '900' }}>{amountLabel(amountTotal)}</Text></View> : null}
+          {lines.some((line) => line.mode === 'request') ? <Text style={{ color: p.muted, fontSize: 12, lineHeight: 19 }}>المطعم بيحدد سعر الطلب الخاص قبل تأكيده.</Text> : null}
+          {hasWeight ? <Text style={{ color: p.muted, fontSize: 12, lineHeight: 19 }}>{hasAmount || hasFixed ? 'أصناف الوزن مو داخلة بالمجموع، والمحل بيحدد سعرها بعد التجهيز.' : PRICE_BY_SHOP + '.'}</Text> : null}
           {gifts.length ? <Text style={{ color: ink, fontSize: 12, fontWeight: '800' }}>🎁 {gifts.map((g) => g.reward).join('، ')}</Text> : null}
         </View>
         <View style={{ paddingHorizontal: 14, paddingTop: 12, gap: 8 }}>

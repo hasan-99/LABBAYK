@@ -37,7 +37,7 @@ import { useStores } from '@/lib/stores-data';
 import { AdminStoresCard, AdminStoresPage } from '@/components/AdminStores';
 import { StoreOwnerWorkspace } from '@/components/StoreOwner';
 import { onRoleRefresh } from '@/lib/role-refresh';
-import { addCustomLine, addLine, buildOrderBlock, changeLineQty, earnedOffers, qtyByItem, stripOrderBlock, type Store, type StoreLine, type StoreMode } from '@/lib/stores';
+import { addCustomLine, addLine, buildOrderBlock, changeLineQty, earnedOffers, qtyByItem, setLineNote, stripOrderBlock, type Store, type StoreLine, type StoreMode } from '@/lib/stores';
 import { AppExtrasSection } from '@/components/AppExtrasSection';
 import { isOnboardingDone, markOnboardingDone, maybeRequestInAppReview, noteAppSeen } from '@/lib/app-growth-device';
 import { isNewAccount, type OnboardingRole } from '@/lib/app-growth';
@@ -3667,8 +3667,9 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (fresh) { celebrationSeq.current += 1; setCelebration({ id: celebrationSeq.current, reward: fresh.reward }); }
   };
   const addStoreLine = (store: Store, itemId: string, mode: StoreMode, value: number, qty: number) => { lineSeq.current += 1; updateStoreLines(store, (base) => addLine(base, itemId, mode, value, qty, `l${lineSeq.current}`)); };
-  const addCustomStoreLine = (store: Store, name: string, note: string, mode: StoreMode, value: number, qty: number) => { lineSeq.current += 1; updateStoreLines(store, (base) => addCustomLine(base, name, note, mode, value, qty, `custom-${lineSeq.current}`)); };
+  const addCustomStoreLine = (store: Store, name: string, note: string, mode: Exclude<StoreMode, 'fixed'>, value: number, qty: number) => { lineSeq.current += 1; updateStoreLines(store, (base) => addCustomLine(base, name, note, mode, value, qty, `custom-${lineSeq.current}`)); };
   const changeStoreLine = (store: Store, lineId: string, delta: 1 | -1) => updateStoreLines(store, (base) => changeLineQty(base, lineId, delta));
+  const setStoreLineNote = (store: Store, lineId: string, note: string) => updateStoreLines(store, (base) => setLineNote(base, lineId, note));
   const removeStoreLine = (store: Store, lineId: string) => updateStoreLines(store, (base) => base.filter((line) => line.id !== lineId));
   // Takes the order lines (and the store name) the basket wrote away again, leaving whatever the person typed.
   const dropStoreOrder = () => {
@@ -4254,7 +4255,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         <NotificationInbox userId={userId} refreshKey={notificationsRefreshKey} standalone={tab === 'notifications'} active={tab === 'notifications'} onUnreadCountChange={setNotificationCount} onOpenOrder={(orderId) => { setNotificationOrderId(orderId); navigate('orders'); }}/>
       </View>
       </KeyboardScroll>
-      {tab === 'stores' && openStoreObj ? <StoreBasket store={openStoreObj} lines={linesForOpenStore} theme={theme} onContinue={continueStoreOrder} onCancel={() => setStoreCart({ storeId: null, lines: [] })} onChangeLine={(id, delta) => changeStoreLine(openStoreObj, id, delta)} onRemoveLine={(id) => removeStoreLine(openStoreObj, id)} /> : null}
+      {tab === 'stores' && openStoreObj ? <StoreBasket store={openStoreObj} lines={linesForOpenStore} theme={theme} onContinue={continueStoreOrder} onCancel={() => setStoreCart({ storeId: null, lines: [] })} onChangeLine={(id, delta) => changeStoreLine(openStoreObj, id, delta)} onRemoveLine={(id) => removeStoreLine(openStoreObj, id)} onSetLineNote={(id, note) => setStoreLineNote(openStoreObj, id, note)} /> : null}
       <View style={s.footer}>
         {[{ key: 'home', label: 'الرئيسية', symbol: 'house.fill' }, { key: 'stores', label: 'المتاجر', symbol: 'storefront.fill' }, { key: 'orders', label: 'طلباتي', symbol: 'list.bullet.rectangle' }, { key: 'profile', label: 'حسابي', symbol: 'person.crop.circle.fill' }].map(({ key, label, symbol }) => {
           const materialSymbol = (key === 'home' ? 'home' : key === 'stores' ? 'storefront' : key === 'orders' ? 'receipt_long' : key === 'notifications' ? 'notifications' : 'person') as AndroidSymbol;

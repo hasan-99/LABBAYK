@@ -9,7 +9,7 @@ import { sfName } from '@/lib/sf-symbols';
 import { AppText as Text } from '@/components/AppText';
 import { useAppToast } from '@/components/Toast';
 import { supabase } from '@/lib/supabase';
-import { HOUR_OPTIONS, STORE_ICONS, STORE_KINDS, STORE_TONES, STORE_TONE_COLORS, formatHour, hoursLabel, kindLabel, untilLabel, type StoreIcon, type StoreKind, type StoreTone } from '@/lib/stores';
+import { HOUR_OPTIONS, MAX_FIXED_PRICE, STORE_ICONS, STORE_KINDS, STORE_TONES, STORE_TONE_COLORS, amountLabel, formatHour, hoursLabel, kindLabel, parseWhole, untilLabel, type StoreIcon, type StoreKind, type StoreTone } from '@/lib/stores';
 
 // Admin: manage partner stores, items and offers from the phone, inside the admin «المزيد» tab
 // (the top bar and tab bar stay). Designed to match the approved prototype: a summary card, a stores
@@ -23,7 +23,7 @@ const palettes: Record<'dark' | 'light', Palette> = {
 };
 
 type AStore = { id: string; name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logo_path: string | null; visible: boolean; sort_order: number };
-type AItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number };
+type AItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; fixed_price_minor: number | null };
 type AOffer = { id: string; store_id: string; item_id: string; need: number; reward: string; emoji: string; ends_at: string | null; active: boolean };
 type AOwner = { store_id: string; user_id: string; name: string; phone: string | null };
 type Write = PromiseLike<{ error: { message: string } | null }>;
@@ -48,7 +48,7 @@ async function fetchAll() {
   const storeColumns = (columns: string) => supabase!.from('stores').select(columns).order('sort_order').order('created_at');
   const [s, i, o] = await Promise.all([
     storeColumns('id,name,kind,area,open_hour,close_hour,tags,icon,tone,logo_path,visible,sort_order').then((r) => r.error ? storeColumns('id,name,kind,area,open_hour,close_hour,tags,icon,tone,visible,sort_order') : r),
-    supabase.from('store_items').select('id,store_id,category,name,unit,description,emoji,sort_order').order('sort_order').order('created_at'),
+    supabase.from('store_items').select('id,store_id,category,name,unit,description,emoji,sort_order,fixed_price_minor').order('sort_order').order('created_at'),
     supabase.from('store_offers').select('id,store_id,item_id,need,reward,emoji,ends_at,active').order('created_at', { ascending: false }),
   ]);
   if (s.error || i.error || o.error) return null;
@@ -215,12 +215,12 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
           <Text style={{ color: p.text, fontSize: 14, fontWeight: '900', textAlign: 'right' }}>{g.category}</Text>
           <View style={box}>{g.rows.map((item, index) => <View key={item.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
             {tile(item.emoji)}
-            <View style={{ flex: 1, minWidth: 0, gap: 4 }}><Text style={{ color: p.text, fontSize: 15, fontWeight: '900' }}>{item.name}</Text><Text style={{ color: p.muted, fontSize: 11.5 }}>{item.unit}{item.description ? ` · ${item.description}` : ''}</Text>{myOffers.some((o) => o.item_id === item.id) ? <View style={{ flexDirection: 'row' }}>{chip('🎁 عليه عرض', 'gold')}</View> : null}</View>
+          <View style={{ flex: 1, minWidth: 0, gap: 4 }}><Text style={{ color: p.text, fontSize: 15, fontWeight: '900' }}>{item.name}</Text><Text style={{ color: p.muted, fontSize: 11.5 }}>{item.unit}{item.fixed_price_minor ? ` · ${amountLabel(item.fixed_price_minor)}` : ''}{item.description ? ` · ${item.description}` : ''}</Text>{myOffers.some((o) => o.item_id === item.id) ? <View style={{ flexDirection: 'row' }}>{chip('🎁 عليه عرض', 'gold')}</View> : null}</View>
             {trash(`حذف ${item.name}`, () => void del(`حذف ${item.name}؟`, 'العروض المربوطة بهذا الصنف رح تنحذف كمان.', () => supabase!.from('store_items').delete().eq('id', item.id), 'انحذف الصنف.'))}
             {pencil(`تعديل ${item.name}`, () => setSheet({ kind: 'item', id: item.id }))}
           </View>)}</View>
         </View>)}
-        <View style={{ ...rtl, flexDirection: 'row', gap: 8, padding: 12, borderRadius: 14, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border }}><Sym name="info" size={16} color={p.muted} /><Text style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 19 }}>ما في أسعار: صاحب المحل بيسجّل مجموع المشتريات لما يجهّز الطلب، وما بنعرض أسعار الأصناف.</Text></View>
+        <View style={{ ...rtl, flexDirection: 'row', gap: 8, padding: 12, borderRadius: 14, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border }}><Sym name="info" size={16} color={p.muted} /><Text style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 19 }}>{store.kind === 'restaurant' ? 'أصناف المطعم لازم يكون لها سعر ثابت. الزبون يختار الوجبة والكمية، والطلبات الخاصة توصل للمطعم كنص.' : 'فينا نحدد سعر ثابت للوجبات والقطع. الأصناف بدون سعر بتضل بالوزن أو بالمبلغ، وصاحب المحل بيأكد السعر النهائي للطلب.'}</Text></View>
       </> : null}
 
       {store && tab === 'offers' ? <>
@@ -238,7 +238,7 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
         </View>; })}</View> : null}
       </> : null}
 
-      {store && sheet?.kind === 'item' ? <ItemSheet p={p} busy={busy} initial={sheet.id ? items.find((i) => i.id === sheet.id) ?? null : null} categories={[...new Set(myItems.map((i) => i.category))]} onClose={() => setSheet(null)}
+      {store && sheet?.kind === 'item' ? <ItemSheet p={p} busy={busy} fixedPriceRequired={store.kind === 'restaurant'} initial={sheet.id ? items.find((i) => i.id === sheet.id) ?? null : null} categories={[...new Set(myItems.map((i) => i.category))]} onClose={() => setSheet(null)}
         onSave={(v) => void run(() => sheet.id ? supabase!.from('store_items').update(v).eq('id', sheet.id) : supabase!.from('store_items').insert({ ...v, store_id: store.id, sort_order: myItems.length }), 'انحفظ الصنف.', () => setSheet(null))} /> : null}
       {store && sheet?.kind === 'offer' ? <OfferSheet p={p} busy={busy} items={myItems} initial={sheet.id ? offers.find((o) => o.id === sheet.id) ?? null : null} onClose={() => setSheet(null)}
         onSave={(v) => void run(() => sheet.id ? supabase!.from('store_offers').update(v).eq('id', sheet.id) : supabase!.from('store_offers').insert({ ...v, store_id: store.id, active: true }), 'انحفظ العرض.', () => setSheet(null))} /> : null}
@@ -342,22 +342,26 @@ function StoreForm({ p, busy, initial, phoneInitial, phoneSupported, onSave, onD
   </View>;
 }
 
-type ItemValues = { category: string; name: string; unit: string; description: string | null; emoji: string };
-function ItemSheet({ p, busy, initial, categories, onSave, onClose }: { p: Palette; busy: boolean; initial: AItem | null; categories: string[]; onSave: (v: ItemValues) => void; onClose: () => void }) {
+type ItemValues = { category: string; name: string; unit: string; description: string | null; emoji: string; fixed_price_minor: number | null };
+function ItemSheet({ p, busy, fixedPriceRequired, initial, categories, onSave, onClose }: { p: Palette; busy: boolean; fixedPriceRequired: boolean; initial: AItem | null; categories: string[]; onSave: (v: ItemValues) => void; onClose: () => void }) {
   const [category, setCategory] = useState(initial?.category ?? categories[0] ?? '');
   const [name, setName] = useState(initial?.name ?? '');
   const [unit, setUnit] = useState(initial?.unit ?? 'كيلو');
   const [description, setDescription] = useState(initial?.description ?? '');
   const [emoji, setEmoji] = useState(initial?.emoji ?? '🛒');
-  const valid = !!(category.trim() && name.trim() && unit.trim() && emoji.trim());
+  const [fixedPriceText, setFixedPriceText] = useState(initial?.fixed_price_minor ? String(initial.fixed_price_minor) : '');
+  const fixedPrice = fixedPriceText.trim() ? parseWhole(fixedPriceText, MAX_FIXED_PRICE) : null;
+  const fixedPriceInvalid = !!fixedPriceText.trim() && fixedPrice === null;
+  const valid = !!(category.trim() && name.trim() && unit.trim() && emoji.trim()) && !fixedPriceInvalid && (!fixedPriceRequired || fixedPrice !== null);
   return <Sheet_ p={p} title={initial ? 'تعديل الصنف' : 'صنف جديد'} onClose={onClose}>
     <Field p={p} label="اسم الصنف" value={name} onChange={setName} max={60} placeholder="مثال: بندورة" />
     <Field p={p} label="القسم" value={category} onChange={setCategory} max={40} placeholder="مثال: خضار" />
     {categories.length ? <Chips p={p} label="أقسام موجودة" options={categories.map((c) => ({ key: c, label: c }))} value={category} onChange={setCategory} /> : null}
     <Field p={p} label="الوحدة" value={unit} onChange={setUnit} max={20} placeholder="كيلو / حبة / ربطة" />
+    <View style={{ gap: 7 }}><Label p={p}>{fixedPriceRequired ? 'السعر الثابت (مطلوب)' : 'السعر الثابت (اختياري)'}</Label><TextInput value={fixedPriceText} onChangeText={(value) => setFixedPriceText(value.replace(/[^0-9٠-٩]/g, '').slice(0, 10))} keyboardType="number-pad" placeholder={fixedPriceRequired ? 'سعر الوجبة بالليرة السورية' : 'اتركه فارغاً للأصناف بالوزن أو المبلغ'} placeholderTextColor={p.muted} accessibilityLabel="السعر الثابت للصنف بالليرة السورية" style={{ color: p.text, backgroundColor: p.bg, borderColor: fixedPriceInvalid ? p.danger : p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'right', writingDirection: 'rtl' }} />{fixedPriceInvalid ? <Text style={{ color: p.danger, fontSize: 12, textAlign: 'right' }}>أدخل سعراً صحيحاً بين 1 و {MAX_FIXED_PRICE.toLocaleString('en-US')} ل.س.</Text> : fixedPrice !== null ? <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{amountLabel(fixedPrice)} / {unit || 'الوحدة'}</Text> : fixedPriceRequired ? <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>لا يمكن حفظ صنف مطعم بلا سعر ثابت.</Text> : null}</View>
     <Field p={p} label="وصف قصير (اختياري)" value={description} onChange={setDescription} max={80} />
     <Field p={p} label="إيموجي" value={emoji} onChange={setEmoji} max={8} />
-    <SaveBtn p={p} label="حفظ" disabled={!valid} busy={busy} onPress={() => onSave({ category: category.trim(), name: name.trim(), unit: unit.trim(), description: description.trim() || null, emoji: emoji.trim() })} />
+    <SaveBtn p={p} label="حفظ" disabled={!valid} busy={busy} onPress={() => onSave({ category: category.trim(), name: name.trim(), unit: unit.trim(), description: description.trim() || null, emoji: emoji.trim(), fixed_price_minor: fixedPrice })} />
   </Sheet_>;
 }
 

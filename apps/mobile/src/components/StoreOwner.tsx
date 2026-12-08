@@ -26,7 +26,7 @@ const rtl = { direction: 'rtl' } as const;
 const money = new Intl.NumberFormat('en-US');
 
 type OStore = { id: string; name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; paused_until: string | null };
-type OItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; sold_out_until: string | null };
+type OItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; sold_out_until: string | null; fixed_price_minor: number | null };
 type OOrder = Database['public']['Functions']['store_list_orders']['Returns'][number];
 type Sheet = { kind: 'accept' | 'reject' | 'add'; order: OOrder } | null;
 
@@ -91,7 +91,7 @@ async function loadAll(userId: string): Promise<{ stores: OStore[]; items: OItem
   if (!ids.length) return { stores: [], items: [], orders: [], phones };
   const [s, i, o] = await Promise.all([
     supabase.from('stores').select('id,name,kind,area,open_hour,close_hour,paused_until').in('id', ids).order('created_at'),
-    supabase.from('store_items').select('id,store_id,category,name,unit,description,emoji,sort_order,sold_out_until').in('store_id', ids).order('sort_order').order('created_at'),
+    supabase.from('store_items').select('id,store_id,category,name,unit,description,emoji,sort_order,sold_out_until,fixed_price_minor').in('store_id', ids).order('sort_order').order('created_at'),
     supabase.rpc('store_list_orders'),
   ]);
   if (s.error || i.error || o.error) return null;
@@ -432,7 +432,7 @@ function RejectSheet({ p, order, busy, onClose, onReject }: { p: Palette; order:
 }
 // ---------------------------------------------------------------- menu
 function MenuTab({ p, items, now, busy, onToggle }: { p: Palette; items: OItem[]; now: Date; busy: string | null; onToggle: (item: OItem, available: boolean) => void }) {
-  const asStoreItems: (StoreItem & { raw: OItem })[] = items.map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until, raw: i }));
+  const asStoreItems: (StoreItem & { raw: OItem })[] = items.map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until, fixedPriceMinor: i.fixed_price_minor, raw: i }));
   const groups = groupItems(asStoreItems) as { category: string; items: (StoreItem & { raw: OItem })[] }[];
   const outCount = asStoreItems.filter((i) => isSoldOut(i, now)).length;
   if (!items.length) return <View style={{ alignItems: 'center', gap: 8, paddingVertical: 50 }}><Text style={{ fontSize: 44 }}>🍽️</Text><Text style={{ color: p.text, fontSize: 16, fontWeight: '900' }}>القائمة فاضية</Text><Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'center' }}>الإدارة بتضيف أصناف المحل. تواصل معهم إذا بدك تعدّل القائمة.</Text></View>;
@@ -444,7 +444,7 @@ function MenuTab({ p, items, now, busy, onToggle }: { p: Palette; items: OItem[]
         {group.items.map((item, index) => { const out = isSoldOut(item, now);
           return <View key={item.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 11, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
             <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', opacity: out ? 0.45 : 1 }}><Text style={{ fontSize: 25 }}>{item.emoji}</Text></View>
-            <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: out ? p.muted : p.text, fontSize: 15, fontWeight: '800', textAlign: 'right' }}>{item.name}</Text><Text style={{ color: out ? p.danger : p.muted, fontSize: 12, fontWeight: out ? '800' : '400', textAlign: 'right' }}>{out ? 'خلص لليوم' : item.unit}</Text></View>
+            <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: out ? p.muted : p.text, fontSize: 15, fontWeight: '800', textAlign: 'right' }}>{item.name}</Text><Text style={{ color: out ? p.danger : p.muted, fontSize: 12, fontWeight: out ? '800' : '400', textAlign: 'right' }}>{out ? 'خلص لليوم' : item.fixedPriceMinor ? `${item.unit} · ${money.format(item.fixedPriceMinor)} ل.س` : item.unit}</Text></View>
             <Switch value={!out} disabled={busy === `item-${item.id}`} onValueChange={(next) => onToggle(item.raw, next)} accessibilityLabel={`${item.name}: ${out ? 'خالص' : 'متوفر'}`} trackColor={{ true: p.accent, false: p.border }} />
           </View>; })}
       </View>

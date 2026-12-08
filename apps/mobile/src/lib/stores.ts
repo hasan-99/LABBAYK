@@ -5,18 +5,19 @@ export type StoreKind = 'bazouriya' | 'roastery' | 'restaurant' | 'sweets' | 'gr
 export type StoreTone = 'lime' | 'dark' | 'mint' | 'sun';
 export type StoreIcon = 'storefront' | 'restaurant' | 'bakery_dining' | 'shopping_cart' | 'local_cafe' | 'icecream';
 
-export type StoreItem = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sortOrder: number; soldOutUntil: string | null };
+export type StoreItem = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sortOrder: number; soldOutUntil: string | null; fixedPriceMinor?: number | null };
 export type StoreOffer = { id: string; itemId: string; need: number; reward: string; emoji: string; endsAt: string | null };
 export type Store = { id: string; name: string; kind: StoreKind; area: string; openHour: number; closeHour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logoUri: string | null; pausedUntil: string | null; items: StoreItem[]; offers: StoreOffer[] };
 export type Cart = Record<string, number>; // item id -> total quantity, what offers count
 /** One thing the customer picked: «by amount» (SYP to spend) or «by weight» (grams), plus how many of that selection. The shop sets prices. */
-export type StoreMode = 'amount' | 'weight';
+export type StoreMode = 'amount' | 'weight' | 'fixed' | 'request';
 export type StoreLine = { id: string; itemId: string; mode: StoreMode; value: number; qty: number; customName?: string; customNote?: string };
 export const WEIGHT_PRESETS = [{ grams: 250, label: 'ربع كيلو' }, { grams: 500, label: 'نص كيلو' }, { grams: 1000, label: 'كيلو' }] as const;
 export const AMOUNT_PRESETS = [25000, 50000, 100000] as const;
 export const MAX_LINE_QTY = 50;
 export const MAX_WEIGHT_GRAMS = 50000;
 export const MAX_AMOUNT = 10000000;
+export const MAX_FIXED_PRICE = 1000000000;
 
 export const STORE_KINDS: { key: StoreKind; label: string; plural: string }[] = [
   { key: 'bazouriya', label: 'بزورية', plural: 'بزوريات' },
@@ -122,36 +123,41 @@ const plain = (n: number) => String(n);
 export const weightLabel = (grams: number) => grams >= 1000 ? `${plain(Math.round((grams / 1000) * 1000) / 1000)} كغ` : `${plain(grams)} غ`;
 /** «50,000 ل.س». */
 export const amountLabel = (amount: number) => `${plain(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ',')} ل.س`;
-export const lineValueLabel = (line: Pick<StoreLine, 'mode' | 'value'>) => line.mode === 'amount' ? amountLabel(line.value) : weightLabel(line.value);
+export const lineValueLabel = (line: Pick<StoreLine, 'mode' | 'value'>) => line.mode === 'weight' ? weightLabel(line.value) : line.mode === 'request' ? 'طلب خاص' : amountLabel(line.value);
 export const PRICE_BY_SHOP = 'السعر يحدده المحل بعد التجهيز';
 /** The size picked for a line, in words («نص كيلو» for 500 g) when it is one of the quick choices. */
 export const weightWords = (grams: number) => WEIGHT_PRESETS.find((p) => p.grams === grams)?.label ?? weightLabel(grams);
 export const qtyByItem = (lines: StoreLine[]): Cart => { const cart: Cart = {}; for (const line of lines) if (line.qty > 0 && !line.customName) cart[line.itemId] = (cart[line.itemId] ?? 0) + line.qty; return cart; };
 export const linesCount = (lines: StoreLine[]) => lines.reduce((total, line) => total + Math.max(0, line.qty), 0);
 /** Sum of the amounts the customer asked to spend. Weight lines are never priced here: the shop sets their price. */
-export const requestedAmount = (lines: StoreLine[]) => lines.reduce((total, line) => line.mode === 'amount' ? total + line.value * line.qty : total, 0);
+export const requestedAmount = (lines: StoreLine[]) => lines.reduce((total, line) => line.mode === 'amount' || line.mode === 'fixed' ? total + line.value * line.qty : total, 0);
 /** Adds a selection, merging with an identical one (same item, mode and value) by raising its quantity. Returns null when the selection is invalid. */
 export function addLine(lines: StoreLine[], itemId: string, mode: StoreMode, value: number, qty: number, id: string): StoreLine[] | null {
-  const cap = mode === 'amount' ? MAX_AMOUNT : MAX_WEIGHT_GRAMS;
+  const cap = mode === 'amount' ? MAX_AMOUNT : mode === 'weight' ? MAX_WEIGHT_GRAMS : MAX_FIXED_PRICE;
   if (!Number.isSafeInteger(value) || value <= 0 || value > cap || !Number.isSafeInteger(qty) || qty <= 0) return null;
   const same = lines.find((l) => l.itemId === itemId && l.mode === mode && l.value === value);
   if (same) return lines.map((l) => l === same ? { ...l, qty: Math.min(MAX_LINE_QTY, l.qty + qty) } : l);
   return [...lines, { id, itemId, mode, value, qty: Math.min(MAX_LINE_QTY, qty) }];
 }
 /** Adds an unlisted product. It stays in the store order but never affects catalog offers. */
-export function addCustomLine(lines: StoreLine[], name: string, note: string, mode: StoreMode, value: number, qty: number, id: string): StoreLine[] | null {
+export function addCustomLine(lines: StoreLine[], name: string, note: string, mode: Exclude<StoreMode, 'fixed'>, value: number, qty: number, id: string): StoreLine[] | null {
   const cleanName = name.trim().slice(0, 80);
   const cleanNote = note.trim().slice(0, 160);
-  const cap = mode === 'amount' ? MAX_AMOUNT : MAX_WEIGHT_GRAMS;
-  if (!cleanName || !Number.isSafeInteger(value) || value <= 0 || value > cap || !Number.isSafeInteger(qty) || qty <= 0 || qty > MAX_LINE_QTY) return null;
+  const cap = mode === 'amount' ? MAX_AMOUNT : mode === 'weight' ? MAX_WEIGHT_GRAMS : 1;
+  if (!cleanName || !Number.isSafeInteger(value) || value <= 0 || value > cap || !Number.isSafeInteger(qty) || qty <= 0 || qty > MAX_LINE_QTY || mode === 'request' && (value !== 1 || qty !== 1)) return null;
   return [...lines, { id, itemId: `custom:${id}`, customName: cleanName, ...(cleanNote ? { customNote: cleanNote } : {}), mode, value, qty }];
 }
 /** Changes a line's quantity by delta; at zero the line is removed. */
 export const changeLineQty = (lines: StoreLine[], lineId: string, delta: 1 | -1): StoreLine[] =>
   lines.flatMap((l) => l.id !== lineId ? [l] : l.qty + delta <= 0 ? [] : [{ ...l, qty: Math.min(MAX_LINE_QTY, l.qty + delta) }]);
+/** Adds an optional preparation note to a menu line, keeping it on that item in the order. */
+export const setLineNote = (lines: StoreLine[], lineId: string, note: string): StoreLine[] => {
+  const cleanNote = note.replace(/[\r\n]+/g, ' ').slice(0, 160);
+  return lines.map((line) => line.id !== lineId ? line : { ...line, customNote: cleanNote });
+};
 /** One order line as written in the request, so the store, the admin, the driver and the receipt all read the same words. */
 export const orderLineText = (name: string, line: Pick<StoreLine, 'mode' | 'value' | 'qty'>) =>
-  line.mode === 'amount' ? `${line.qty} × ${name} — بمبلغ ${amountLabel(line.value)}` : `${line.qty} × ${name} — بالوزن ${weightLabel(line.value)} (${PRICE_BY_SHOP})`;
+  line.mode === 'request' ? `طلب خاص: ${name}` : line.mode === 'amount' ? `${line.qty} × ${name} — بمبلغ ${amountLabel(line.value)}` : line.mode === 'weight' ? `${line.qty} × ${name} — بالوزن ${weightLabel(line.value)} (${PRICE_BY_SHOP})` : `${line.qty} × ${name} — ${amountLabel(line.value)} للوحدة (الإجمالي ${amountLabel(line.value * line.qty)})`;
 /** Lines written at the top of the order request: each selection, then each gift the person earned. */
 export function buildOrderBlock(store: Store, lines: StoreLine[], now: Date = new Date()): { text: string; count: number; gifts: StoreOffer[] } {
   const out: string[] = [];
@@ -160,7 +166,7 @@ export function buildOrderBlock(store: Store, lines: StoreLine[], now: Date = ne
     const item = itemOf(store, line.itemId);
     const name = line.customName ?? item?.name;
     if (name && line.qty > 0 && line.value > 0 && (!item || !isSoldOut(item, now))) {
-      out.push(`${orderLineText(name, line)}${line.customNote ? ` — ملاحظة: ${line.customNote}` : ''}`);
+      out.push(`${orderLineText(name, line)}${line.customNote ? ` — ${store.kind === 'restaurant' ? 'ملاحظة للمطعم' : 'ملاحظة'}: ${line.customNote}` : ''}`);
       kept.push(line);
     }
   }
@@ -180,7 +186,7 @@ export function filterStores(stores: Store[], kind: StoreKind | 'all', query: st
 }
 
 // ---------- Rows from the database ----------
-type ItemRow = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; sold_out_until?: string | null; created_at?: string };
+type ItemRow = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; sold_out_until?: string | null; fixed_price_minor?: number | null; created_at?: string };
 type OfferRow = { id: string; item_id: string; need: number; reward: string; emoji: string; ends_at: string | null; created_at?: string };
 export type StoreRow = { id: string; name: string; kind: string; area: string; open_hour: number; close_hour: number; tags: string[] | null; icon: string; tone: string; logo_path?: string | null; paused_until?: string | null; sort_order?: number; created_at?: string; store_items?: ItemRow[] | null; store_offers?: OfferRow[] | null };
 const KIND_KEYS = new Set<string>(STORE_KINDS.map((k) => k.key));
@@ -194,7 +200,7 @@ export function mapStoreRows(rows: StoreRow[], logoUrl: (path: string) => string
     icon: (ICON_KEYS.has(row.icon) ? row.icon : 'storefront') as StoreIcon,
     tone: (STORE_TONES as string[]).includes(row.tone) ? (row.tone as StoreTone) : 'lime',
     items: [...(row.store_items ?? [])].sort((a, b) => a.sort_order - b.sort_order || (a.created_at ?? '').localeCompare(b.created_at ?? ''))
-      .map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until ?? null })),
+      .map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until ?? null, fixedPriceMinor: i.fixed_price_minor ?? null })),
     offers: [...(row.store_offers ?? [])].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
       .map((o) => ({ id: o.id, itemId: o.item_id, need: o.need, reward: o.reward, emoji: o.emoji, endsAt: o.ends_at })),
   }));
