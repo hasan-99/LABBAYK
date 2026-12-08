@@ -8,6 +8,7 @@ import type { Database } from '@labbayk/shared/database.types';
 import { AppText as Text } from '@/components/AppText';
 import { useAppToast } from '@/components/Toast';
 import { supabase } from '@/lib/supabase';
+import { cacheKey, createRefreshScheduler, readMemory, readPersisted, writePersisted } from '@/lib/data-cache';
 import { useSupportContact, whatsappUrl } from '@/lib/support-contact';
 import { agoLabel, formatHour, groupItems, hoursLabel, isPaused, isSoldOut, kindLabel, ownerOrderGroup, parseAmount, pauseEndLabel, pauseUntil, type StoreItem, type StoreKind } from '@/lib/stores';
 
@@ -29,6 +30,11 @@ type OStore = { id: string; name: string; kind: StoreKind; area: string; open_ho
 type OItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; sold_out_until: string | null; fixed_price_minor: number | null };
 type OOrder = Database['public']['Functions']['store_list_orders']['Returns'][number];
 type Sheet = { kind: 'accept' | 'reject' | 'add'; order: OOrder } | null;
+type OwnerWorkspaceData = { stores: OStore[]; items: OItem[]; orders: OOrder[]; phones: Record<string, string | null> };
+
+const OWNER_DATA_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const OWNER_CACHE_WRITE_MS = 60 * 1000;
+const freshCacheEntry = <T,>(entry: { value: T; at: number } | null) => entry && Date.now() - entry.at <= OWNER_DATA_TTL_MS ? entry : null;
 
 const PREP_OPTIONS = [10, 20, 30, 45];
 const REJECT_REASONS = ['خلص صنف من الطلب', 'المحل مشغول هلأ', 'المحل رح يسكّر', 'ما بنقدر نجهّز هالطلب'];
@@ -80,7 +86,7 @@ function Chip({ p, label, on, onPress }: { p: Palette; label: string; on: boolea
     <Text style={{ color: on ? p.onAccent : p.text, fontSize: 14, fontWeight: '800' }}>{label}</Text></Pressable>;
 }
 
-async function loadAll(userId: string): Promise<{ stores: OStore[]; items: OItem[]; orders: OOrder[]; phones: Record<string, string | null> } | null> {
+async function loadAll(userId: string): Promise<OwnerWorkspaceData | null> {
   if (!supabase) return null;
   // Every visible store is readable by every signed-in user, so the owner's own stores are picked explicitly.
   let linked = await supabase.from('store_owners').select('store_id,phone').eq('user_id', userId);
@@ -101,10 +107,16 @@ async function loadAll(userId: string): Promise<{ stores: OStore[]; items: OItem
 export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSignOut }: { userId: string; email: string; theme: Theme; onToggleTheme: () => void; onSignOut: () => void }) {
   const p = palettes[theme];
   const toast = useAppToast();
-  const [ownerName, setOwnerName] = useState('');
-  const [profileLoaded, setProfileLoaded] = useState(false);
+  const workspaceKey = cacheKey(userId, 'store-owner-workspace');
+  const profileCacheKey = cacheKey(userId, 'store-owner-profile');
+  const initialWorkspace = freshCacheEntry(readMemory<OwnerWorkspaceData>(workspaceKey));
+  const initialProfile = freshCacheEntry(readMemory<string>(profileCacheKey));
+  const [ownerName, setOwnerName] = useState(initialProfile?.value ?? '');
+  const [profileLoaded, setProfileLoaded] = useState(!!initialProfile);
   const [tab, setTab] = useState<'orders' | 'menu' | 'history' | 'store'>('orders');
-  const [data, setData] = useState<{ stores: OStore[]; items: OItem[]; orders: OOrder[]; phones: Record<string, string | null> } | null>(null);
+  const [data, setData] = useState<OwnerWorkspaceData | null>(initialWorkspace?.value ?? null);
+  const [dataUpdatedAt, setDataUpdatedAt] = useState<number | null>(initialWorkspace?.at ?? null);
+  const [liveVerified, setLiveVerified] = useState(false);
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [storeId, setStoreId] = useState<string | null>(null);
@@ -112,36 +124,109 @@ export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSig
   const [busy, setBusy] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
   const seenNew = useRef<Set<string> | null>(null);
+  const refreshingRef = useRef(false);
+  const serverDataLoaded = useRef(false);
+  const lastCacheWriteAt = useRef(initialWorkspace?.at ?? 0);
+  const ownedStoreIds = useRef(new Set<string>());
+  ownedStoreIds.current = new Set(data?.stores.map((s) => s.id) ?? []);
 
   useEffect(() => {
     let active = true;
+    const cachedWorkspace = freshCacheEntry(readMemory<OwnerWorkspaceData>(workspaceKey));
+    serverDataLoaded.current = false;
+    refreshingRef.current = false;
+    lastCacheWriteAt.current = 0;
+    setData(cachedWorkspace?.value ?? null);
+    setDataUpdatedAt(cachedWorkspace?.at ?? null);
+    setLiveVerified(false);
+    setFailed(false);
+    if (cachedWorkspace) lastCacheWriteAt.current = cachedWorkspace.at;
+    void readPersisted<OwnerWorkspaceData>(workspaceKey, OWNER_DATA_TTL_MS).then((entry) => {
+      const cached = freshCacheEntry(entry);
+      if (!active || !cached || serverDataLoaded.current) return;
+      setData((current) => current ?? cached.value);
+      setDataUpdatedAt((current) => current ?? cached.at);
+      lastCacheWriteAt.current = cached.at;
+      seenNew.current ??= new Set(cached.value.orders.filter((order) => ownerOrderGroup({ orderId: order.order_id, storeStatus: order.store_status, status: order.status }) === 'new').map((order) => order.order_id));
+    });
+    return () => { active = false; };
+  }, [workspaceKey]);
+
+  useEffect(() => {
+    let active = true;
+    const cachedProfile = freshCacheEntry(readMemory<string>(profileCacheKey));
+    setOwnerName(cachedProfile?.value ?? '');
+    setProfileLoaded(!!cachedProfile);
+    void readPersisted<string>(profileCacheKey, OWNER_DATA_TTL_MS).then((entry) => {
+      const cached = freshCacheEntry(entry);
+      if (!active || !cached) return;
+      setOwnerName((current) => current || cached.value);
+      setProfileLoaded(true);
+    });
     void supabase?.from('profiles').select('display_name').eq('id', userId).maybeSingle().then(({ data, error }) => {
       if (!active) return;
       if (error) toast('ما قدرنا نحمّل اسم صاحب المحل. اسحب لتحديث الصفحة.');
-      else setOwnerName(data?.display_name?.trim() ?? '');
+      else {
+        const name = data?.display_name?.trim() ?? '';
+        setOwnerName(name);
+        writePersisted(profileCacheKey, name);
+      }
       setProfileLoaded(true);
     });
     return () => { active = false; };
-  }, [toast, userId]);
+  }, [profileCacheKey, toast, userId]);
 
   const refresh = useCallback(async () => {
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
     // Fallback for databases without pg_cron: this also makes the unanswered-order reminders go out.
     void supabase?.rpc('nag_unanswered_store_orders').then(() => undefined, () => undefined);
-    const next = await loadAll(userId);
-    if (!next) { setFailed(true); return; }
-    setFailed(false); setData(next); setNow(new Date());
-    // A toast for every order that arrived since the last look (not for the ones that were already there).
-    const fresh = next.orders.filter((order) => ownerOrderGroup({ orderId: order.order_id, storeStatus: order.store_status, status: order.status }) === 'new').map((order) => order.order_id);
-    const known = seenNew.current;
-    if (known) { const added = fresh.filter((id) => !known.has(id)); if (added.length) toast(added.length === 1 ? '🔔 وصلك طلب جديد' : `🔔 وصلك ${added.length} طلبات جديدة`); }
-    seenNew.current = new Set(fresh);
-  }, [toast, userId]);
+    try {
+      const next = await loadAll(userId);
+      if (!next) { setFailed(true); setLiveVerified(false); return; }
+      const at = Date.now();
+      serverDataLoaded.current = true;
+      setFailed(false); setData(next); setDataUpdatedAt(at); setLiveVerified(true); setNow(new Date(at));
+      if (at - lastCacheWriteAt.current >= OWNER_CACHE_WRITE_MS) {
+        writePersisted(workspaceKey, next);
+        lastCacheWriteAt.current = at;
+      }
+      // A toast for a new order only counts after the latest server response.
+      const fresh = next.orders.filter((order) => ownerOrderGroup({ orderId: order.order_id, storeStatus: order.store_status, status: order.status }) === 'new').map((order) => order.order_id);
+      const known = seenNew.current;
+      if (known) { const added = fresh.filter((id) => !known.has(id)); if (added.length) toast(added.length === 1 ? '🔔 وصلك طلب جديد' : `🔔 وصلك ${added.length} طلبات جديدة`); }
+      seenNew.current = new Set(fresh);
+    } catch {
+      setFailed(true); setLiveVerified(false);
+    } finally {
+      refreshingRef.current = false;
+    }
+  }, [toast, userId, workspaceKey]);
   useEffect(() => { void Promise.resolve().then(refresh); }, [refresh]);
   useEffect(() => {
     const timer = setInterval(() => { if (AppState.currentState === 'active') void refresh(); }, 15000);
     const sub = AppState.addEventListener('change', (state) => { if (state === 'active') void refresh(); });
     return () => { clearInterval(timer); sub.remove(); };
   }, [refresh]);
+  useEffect(() => {
+    if (!supabase) return;
+    const scheduler = createRefreshScheduler(refresh, 400);
+    const belongsToOwner = (payload: { new: unknown; old: unknown }, key: 'id' | 'store_id') => {
+      const current = payload.new as Record<string, unknown>;
+      const previous = payload.old as Record<string, unknown>;
+      const id = current?.[key] ?? previous?.[key];
+      return typeof id === 'string' && ownedStoreIds.current.has(id);
+    };
+    const channel = supabase.channel(`store-owner-catalog-${userId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'stores' }, (payload) => {
+        if (belongsToOwner(payload, 'id')) scheduler.schedule();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'store_items' }, (payload) => {
+        if (belongsToOwner(payload, 'store_id')) scheduler.schedule();
+      })
+      .subscribe();
+    return () => { scheduler.cancel(); void supabase?.removeChannel(channel); };
+  }, [refresh, userId]);
 
   const store = useMemo(() => data?.stores.find((s) => s.id === storeId) ?? data?.stores[0] ?? null, [data, storeId]);
   const ownerPhone = store ? data?.phones[store.id] ?? '' : '';
@@ -152,27 +237,29 @@ export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSig
   const activeTab = ownerDetailsReady ? tab : 'store';
   const orders = useMemo(() => (data?.orders ?? []).filter((o) => !store || o.store_id === store.id), [data, store]);
   const items = useMemo(() => (data?.items ?? []).filter((i) => !store || i.store_id === store.id), [data, store]);
-  const newCount = orders.filter((o) => ownerOrderGroup({ orderId: o.order_id, storeStatus: o.store_status, status: o.status }) === 'new').length;
+  const canWrite = liveVerified;
+  const newCount = canWrite ? orders.filter((o) => ownerOrderGroup({ orderId: o.order_id, storeStatus: o.store_status, status: o.status }) === 'new').length : 0;
   const pausedNow = store ? isPaused({ pausedUntil: store.paused_until }, now) : false;
   // While an order waits for an answer the phone keeps vibrating (the push ring covers the background).
   useEffect(() => {
-    if (!newCount || Platform.OS === 'web') return;
+    if (!canWrite || !newCount || Platform.OS === 'web') return;
     const start = () => Vibration.vibrate([0, 800, 500, 800, 1800], true);
     if (AppState.currentState === 'active') start();
     // In the background the push ring takes over; the phone must not keep buzzing in a pocket.
     const sub = AppState.addEventListener('change', (state) => { if (state === 'active') start(); else Vibration.cancel(); });
     return () => { sub.remove(); Vibration.cancel(); };
-  }, [newCount]);
+  }, [canWrite, newCount]);
   // A sheet for an order that moved on meanwhile (answered elsewhere, cancelled by the customer) is not shown any more.
   const liveSheet = useMemo<Sheet>(() => {
-    if (!sheet || !data) return sheet;
+    if (!sheet || !data || !canWrite) return null;
     const current = data.orders.find((o) => o.order_id === sheet.order.order_id);
     if (!current) return sheet;
     const group = ownerOrderGroup({ orderId: current.order_id, storeStatus: current.store_status, status: current.status });
     return (sheet.kind === 'add' ? group === 'preparing' || group === 'ready' : group === 'new') ? sheet : null;
-  }, [data, sheet]);
+  }, [canWrite, data, sheet]);
 
   const run = async (key: string, action: () => PromiseLike<{ error: { message: string } | null }>, okMessage?: string) => {
+    if (!canWrite) { toast('ما في اتصال مؤكد. حدّث الصفحة قبل تنفيذ التغيير.'); return false; }
     if (busy) return false;
     setBusy(key);
     const { error } = await action();
@@ -206,20 +293,21 @@ export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSig
   } else {
     body = <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void refresh().finally(() => setRefreshing(false)); }} tintColor={p.accent} />} contentContainerStyle={{ ...rtl, paddingHorizontal: 18, paddingBottom: 24, gap: 12 }}>
       {data.stores.length > 1 ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, flexDirection: 'row' }}>{data.stores.map((s) => <Chip key={s.id} p={p} label={s.name} on={s.id === store.id} onPress={() => setStoreId(s.id)} />)}</ScrollView> : null}
+      <View style={{ padding: 10, borderRadius: 14, backgroundColor: canWrite ? p.raised : p.goldBg }}><Text style={{ color: canWrite ? p.muted : p.goldFg, fontSize: 12, textAlign: 'right' }}>{canWrite ? `آخر تحديث: ${dataUpdatedAt ? new Date(dataUpdatedAt).toLocaleTimeString('ar', { hour: 'numeric', minute: '2-digit' }) : 'الآن'}` : `${failed ? 'الاتصال غير متاح' : 'عم نتحقق من الاتصال'} · عم نعرض آخر بيانات محفوظة${dataUpdatedAt ? ` من ${new Date(dataUpdatedAt).toLocaleTimeString('ar', { hour: 'numeric', minute: '2-digit' })}` : ''}. الإجراءات متوقفة لحد ما نتأكد من السيرفر.`}</Text></View>
       {activeTab === 'orders' && newCount ? <View accessibilityRole="alert" style={{ padding: 12, borderRadius: 16, backgroundColor: p.accent }}><Text style={{ color: p.onAccent, fontSize: 14.5, fontWeight: '900', textAlign: 'center' }}>🔔 {newCount === 1 ? 'في طلب بانتظار ردّك' : `في ${newCount} طلبات بانتظار ردّك`}</Text></View> : null}
-      {failed ? <View style={{ padding: 10, borderRadius: 14, backgroundColor: p.goldBg }}><Text style={{ color: p.goldFg, fontSize: 12.5, textAlign: 'right' }}>ما في اتصال: عم نعرض آخر نسخة، وفيك تسحب لتحديثها.</Text></View> : null}
-      {activeTab === 'orders' ? <OrdersTab p={p} orders={orders} now={now} busy={busy} paused={pausedNow} onSheet={setSheet}
+      {activeTab === 'orders' ? <OrdersTab p={p} orders={orders} now={now} busy={busy} paused={pausedNow} canWrite={canWrite} onSheet={setSheet}
         onReady={async (order) => { if (await ask('الطلب جاهز؟', `رح نبلّغ السائق والزبون إنو طلب #${order.order_id.slice(0, 6)} جاهز للاستلام.`, 'جاهز')) void run(`ready-${order.order_id}`, () => supabase!.rpc('store_mark_order_ready', { p_order_id: order.order_id }), 'الطلب جاهز وبلّغنا السائق والزبون'); }}
         />
-        : activeTab === 'history' ? <HistoryTab p={p} />
-        : activeTab === 'menu' ? <MenuTab p={p} items={items} now={now} busy={busy} onToggle={(item, available) => void run(`item-${item.id}`, () => supabase!.rpc('store_set_item_available', { p_item_id: item.id, p_available: available }), available ? `${item.name} رجع متوفر` : `${item.name} خلص لليوم`)} />
-          : <StoreTab p={p} store={store} now={now} busy={busy} paused={pausedNow} ownerName={ownerName} email={email} profileComplete={ownerDetailsReady} phone={ownerPhone} profileLoaded={profileLoaded} onSignOut={onSignOut}
+        : activeTab === 'history' ? <HistoryTab p={p} userId={userId} />
+        : activeTab === 'menu' ? <MenuTab p={p} items={items} now={now} busy={busy} canWrite={canWrite} onToggle={(item, available) => void run(`item-${item.id}`, () => supabase!.rpc('store_set_item_available', { p_item_id: item.id, p_available: available }), available ? `${item.name} رجع متوفر` : `${item.name} خلص لليوم`)} />
+          : <StoreTab p={p} store={store} now={now} busy={busy} canWrite={canWrite} paused={pausedNow} ownerName={ownerName} email={email} profileComplete={ownerDetailsReady} phone={ownerPhone} profileLoaded={profileLoaded} onSignOut={onSignOut}
             onSaveDetails={async (nameValue, phoneValue) => {
               const name = nameValue.trim();
               if (name !== ownerName.trim()) {
                 const saved = await run('owner-name', () => supabase!.from('profiles').update({ display_name: name }).eq('id', userId));
                 if (!saved) return false;
                 setOwnerName(name);
+                writePersisted(profileCacheKey, name);
               }
               if (phoneValue !== ownerPhone) {
                 const saved = await run('phone', () => supabase!.rpc('store_set_owner_phone', { p_store_id: store.id, p_phone: phoneValue }));
@@ -264,31 +352,41 @@ function dayTitle(iso: string, now: Date) {
 }
 type HistoryRow = Pick<OOrder, 'order_id' | 'store_status' | 'status' | 'created_at' | 'request_text' | 'price_minor'>;
 const isSale = (o: HistoryRow) => (o.store_status === 'picked' || ['purchased', 'delivering', 'delivered', 'settled'].includes(o.status)) && o.store_status !== 'rejected' && o.price_minor !== null;
-function HistoryTab({ p }: { p: Palette }) {
+function HistoryTab({ p, userId }: { p: Palette; userId: string }) {
+  const historyCacheKey = cacheKey(userId, 'store-owner-history');
   const [rows, setRows] = useState<OOrder[]>([]);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [more, setMore] = useState(false);
   const [failed, setFailed] = useState(false);
+  const serverRowsLoaded = useRef(false);
   const load = useCallback(async (before: string | null) => {
     if (!supabase) return;
     setLoading(true); setFailed(false);
     const { data, error } = await supabase.rpc('store_order_history', { p_before: before, p_limit: 60 });
     setLoading(false);
     if (error || !data) { setFailed(true); return; }
-    setRows((prev) => before ? [...prev, ...data] : data);
+    if (before) setRows((prev) => [...prev, ...data]);
+    else {
+      serverRowsLoaded.current = true;
+      setRows(data);
+      setUpdatedAt(Date.now());
+      writePersisted(historyCacheKey, data);
+    }
     setMore(data.length >= 60);
-  }, []);
+  }, [historyCacheKey]);
   useEffect(() => {
-    if (!supabase) return;
     let alive = true;
-    void supabase.rpc('store_order_history', { p_before: null, p_limit: 60 }).then(({ data, error }) => {
-      if (!alive) return;
-      setLoading(false);
-      if (error || !data) { setFailed(true); return; }
-      setRows(data); setMore(data.length >= 60);
+    serverRowsLoaded.current = false;
+    setRows([]); setUpdatedAt(null); setLoading(true); setFailed(false);
+    void readPersisted<OOrder[]>(historyCacheKey, OWNER_DATA_TTL_MS).then((entry) => {
+      const cached = freshCacheEntry(entry);
+      if (!alive || !cached || serverRowsLoaded.current) return;
+      setRows(cached.value); setUpdatedAt(cached.at); setMore(cached.value.length >= 60);
     });
+    void load(null);
     return () => { alive = false; };
-  }, []);
+  }, [historyCacheKey, load]);
   const now = new Date();
   const todayRows = rows.filter((o) => dayKey(o.created_at) === dayKey(now.toISOString()));
   const weekRows = rows.filter((o) => Date.parse(o.created_at) > now.getTime() - 7 * 86400000);
@@ -302,6 +400,7 @@ function HistoryTab({ p }: { p: Palette }) {
     <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{count(list)} طلب مكتمل للمحل</Text>
   </View>;
   return <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 30 }}>
+    {updatedAt ? <Text style={{ color: p.muted, fontSize: 11.5, textAlign: 'right' }}>{serverRowsLoaded.current ? 'آخر تحديث للسجل' : 'سجل محفوظ'} · {new Date(updatedAt).toLocaleTimeString('ar', { hour: 'numeric', minute: '2-digit' })}</Text> : null}
     <View style={{ flexDirection: 'row', gap: 10 }}>{tile('اليوم', todayRows)}{tile('آخر 7 أيام', weekRows)}</View>
     {failed ? <Pressable onPress={() => void load(null)} accessibilityRole="button" style={{ padding: 14, borderRadius: 16, backgroundColor: p.surface, borderWidth: 1, borderColor: p.border }}><Text style={{ color: p.text, textAlign: 'center', fontWeight: '800' }}>ما قدرنا نحمّل السجل. اضغط لإعادة المحاولة</Text></Pressable> : null}
     {!loading && !failed && !rows.length ? <Text style={{ color: p.muted, fontSize: 14, textAlign: 'center', marginTop: 10 }}>ما في طلبات منتهية لسا. بتظهر هون بعد ما تخلص.</Text> : null}
@@ -331,7 +430,7 @@ function HistoryTab({ p }: { p: Palette }) {
 }
 
 // ---------------------------------------------------------------- orders
-function OrdersTab({ p, orders, now, busy, paused, onSheet, onReady }: { p: Palette; orders: OOrder[]; now: Date; busy: string | null; paused: boolean; onSheet: (s: Sheet) => void; onReady: (o: OOrder) => void }) {
+function OrdersTab({ p, orders, now, busy, paused, canWrite, onSheet, onReady }: { p: Palette; orders: OOrder[]; now: Date; busy: string | null; paused: boolean; canWrite: boolean; onSheet: (s: Sheet) => void; onReady: (o: OOrder) => void }) {
   const groupOf = (o: OOrder) => ownerOrderGroup({ orderId: o.order_id, storeStatus: o.store_status, status: o.status });
   // Finished, cancelled and picked-up orders live in the history tab; this tab is only what still needs the shop.
   const openOrders = orders.filter((o) => groupOf(o) !== 'done');
@@ -344,12 +443,12 @@ function OrdersTab({ p, orders, now, busy, paused, onSheet, onReady }: { p: Pale
     if (!list.length) return null;
     return <View key={section.key} style={{ gap: 10 }}>
       <Text style={{ color: p.muted, fontSize: 13, fontWeight: '900', textAlign: 'right', marginTop: 6 }}>{section.title} · {list.length}</Text>
-      {list.map((order) => <OrderCard key={order.order_id} p={p} order={order} group={section.key} now={now} busy={busy} onSheet={onSheet} onReady={onReady} />)}
+      {list.map((order) => <OrderCard key={order.order_id} p={p} order={order} group={section.key} now={now} busy={busy} canWrite={canWrite} onSheet={onSheet} onReady={onReady} />)}
     </View>;
   })}</>;
 }
 
-function OrderCard({ p, order, group, now, busy, onSheet, onReady }: { p: Palette; order: OOrder; group: 'new' | 'preparing' | 'ready' | 'done'; now: Date; busy: string | null; onSheet: (s: Sheet) => void; onReady: (o: OOrder) => void }) {
+function OrderCard({ p, order, group, now, busy, canWrite, onSheet, onReady }: { p: Palette; order: OOrder; group: 'new' | 'preparing' | 'ready' | 'done'; now: Date; busy: string | null; canWrite: boolean; onSheet: (s: Sheet) => void; onReady: (o: OOrder) => void }) {
   const num = `#${order.order_id.slice(0, 6)}`;
   const cancelled = order.status === 'cancelled'; const rejected = order.store_status === 'rejected';
   const lines = order.request_text.replace(/^الشراء من: .*\n/, '').replace(/ \(السعر يحدده المحل بعد التجهيز\)/g, '').trim();
@@ -382,11 +481,11 @@ function OrderCard({ p, order, group, now, busy, onSheet, onReady }: { p: Palett
       {order.driver_phone ? <Pressable onPress={() => void Linking.openURL(`tel:${order.driver_phone}`)} accessibilityRole="button" accessibilityLabel={`اتصال بالسائق ${order.driver_name}`} style={{ width: 46, height: 46, borderRadius: 16, backgroundColor: p.accent, alignItems: 'center', justifyContent: 'center' }}><Sym name="call" size={22} color={p.onAccent} /></Pressable> : null}
     </View> : group !== 'done' && group !== 'new' ? <Text style={{ color: p.muted, fontSize: 12.5, textAlign: 'right' }}>لسا ما انحدد سائق. رح تشوف اسمه ورقمه هون أول ما يقبل.</Text> : null}
     {group === 'new' ? <View style={{ flexDirection: 'row', gap: 10 }}>
-      <Btn p={p} flex label="قبول" onPress={() => onSheet({ kind: 'accept', order })} />
-      <Btn p={p} flex tone="danger" label="رفض" onPress={() => onSheet({ kind: 'reject', order })} />
+      <Btn p={p} flex label="قبول" disabled={!canWrite} onPress={() => onSheet({ kind: 'accept', order })} />
+      <Btn p={p} flex tone="danger" label="رفض" disabled={!canWrite} onPress={() => onSheet({ kind: 'reject', order })} />
     </View> : null}
-    {group === 'preparing' || group === 'ready' ? <Btn p={p} tone="quiet" label="➕ إضافة شي للطلب" onPress={() => onSheet({ kind: 'add', order })} /> : null}
-    {group === 'preparing' ? <Btn p={p} label="الطلب جاهز" busy={busy === `ready-${order.order_id}`} onPress={() => onReady(order)} /> : null}
+    {group === 'preparing' || group === 'ready' ? <Btn p={p} tone="quiet" label="➕ إضافة شي للطلب" disabled={!canWrite} onPress={() => onSheet({ kind: 'add', order })} /> : null}
+    {group === 'preparing' ? <Btn p={p} label="الطلب جاهز" disabled={!canWrite} busy={busy === `ready-${order.order_id}`} onPress={() => onReady(order)} /> : null}
     </>}
   </View>;
 }
@@ -431,7 +530,7 @@ function RejectSheet({ p, order, busy, onClose, onReject }: { p: Palette; order:
   </Sheet_>;
 }
 // ---------------------------------------------------------------- menu
-function MenuTab({ p, items, now, busy, onToggle }: { p: Palette; items: OItem[]; now: Date; busy: string | null; onToggle: (item: OItem, available: boolean) => void }) {
+function MenuTab({ p, items, now, busy, canWrite, onToggle }: { p: Palette; items: OItem[]; now: Date; busy: string | null; canWrite: boolean; onToggle: (item: OItem, available: boolean) => void }) {
   const asStoreItems: (StoreItem & { raw: OItem })[] = items.map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until, fixedPriceMinor: i.fixed_price_minor, raw: i }));
   const groups = groupItems(asStoreItems) as { category: string; items: (StoreItem & { raw: OItem })[] }[];
   const outCount = asStoreItems.filter((i) => isSoldOut(i, now)).length;
@@ -445,7 +544,7 @@ function MenuTab({ p, items, now, busy, onToggle }: { p: Palette; items: OItem[]
           return <View key={item.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 11, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
             <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', opacity: out ? 0.45 : 1 }}><Text style={{ fontSize: 25 }}>{item.emoji}</Text></View>
             <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: out ? p.muted : p.text, fontSize: 15, fontWeight: '800', textAlign: 'right' }}>{item.name}</Text><Text style={{ color: out ? p.danger : p.muted, fontSize: 12, fontWeight: out ? '800' : '400', textAlign: 'right' }}>{out ? 'خلص لليوم' : item.fixedPriceMinor ? `${item.unit} · ${money.format(item.fixedPriceMinor)} ل.س` : item.unit}</Text></View>
-            <Switch value={!out} disabled={busy === `item-${item.id}`} onValueChange={(next) => onToggle(item.raw, next)} accessibilityLabel={`${item.name}: ${out ? 'خالص' : 'متوفر'}`} trackColor={{ true: p.accent, false: p.border }} />
+            <Switch value={!out} disabled={!canWrite || busy === `item-${item.id}`} onValueChange={(next) => onToggle(item.raw, next)} accessibilityLabel={`${item.name}: ${out ? 'خالص' : 'متوفر'}`} trackColor={{ true: p.accent, false: p.border }} />
           </View>; })}
       </View>
     </View>)}
@@ -453,7 +552,7 @@ function MenuTab({ p, items, now, busy, onToggle }: { p: Palette; items: OItem[]
 }
 
 // ---------------------------------------------------------------- the store
-function StoreTab({ p, store, now, busy, paused, ownerName, email, profileComplete, phone, profileLoaded, onSaveDetails, onPause, onResume, onSignOut }: { p: Palette; store: OStore; now: Date; busy: string | null; paused: boolean; ownerName: string; email: string; profileComplete: boolean; phone: string; profileLoaded: boolean; onSaveDetails: (name: string, phone: string) => PromiseLike<boolean>; onPause: (kind: 'hour' | 'tomorrow') => void; onResume: () => void; onSignOut: () => void }) {
+function StoreTab({ p, store, now, busy, canWrite, paused, ownerName, email, profileComplete, phone, profileLoaded, onSaveDetails, onPause, onResume, onSignOut }: { p: Palette; store: OStore; now: Date; busy: string | null; canWrite: boolean; paused: boolean; ownerName: string; email: string; profileComplete: boolean; phone: string; profileLoaded: boolean; onSaveDetails: (name: string, phone: string) => PromiseLike<boolean>; onPause: (kind: 'hour' | 'tomorrow') => void; onResume: () => void; onSignOut: () => void }) {
   const [editingDetails, setEditingDetails] = useState(false);
   const [nameText, setNameText] = useState(ownerName);
   const [phoneText, setPhoneText] = useState(phone);
@@ -466,8 +565,8 @@ function StoreTab({ p, store, now, busy, paused, ownerName, email, profileComple
     <View style={{ backgroundColor: paused ? p.goldBg : p.surface, borderRadius: 22, borderWidth: 1, borderColor: paused ? p.goldFg : p.border, padding: 16, gap: 12 }}>
       <Text style={{ color: !profileComplete ? p.goldFg : paused ? p.goldFg : p.text, fontSize: 17, fontWeight: '900', textAlign: 'right' }}>{!profileComplete ? '⚠️ كمّل بيانات صاحب المحل لبدء استقبال الطلبات' : paused ? `⏸️ استقبال الطلبات موقّف ${pauseEndLabel(store.paused_until, now)}` : '🟢 عم نستقبل طلبات'}</Text>
       <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{!profileComplete ? 'الاسم والبريد الإلكتروني ورقم الهاتف مطلوبة. بعد حفظها بيقدر المحل يستقبل الطلبات.' : paused ? 'الزباين بيشوفوا المحل «معلّق» وما بيقدروا يطلبوا. الطلبات اللي وصلت قبل بتضل معك.' : 'إذا المحل مزدحم أو بدك ترتاح، وقّف الطلبات. بيظهر معلّق عند الزباين فوراً.'}</Text>
-      {!profileComplete ? null : paused ? <Btn p={p} label="رجّع استقبال الطلبات" busy={busy === 'pause'} onPress={onResume} />
-        : <View style={{ flexDirection: 'row', gap: 10 }}><Btn p={p} flex tone="quiet" label="وقّف ساعة" busy={busy === 'pause'} onPress={() => void confirmPause('hour')} /><Btn p={p} flex tone="quiet" label="وقّف لبكرا الصبح" busy={busy === 'pause'} onPress={() => void confirmPause('tomorrow')} /></View>}
+      {!profileComplete ? null : paused ? <Btn p={p} label="رجّع استقبال الطلبات" disabled={!canWrite} busy={busy === 'pause'} onPress={onResume} />
+        : <View style={{ flexDirection: 'row', gap: 10 }}><Btn p={p} flex tone="quiet" label="وقّف ساعة" disabled={!canWrite} busy={busy === 'pause'} onPress={() => void confirmPause('hour')} /><Btn p={p} flex tone="quiet" label="وقّف لبكرا الصبح" disabled={!canWrite} busy={busy === 'pause'} onPress={() => void confirmPause('tomorrow')} /></View>}
     </View>
     <View style={{ backgroundColor: p.surface, borderRadius: 22, borderWidth: 1, borderColor: p.border, paddingHorizontal: 16 }}>
       {[['🏪', 'المحل', `${store.name} · ${kindLabel(store.kind)}`], ['📍', 'الموقع', store.area], ['🕐', 'ساعات العمل', hoursLabel({ openHour: store.open_hour, closeHour: store.close_hour }) + (store.open_hour === store.close_hour ? '' : ` (${formatHour(store.open_hour)} → ${formatHour(store.close_hour)})`)]].map(([icon, title, text], index) => <View key={title} style={{ ...rtl, flexDirection: 'row', gap: 12, paddingVertical: 13, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
@@ -478,7 +577,7 @@ function StoreTab({ p, store, now, busy, paused, ownerName, email, profileComple
     <View style={{ backgroundColor: p.surface, borderRadius: 20, borderWidth: 1, borderColor: profileComplete ? p.border : p.goldFg, padding: 14, gap: 10 }}>
       <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         <View style={{ flex: 1, gap: 3 }}><Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>بيانات صاحب المحل</Text>{!profileComplete ? <Text style={{ color: p.goldFg, fontSize: 11.5, textAlign: 'right' }}>الاسم والإيميل والجوال مطلوبين لاستقبال الطلبات</Text> : null}</View>
-        <Pressable disabled={!profileLoaded} onPress={() => setEditingDetails(true)} accessibilityRole="button" accessibilityLabel="تعديل بيانات صاحب المحل" style={{ minHeight: 38, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: p.accent, alignItems: 'center', justifyContent: 'center', opacity: profileLoaded ? 1 : 0.5 }}><Text style={{ color: p.accent, fontSize: 13, fontWeight: '900' }}>تعديل ✎</Text></Pressable>
+        <Pressable disabled={!profileLoaded || !canWrite} onPress={() => setEditingDetails(true)} accessibilityRole="button" accessibilityLabel="تعديل بيانات صاحب المحل" style={{ minHeight: 38, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: p.accent, alignItems: 'center', justifyContent: 'center', opacity: profileLoaded && canWrite ? 1 : 0.5 }}><Text style={{ color: p.accent, fontSize: 13, fontWeight: '900' }}>تعديل ✎</Text></Pressable>
       </View>
       <View style={{ gap: 8 }}>
         {[[ 'الاسم', ownerName || 'غير مضاف' ], [ 'الإيميل', email || 'غير مضاف' ], [ 'رقم الجوال', phone || 'غير مضاف' ]].map(([label, value], index) => <View key={label} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: index ? 8 : 2, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
