@@ -5,13 +5,13 @@ import { useNetworkState } from 'expo-network';
 import { AppText as Text } from '@/components/AppText';
 import { useAppToast } from '@/components/Toast';
 import { FEEDBACK_MAX, feedbackErrorText, newClientKey, validateFeedback, type FeedbackCategory } from '@/lib/app-growth';
-import { copyStoreLink, openStoreListing, shareApp, submitAppFeedback } from '@/lib/app-growth-device';
+import { copyStoreLink, shareApp, submitAppFeedback } from '@/lib/app-growth-device';
 import { SUPPORT_EMAIL } from '@/lib/legal-contact';
 import { useSupportContact, whatsappUrl } from '@/lib/support-contact';
 import { supabase } from '@/lib/supabase';
 import { requestRoleRefresh } from '@/lib/role-refresh';
 
-// «التطبيق» card in every account screen: how-to guide, rate, share, and feedback.
+// «التطبيق» card in every account screen: how-to guide, share, and feedback.
 // direction: 'rtl' keeps the rows right-to-left even before Android's forced RTL applies.
 
 type Palette = { surface: string; raised: string; border: string; text: string; muted: string; accent: string; field: string; danger: string; dangerBg: string; overlay: string; sheet: string };
@@ -40,13 +40,6 @@ export function AppExtrasSection({ theme, role, onShowGuide }: { theme: 'dark' |
   const [sharing, setSharing] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
 
-  const rate = async () => {
-    const opened = await openStoreListing();
-    if (!opened) {
-      showToast('ما قدرنا نفتح صفحة التطبيق على Google Play. فيك تبعتلنا رأيك مباشرة من هون.', 'warning');
-      setFeedbackOpen(true);
-    }
-  };
   const share = async () => {
     if (sharing) return;
     setSharing(true);
@@ -71,9 +64,8 @@ export function AppExtrasSection({ theme, role, onShowGuide }: { theme: 'dark' |
 
   return <View style={{ direction: 'rtl', marginTop: 14, padding: 15, borderRadius: 18, backgroundColor: p.surface, borderWidth: 1, borderColor: p.border }}>
     <Text style={{ color: p.text, fontSize: 16, fontWeight: '800', marginBottom: 4 }}>التطبيق</Text>
-    <Text style={{ color: p.muted, fontSize: 12, marginBottom: 9 }}>شرح الاستخدام، رأيك فينا، ومشاركة لَبّيك.</Text>
+    <Text style={{ color: p.muted, fontSize: 12, marginBottom: 9 }}>شرح الاستخدام ومشاركة لَبّيك.</Text>
     {onShowGuide ? row('guide', 'كيفية استخدام التطبيق', role === 'driver' ? 'شرح سريع لاستلام الطلبات وتوصيلها' : 'شرح سريع لطلب احتياجاتك ومتابعتها', { ios: 'questionmark.circle.fill', android: 'help' }, onShowGuide) : null}
-    {row('rate', 'قيّم التطبيق', 'شاركنا رأيك على Google Play', { ios: 'star.fill', android: 'star' }, () => void rate())}
     {row('share', 'شارك التطبيق', 'ابعت لَبّيك لأهلك ورفقاتك', { ios: 'square.and.arrow.up', android: 'share' }, () => void share(),
       <Pressable onPress={() => void copy()} hitSlop={6} accessibilityRole="button" accessibilityLabel="نسخ رابط التطبيق" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 36, paddingHorizontal: 10, borderRadius: 11, borderWidth: 1, borderColor: p.border, backgroundColor: pressed ? p.raised : 'transparent' })}>
         <Sym ios="doc.on.doc" android="content_copy" size={14} color={p.muted} /><Text style={{ color: p.muted, fontSize: 11.5, fontWeight: '800' }}>نسخ الرابط</Text>
