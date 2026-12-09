@@ -4006,7 +4006,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   };
   const pickOrderImages = async () => {
     if (sending) return;
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 3 - orderImages.length, quality: 0.65, exif: false });
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 3 - orderImages.length, quality: 0.65, exif: false, legacy: Platform.OS === 'android' });
     if (result.canceled) return;
     const assets = await Promise.all(result.assets.map(async (picked) => {
       const shrunk = await shrinkPhoto(picked, 1600, 0.7);
