@@ -71,7 +71,7 @@ export const hoursLabel = (store: Pick<Store, 'openHour' | 'closeHour'>) => stor
 export const isPaused = (store: Pick<Store, 'pausedUntil'>, now: Date = new Date()) => !!store.pausedUntil && Date.parse(store.pausedUntil) > now.getTime();
 /** Orders can be placed: inside opening hours and not paused by the owner. */
 export const acceptsOrders = (store: Pick<Store, 'openHour' | 'closeHour' | 'pausedUntil'>, now: Date = new Date()) => isOpenNow(store, now) && !isPaused(store, now);
-/** Marked «خلص لليوم» by the owner (resets at 5 am Damascus time, set by the server). */
+/** Hidden by the owner until they turn availability back on. */
 export const isSoldOut = (item: Pick<StoreItem, 'soldOutUntil'>, now: Date = new Date()) => !!item.soldOutUntil && Date.parse(item.soldOutUntil) > now.getTime();
 /** When a pause ends, as words: «بعد ساعة» is not exact, so say the clock time in Damascus. */
 export function pauseEndLabel(until: string | null, now: Date = new Date()): string {

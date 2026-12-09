@@ -319,7 +319,7 @@ export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSig
         onReady={async (order) => { if (await ask('الطلب جاهز؟', `رح نبلّغ السائق والزبون إنو طلب #${order.order_id.slice(0, 6)} جاهز للاستلام.`, 'جاهز')) void run(`ready-${order.order_id}`, () => supabase!.rpc('store_mark_order_ready', { p_order_id: order.order_id }), 'الطلب جاهز وبلّغنا السائق والزبون'); }}
         />
         : activeTab === 'history' ? <HistoryTab p={p} userId={userId} />
-        : activeTab === 'menu' ? <MenuTab p={p} items={items} now={now} busy={busy} canWrite={canWrite} fixedPriceRequired={store.kind === 'restaurant'} onToggle={(item, available) => void run(`item-${item.id}`, () => supabase!.rpc('store_set_item_available', { p_item_id: item.id, p_available: available }), available ? `${item.name} رجع متوفر` : `${item.name} خلص لليوم`)}
+        : activeTab === 'menu' ? <MenuTab p={p} items={items} now={now} busy={busy} canWrite={canWrite} fixedPriceRequired={store.kind === 'restaurant'} onToggle={(item, available) => void run(`item-${item.id}`, () => supabase!.rpc('store_set_item_available', { p_item_id: item.id, p_available: available }), available ? `${item.name} رجع متوفر` : `${item.name} صار مخفي لحد ما ترجّعه`)}
           onSaveItem={async (initial, values) => {
             const result = initial
               ? await run(`save-item-${initial.id}`, () => supabase!.from('store_items').update(values).eq('id', initial.id).eq('store_id', store.id), `تعدّل ${values.name}`)
@@ -569,24 +569,22 @@ function MenuTab({ p, items, now, busy, canWrite, fixedPriceRequired, onToggle, 
   const asStoreItems: (StoreItem & { raw: OItem })[] = items.map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until, fixedPriceMinor: i.fixed_price_minor, raw: i }));
   const groups = groupItems(asStoreItems) as { category: string; items: (StoreItem & { raw: OItem })[] }[];
   return <>
-    <View style={{ gap: 7 }}>
+    <View>
       <Pressable disabled={!canWrite || !!busy} onPress={() => setEditing(null)} accessibilityRole="button" accessibilityLabel="إضافة صنف جديد" accessibilityState={{ disabled: !canWrite || !!busy }} style={{ minHeight: 48, alignSelf: 'flex-start', paddingHorizontal: 16, borderRadius: 15, backgroundColor: p.accent, justifyContent: 'center', opacity: !canWrite || busy ? 0.5 : 1 }}><Text style={{ color: p.onAccent, fontSize: 14, fontWeight: '900' }}>＋ إضافة صنف</Text></Pressable>
-      <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-        <Sym name="info" size={15} color={p.muted} />
-        <Text numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: 12, textAlign: 'right' }}>الصنف المخفي يرجع متوفراً الساعة 5 صباحاً.</Text>
-      </View>
     </View>
     {!items.length ? <View style={{ alignItems: 'center', gap: 8, paddingVertical: 36 }}><Text style={{ fontSize: 44 }}>🍽️</Text><Text style={{ color: p.text, fontSize: 16, fontWeight: '900' }}>القائمة فاضية</Text><Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'center' }}>اضغط «＋ صنف» لتضيف أول صنف لمتجرك.</Text></View> : null}
     {groups.map((group) => <View key={group.category} style={{ gap: 2 }}>
       <Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right', marginTop: 8, marginBottom: 4 }}>{group.category}</Text>
       <View style={{ backgroundColor: p.surface, borderRadius: 18, borderWidth: 1, borderColor: p.border, overflow: 'hidden' }}>
         {group.items.map((item, index) => { const out = isSoldOut(item, now);
-          return <View key={item.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, paddingVertical: 11, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
+          return <View key={item.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 11, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
             <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', opacity: out ? 0.45 : 1 }}><Text style={{ fontSize: 25 }}>{item.emoji}</Text></View>
-            <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: out ? p.muted : p.text, fontSize: 14, fontWeight: '800', textAlign: 'right' }}>{item.name}</Text><Text numberOfLines={1} style={{ color: out ? p.danger : p.muted, fontSize: 11, fontWeight: out ? '800' : '400', textAlign: 'right' }}>{out ? 'خلص لليوم' : item.fixedPriceMinor ? `${item.unit} · ${money.format(item.fixedPriceMinor)} ل.س` : item.unit}</Text></View>
-            <Switch value={!out} disabled={!canWrite || busy === `item-${item.id}`} onValueChange={(next) => onToggle(item.raw, next)} accessibilityLabel={`${item.name}: ${out ? 'خالص' : 'متوفر'}`} trackColor={{ true: p.accent, false: p.border }} />
-            <Pressable disabled={!canWrite || !!busy} onPress={() => setEditing(item.raw)} accessibilityRole="button" accessibilityLabel={`تعديل ${item.name}`} style={{ width: 36, height: 38, borderRadius: 11, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', opacity: !canWrite || busy ? 0.45 : 1 }}><Sym name="edit" size={17} color={p.accent} /></Pressable>
-            <Pressable disabled={!canWrite || !!busy} onPress={() => onDeleteItem(item.raw)} accessibilityRole="button" accessibilityLabel={`حذف ${item.name}`} style={{ width: 36, height: 38, borderRadius: 11, backgroundColor: p.dangerBg, alignItems: 'center', justifyContent: 'center', opacity: !canWrite || busy ? 0.45 : 1 }}><Sym name="delete" size={17} color={p.danger} /></Pressable>
+            <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: out ? p.muted : p.text, fontSize: 14, fontWeight: '800', textAlign: 'right' }}>{item.name}</Text><Text numberOfLines={1} style={{ color: out ? p.danger : p.muted, fontSize: 11, fontWeight: out ? '800' : '400', textAlign: 'right' }}>{out ? 'مخفي' : item.fixedPriceMinor ? `${item.unit} · ${money.format(item.fixedPriceMinor)} ل.س` : item.unit}</Text></View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <View style={{ width: 52, height: 40, alignItems: 'center', justifyContent: 'center' }}><Switch value={!out} disabled={!canWrite || busy === `item-${item.id}`} onValueChange={(next) => onToggle(item.raw, next)} accessibilityLabel={`${item.name}: ${out ? 'مخفي' : 'متوفر'}`} trackColor={{ true: p.accent, false: p.border }} /></View>
+              <Pressable disabled={!canWrite || !!busy} onPress={() => setEditing(item.raw)} accessibilityRole="button" accessibilityLabel={`تعديل ${item.name}`} style={{ width: 40, height: 40, borderRadius: 11, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', opacity: !canWrite || busy ? 0.45 : 1 }}><Sym name="edit" size={17} color={p.accent} /></Pressable>
+              <Pressable disabled={!canWrite || !!busy} onPress={() => onDeleteItem(item.raw)} accessibilityRole="button" accessibilityLabel={`حذف ${item.name}`} style={{ width: 40, height: 40, borderRadius: 11, backgroundColor: p.dangerBg, alignItems: 'center', justifyContent: 'center', opacity: !canWrite || busy ? 0.45 : 1 }}><Sym name="delete" size={17} color={p.danger} /></Pressable>
+            </View>
           </View>; })}
       </View>
     </View>)}
