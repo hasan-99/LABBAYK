@@ -26,6 +26,7 @@ import { SUPPORT_EMAIL } from '@/lib/legal-contact';
 import { ltrPhone, prettyPhone, useSupportContact, whatsappUrl } from '@/lib/support-contact';
 import { clearImageCaches, forgetOrderImages, imageCacheKey, listOrderImagePaths, peekOrderImagePaths, peekSignedImageUrl, signedImageUrl, signedImageUrls } from '@/lib/storage-cache';
 import { shrinkPhoto } from '@/lib/image-compress';
+import { launchPhotoPicker } from '@/lib/photo-picker';
 import { cacheKey, clearUserCache, createRefreshScheduler, isFresh, readMemory, readPersisted, writeMemory, writePersisted } from '@/lib/data-cache';
 import { AppText as Text } from '@/components/AppText';
 import { DeliveryArrivalCard, DeliveryCountdownCard, DeliveryCountdownChip } from '@/components/DeliveryCountdown';
@@ -1571,7 +1572,8 @@ function DriverWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onSho
     Animated.spring(tabScale, { toValue: 1, useNativeDriver: true, speed: 22, bounciness: 7 }).start();
   };
   const choosePhoto = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.78, exif: false, legacy: Platform.OS === 'android' });
+    const result = await launchPhotoPicker({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.78, exif: false });
+    if (!result) return;
     if (result.canceled || !result.assets[0]) return;
     const picked = result.assets[0];
     // A profile photo is shown at most ~120 px wide: 512 px keeps it sharp at a fraction of the size.
@@ -3782,7 +3784,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     return () => { active = false; };
   }, [userId]);
   const pickProfileAvatar = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.78, exif: false, legacy: Platform.OS === 'android' });
+    const result = await launchPhotoPicker({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.78, exif: false });
+    if (!result) return;
     if (result.canceled || !result.assets[0]) return;
     const picked = result.assets[0];
     // A profile photo is shown at most ~120 px wide: 512 px keeps it sharp at a fraction of the size.
@@ -4006,7 +4009,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   };
   const pickOrderImages = async () => {
     if (sending) return;
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 3 - orderImages.length, quality: 0.65, exif: false, legacy: Platform.OS === 'android' });
+    const result = await launchPhotoPicker({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 3 - orderImages.length, quality: 0.65, exif: false });
+    if (!result) return;
     if (result.canceled) return;
     const assets = await Promise.all(result.assets.map(async (picked) => {
       const shrunk = await shrinkPhoto(picked, 1600, 0.7);

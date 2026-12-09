@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, AppState, Keyboard, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Switch, TextInput, Vibration, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
-import * as ImagePicker from 'expo-image-picker';
 import { confirmDialog } from '@/components/ConfirmDialog';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SymbolView, type AndroidSymbol } from 'expo-symbols';
@@ -13,6 +12,7 @@ import { supabase } from '@/lib/supabase';
 import { cacheKey, createRefreshScheduler, readMemory, readPersisted, writePersisted } from '@/lib/data-cache';
 import { storeItemImageUrl, storeLogoUrl } from '@/lib/stores-data';
 import { shrinkPhoto, type ShrunkPhoto } from '@/lib/image-compress';
+import { launchPhotoPicker } from '@/lib/photo-picker';
 import { useSupportContact, whatsappUrl } from '@/lib/support-contact';
 import { agoLabel, formatHour, groupItems, hoursLabel, isFixedMenuStore, isPaused, isSoldOut, kindLabel, ownerOrderGroup, parseAmount, pauseEndLabel, pauseUntil, type StoreItem, type StoreKind } from '@/lib/stores';
 
@@ -671,7 +671,8 @@ function OwnerItemSheet({ p, busy, fixedPriceRequired, initial, categories, onSa
   const pickImage = async () => {
     setPickingImage(true);
     try {
-      const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.75, exif: false, legacy: Platform.OS === 'android' });
+      const picked = await launchPhotoPicker({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.75, exif: false });
+      if (!picked) return;
       if (picked.canceled) return;
       const asset = picked.assets[0];
       const compressed = await shrinkPhoto(asset, 720, 0.58);

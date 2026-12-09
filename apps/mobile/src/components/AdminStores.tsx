@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { confirmDialog } from '@/components/ConfirmDialog';
-import * as ImagePicker from 'expo-image-picker';
 import { Image } from 'expo-image';
 import { shrinkPhoto } from '@/lib/image-compress';
+import { launchPhotoPicker } from '@/lib/photo-picker';
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Share, Switch, TextInput, View, Linking } from 'react-native';
 import { SymbolView, type AndroidSymbol } from 'expo-symbols';
 import { sfName } from '@/lib/sf-symbols';
@@ -301,7 +301,8 @@ function StoreForm({ p, busy, initial, phoneInitial, phoneSupported, onSave, onD
   const [logoError, setLogoError] = useState('');
   const pickLogo = async () => {
     setLogoError('');
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.8, exif: false, legacy: Platform.OS === 'android' });
+    const result = await launchPhotoPicker({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.8, exif: false });
+    if (!result) return;
     if (result.canceled || !result.assets[0]) return;
     const picked = result.assets[0];
     const shrunk = await shrinkPhoto(picked, 512, 0.82);
