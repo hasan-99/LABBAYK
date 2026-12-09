@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, AppState, Keyboard, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Switch, TextInput, Vibration, View, useWindowDimensions } from 'react-native';
+import { Image } from 'expo-image';
 import { confirmDialog } from '@/components/ConfirmDialog';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SymbolView, type AndroidSymbol } from 'expo-symbols';
@@ -9,6 +10,7 @@ import { AppText as Text } from '@/components/AppText';
 import { useAppToast } from '@/components/Toast';
 import { supabase } from '@/lib/supabase';
 import { cacheKey, createRefreshScheduler, readMemory, readPersisted, writePersisted } from '@/lib/data-cache';
+import { storeLogoUrl } from '@/lib/stores-data';
 import { useSupportContact, whatsappUrl } from '@/lib/support-contact';
 import { agoLabel, formatHour, groupItems, hoursLabel, isPaused, isSoldOut, kindLabel, ownerOrderGroup, parseAmount, pauseEndLabel, pauseUntil, type StoreItem, type StoreKind } from '@/lib/stores';
 
@@ -26,7 +28,7 @@ const palettes: Record<Theme, Palette> = {
 const rtl = { direction: 'rtl' } as const;
 const money = new Intl.NumberFormat('en-US');
 
-type OStore = { id: string; name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; paused_until: string | null };
+type OStore = { id: string; name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; logo_path: string | null; paused_until: string | null };
 type OItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; sold_out_until: string | null; fixed_price_minor: number | null };
 type OOrder = Database['public']['Functions']['store_list_orders']['Returns'][number];
 type Sheet = { kind: 'accept' | 'reject' | 'add'; order: OOrder } | null;
@@ -96,7 +98,12 @@ async function loadAll(userId: string): Promise<OwnerWorkspaceData | null> {
   const phones = Object.fromEntries((linked.data ?? []).map((row) => [row.store_id, (row as { phone?: string | null }).phone ?? null]));
   if (!ids.length) return { stores: [], items: [], orders: [], phones };
   const [s, i, o] = await Promise.all([
-    supabase.from('stores').select('id,name,kind,area,open_hour,close_hour,paused_until').in('id', ids).order('created_at'),
+    (async () => {
+      let result = await supabase!.from('stores').select('id,name,kind,area,open_hour,close_hour,logo_path,paused_until').in('id', ids).order('created_at');
+      // Older project schemas may not have the logo column yet.
+      if (result.error) result = await supabase!.from('stores').select('id,name,kind,area,open_hour,close_hour,paused_until').in('id', ids).order('created_at') as typeof result;
+      return result;
+    })(),
     supabase.from('store_items').select('id,store_id,category,name,unit,description,emoji,sort_order,sold_out_until,fixed_price_minor').in('store_id', ids).order('sort_order').order('created_at'),
     supabase.rpc('store_list_orders'),
   ]);
@@ -243,6 +250,7 @@ export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSig
   const canWrite = liveVerified;
   const newCount = canWrite ? orders.filter((o) => ownerOrderGroup({ orderId: o.order_id, storeStatus: o.store_status, status: o.status }) === 'new').length : 0;
   const pausedNow = store ? isPaused({ pausedUntil: store.paused_until }, now) : false;
+  const logoUri = store?.logo_path ? storeLogoUrl(store.logo_path) : null;
   // While an order waits for an answer the phone keeps vibrating (the push ring covers the background).
   useEffect(() => {
     if (!canWrite || !newCount || Platform.OS === 'web') return;
@@ -283,7 +291,7 @@ export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSig
   };
 
   const header = <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, paddingTop: 10, paddingBottom: 12 }}>
-    <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Sym name="storefront" size={24} color={p.accent} /></View>
+    <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>{logoUri ? <Image source={{ uri: logoUri }} cachePolicy="memory-disk" contentFit="cover" style={{ width: '100%', height: '100%' }} accessibilityLabel={`شعار ${store?.name ?? 'المحل'}`} /> : <Sym name="storefront" size={24} color={p.accent} />}</View>
     <View style={{ flex: 1, minWidth: 0 }}>
       <Text numberOfLines={1} style={{ color: p.text, fontSize: 18, fontWeight: '900', textAlign: 'right' }}>{store?.name ?? 'محلّي'}</Text>
       <Text style={{ color: !ownerDetailsReady ? p.goldFg : pausedNowColor(p, pausedNow), fontSize: 12, fontWeight: '800', textAlign: 'right' }}>{!store ? 'صاحب محل' : !ownerDetailsReady ? '⚠️ أكمل بيانات صاحب المحل لبدء استقبال الطلبات' : pausedNow ? `⏸️ موقّف الطلبات ${pauseEndLabel(store.paused_until, now)}` : '🟢 عم يستقبل طلبات'}</Text>
