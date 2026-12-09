@@ -1,22 +1,31 @@
 import { Alert, Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 
-type PhotoSource = 'camera' | 'library';
+export type PhotoSource = 'camera' | 'library';
+
+let showPhotoSourceSheet: (() => void) | null = null;
+let resolvePhotoSource: ((source: PhotoSource | null) => void) | null = null;
+
+export function registerPhotoPickerPresenter(presenter: () => void) {
+  showPhotoSourceSheet = presenter;
+  return () => {
+    if (showPhotoSourceSheet === presenter) showPhotoSourceSheet = null;
+    resolvePhotoSource?.(null);
+    resolvePhotoSource = null;
+  };
+}
+
+export function settlePhotoSource(source: PhotoSource | null) {
+  resolvePhotoSource?.(source);
+  resolvePhotoSource = null;
+}
 
 function choosePhotoSource(): Promise<PhotoSource | null> {
   return new Promise((resolve) => {
-    let settled = false;
-    const finish = (source: PhotoSource | null) => {
-      if (settled) return;
-      settled = true;
-      resolve(source);
-    };
-
-    Alert.alert('إضافة صورة', 'كيف بتحب تضيف الصورة؟', [
-      { text: 'التقاط صورة بالكاميرا', onPress: () => finish('camera') },
-      { text: 'اختيار صورة من المعرض', onPress: () => finish('library') },
-      { text: 'إلغاء', style: 'cancel', onPress: () => finish(null) },
-    ], { cancelable: true, onDismiss: () => finish(null) });
+    if (!showPhotoSourceSheet) return resolve(null);
+    resolvePhotoSource?.(null);
+    resolvePhotoSource = resolve;
+    showPhotoSourceSheet();
   });
 }
 
