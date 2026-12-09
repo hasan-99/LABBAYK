@@ -128,7 +128,9 @@ export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSig
   const serverDataLoaded = useRef(false);
   const lastCacheWriteAt = useRef(initialWorkspace?.at ?? 0);
   const ownedStoreIds = useRef(new Set<string>());
-  ownedStoreIds.current = new Set(data?.stores.map((s) => s.id) ?? []);
+  useEffect(() => {
+    ownedStoreIds.current = new Set(data?.stores.map((s) => s.id) ?? []);
+  }, [data?.stores]);
 
   useEffect(() => {
     let active = true;
@@ -370,6 +372,7 @@ function HistoryTab({ p, userId }: { p: Palette; userId: string }) {
   const [more, setMore] = useState(false);
   const [failed, setFailed] = useState(false);
   const serverRowsLoaded = useRef(false);
+  const [serverHistoryCurrent, setServerHistoryCurrent] = useState(false);
   const load = useCallback(async (before: string | null) => {
     if (!supabase) return;
     setLoading(true); setFailed(false);
@@ -379,6 +382,7 @@ function HistoryTab({ p, userId }: { p: Palette; userId: string }) {
     if (before) setRows((prev) => [...prev, ...data]);
     else {
       serverRowsLoaded.current = true;
+      setServerHistoryCurrent(true);
       setRows(data);
       setUpdatedAt(Date.now());
       writePersisted(historyCacheKey, data);
@@ -388,6 +392,7 @@ function HistoryTab({ p, userId }: { p: Palette; userId: string }) {
   useEffect(() => {
     let alive = true;
     serverRowsLoaded.current = false;
+    setServerHistoryCurrent(false);
     setRows([]); setUpdatedAt(null); setLoading(true); setFailed(false);
     void readPersisted<OOrder[]>(historyCacheKey, OWNER_DATA_TTL_MS).then((entry) => {
       const cached = freshCacheEntry(entry);
@@ -410,7 +415,7 @@ function HistoryTab({ p, userId }: { p: Palette; userId: string }) {
     <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{count(list)} طلب مكتمل للمحل</Text>
   </View>;
   return <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 30 }}>
-    {updatedAt ? <Text style={{ color: p.muted, fontSize: 11.5, textAlign: 'right' }}>{serverRowsLoaded.current ? 'آخر تحديث للسجل' : 'سجل محفوظ'} · {new Date(updatedAt).toLocaleTimeString('ar', { hour: 'numeric', minute: '2-digit' })}</Text> : null}
+    {updatedAt ? <Text style={{ color: p.muted, fontSize: 11.5, textAlign: 'right' }}>{serverHistoryCurrent ? 'آخر تحديث للسجل' : 'سجل محفوظ'} · {new Date(updatedAt).toLocaleTimeString('ar', { hour: 'numeric', minute: '2-digit' })}</Text> : null}
     <View style={{ flexDirection: 'row', gap: 10 }}>{tile('اليوم', todayRows)}{tile('آخر 7 أيام', weekRows)}</View>
     {failed ? <Pressable onPress={() => void load(null)} accessibilityRole="button" style={{ padding: 14, borderRadius: 16, backgroundColor: p.surface, borderWidth: 1, borderColor: p.border }}><Text style={{ color: p.text, textAlign: 'center', fontWeight: '800' }}>ما قدرنا نحمّل السجل. اضغط لإعادة المحاولة</Text></Pressable> : null}
     {!loading && !failed && !rows.length ? <Text style={{ color: p.muted, fontSize: 14, textAlign: 'center', marginTop: 10 }}>ما في طلبات منتهية لسا. بتظهر هون بعد ما تخلص.</Text> : null}
