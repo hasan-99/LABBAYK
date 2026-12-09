@@ -30,7 +30,7 @@ const TONE: Record<StoreTone, { bg: string; ink: string; soft: string }> = {
   sky: { bg: '#72A7F7', ink: '#102746', soft: 'rgba(255,255,255,0.32)' },
 };
 const ART: Record<StoreKind, [string, string, string]> = {
-  bazouriya: ['🥜', '🧈', '🌻'], roastery: ['🥜', '☕', '🍫'], restaurant: ['🌯', '🍟', '🥤'], asroniyeh: ['🥙', '🥪', '🧆'], accessories_gifts: ['🎁', '👜', '💍'], bookstore: ['📚', '✏️', '📒'], meat: ['🥩', '🍖', '🥓'], sweets: ['🧁', '🍯', '🍰'], grocery: ['🛒', '🥛', '🍞'], bakery: ['🥖', '🥐', '🍞'], other: ['🛍️', '🏷️', '⭐'],
+  bazouriya: ['🥜', '🧈', '🌻'], roastery: ['🥜', '☕', '🍫'], restaurant: ['🌯', '🍟', '🥤'], asroniyeh: ['🥙', '🥪', '🧆'], accessories_gifts: ['🎁', '👜', '💍'], bookstore: ['📚', '✏️', '📒'], butcher: ['🥩', '🍖', '🥓'], sweets: ['🧁', '🍯', '🍰'], grocery: ['🛒', '🥛', '🍞'], bakery: ['🥖', '🥐', '🍞'], other: ['🛍️', '🏷️', '⭐'],
 };
 const IOS_ICON: Record<StoreIcon, SFSymbol> = { storefront: 'storefront.fill', restaurant: 'fork.knife', bakery_dining: 'birthday.cake.fill', shopping_cart: 'cart.fill', local_cafe: 'cup.and.saucer.fill', icecream: 'snowflake' };
 
