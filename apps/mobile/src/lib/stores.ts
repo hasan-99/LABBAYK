@@ -24,7 +24,7 @@ export const STORE_KINDS: { key: StoreKind; label: string; plural: string }[] = 
   { key: 'roastery', label: 'محمصة', plural: 'محامص' },
   { key: 'restaurant', label: 'مطعم', plural: 'مطاعم' },
   { key: 'asroniyeh', label: 'عصرونية', plural: 'عصرونيات' },
-  { key: 'accessories_gifts', label: 'إكسسوارات وهدايا', plural: 'إكسسوارات وهدايا' },
+  { key: 'accessories_gifts', label: 'عطورات وهدايا', plural: 'عطورات وهدايا' },
   { key: 'bookstore', label: 'مكتبة', plural: 'مكتبات' },
   { key: 'sweets', label: 'حلويات', plural: 'حلويات' },
   { key: 'grocery', label: 'سوبرماركت', plural: 'سوبرماركت' },
