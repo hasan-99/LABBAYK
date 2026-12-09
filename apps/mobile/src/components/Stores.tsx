@@ -298,6 +298,8 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   const [query, setQuery] = useState('');
   const [customOpen, setCustomOpen] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  // Mount only the first rows so the store opens instantly; the rest follow right after the transition.
+  const [renderAll, setRenderAll] = useState(false);
   const [flash] = useState(() => new Animated.Value(0));
   const rowRefs = useRef<Record<string, View | null>>({});
   const searchRowRef = useRef<ComponentRef<typeof View> | null>(null);
@@ -329,8 +331,18 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   };
   const normalizedQuery = normalizeArabic(query);
   const groups = useMemo(() => groupItems(store.items.filter((item) => !isSoldOut(item, now))).map((group) => ({ ...group, items: group.items.filter((item) => (!isFixedMenu || item.fixedPriceMinor != null) && (!normalizedQuery || normalizeArabic(item.name).includes(normalizedQuery))) })).filter((group) => group.items.length > 0), [isFixedMenu, normalizedQuery, now, store.items]);
+  const fullRender = renderAll || !!normalizedQuery || !!focusItemId;
+  const shownGroups = useMemo(() => {
+    if (fullRender) return groups;
+    let left = 8;
+    return groups.map((group) => { const items = group.items.slice(0, Math.max(0, left)); left -= items.length; return { ...group, items }; }).filter((group) => group.items.length > 0);
+  }, [fullRender, groups]);
   const reduce = useReduceMotion();
 
+  useEffect(() => {
+    const timer = setTimeout(() => setRenderAll(true), 250);
+    return () => clearTimeout(timer);
+  }, []);
   useEffect(() => {
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboardOpen(true));
     const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardOpen(false));
@@ -338,13 +350,13 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   }, []);
 
   const goToItem = (itemId: string) => {
-    setSheet(false); setTab('menu'); setFlashId(itemId);
+    setSheet(false); setTab('menu'); setFlashId(itemId); setRenderAll(true);
     flash.setValue(1); Animated.timing(flash, { toValue: 0, duration: reduce ? 400 : 1500, useNativeDriver: false }).start(() => setFlashId(null));
     setTimeout(() => {
       const node = rowRefs.current[itemId]; const inner = (scrollRef?.current as unknown as { getInnerViewRef?: () => View | null } | null)?.getInnerViewRef?.();
       if (!node || !inner) return;
       (node as unknown as { measureLayout: (to: unknown, ok: (x: number, y: number) => void, fail: () => void) => void }).measureLayout(inner, (_x, y) => scrollRef?.current?.scrollTo({ y: Math.max(0, y - 140), animated: true }), () => undefined);
-    }, 120);
+    }, 260);
   };
   const revealSearchAboveKeyboard = () => {
     if (Platform.OS === 'web') return;
@@ -407,7 +419,7 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
       </View>
       {customOpen ? <CustomItemForm p={p} theme={theme} restaurant={isFixedMenu} initialName={query.trim()} onCancel={() => setCustomOpen(false)} onAdd={(name, note, mode, value, qty) => { onAddCustomLine(store, name, note, mode, value, qty); setCustomOpen(false); setQuery(''); }} /> : null}
       {groups.length === 0 && !normalizedQuery ? <View style={{ marginTop: 14, padding: 16, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border, gap: 10 }}><Text style={{ color: p.muted, fontSize: 13.5, lineHeight: 22, textAlign: 'center' }}>{isFixedMenu ? 'المنيو قيد التجهيز. فيك تبعت طلبك الخاص من الزر فوق.' : 'ما أضفنا أصنافاً لهالمحل لسا؛ فيك تكتب الصنف اللي بدك ياه من الزر فوق.'}</Text></View>
-        : groups.map((group) => <View key={group.category}>
+        : shownGroups.map((group) => <View key={group.category}>
           <Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900', marginTop: 18, marginBottom: 2 }}>{group.category}</Text>
           {group.items.map((item) => {
             const out = isSoldOut(item, now); const can = open && !out;
