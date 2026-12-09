@@ -10,7 +10,6 @@ const DAY = 24 * 60 * 60 * 1000;
 // ---------- Store links and share message ----------
 assert.equal(m.PLAY_PACKAGE_ID, 'com.hasan99.labbayk');
 assert.equal(m.PLAY_STORE_WEB_URL, 'https://play.google.com/store/apps/details?id=com.hasan99.labbayk');
-assert.equal(m.PLAY_STORE_MARKET_URL, 'market://details?id=com.hasan99.labbayk');
 assert.ok(m.SHARE_MESSAGE.startsWith('بدك شي من السوق وما عندك وقت تطلع؟ 🛵'));
 assert.ok(m.SHARE_MESSAGE.includes('مع لَبّيك، اطلب احتياجاتك بسهولة وخلي الباقي علينا.'));
 assert.ok(m.SHARE_MESSAGE.trimEnd().endsWith(m.PLAY_STORE_WEB_URL), 'the link is the last line so apps can preview it');
@@ -47,20 +46,6 @@ assert.equal(m.swipeTarget(0, 4, -120, 0, 360), 0, 'cannot go before the first p
 assert.equal(m.swipeTarget(3, 4, 200, 0, 360), 3, 'cannot go past the last page');
 assert.equal(m.swipeTarget(2, 4, 20, 0.1, 360), 2, 'a small drag springs back');
 assert.equal(m.swipeTarget(2, 4, 30, 0.9, 360), 3, 'a quick flick counts');
-
-// ---------- Review prompt timing ----------
-const now = Date.parse('2026-12-01T10:00:00Z');
-const seen = (days, extra = {}) => ({ firstSeenAt: now - days * DAY, lastPromptAt: null, promptCount: 0, ...extra });
-assert.equal(m.shouldAutoPromptReview(seen(10), 1, now), false, 'needs 2 delivered orders');
-assert.equal(m.shouldAutoPromptReview(seen(10), 2, now), true);
-assert.equal(m.shouldAutoPromptReview(seen(2), 5, now), false, 'not during the first 3 days');
-assert.equal(m.shouldAutoPromptReview({ firstSeenAt: null, lastPromptAt: null, promptCount: 0 }, 5, now), false);
-assert.equal(m.shouldAutoPromptReview(seen(400, { lastPromptAt: now - 30 * DAY, promptCount: 1 }), 9, now), false, '120 days between prompts');
-assert.equal(m.shouldAutoPromptReview(seen(400, { lastPromptAt: now - 121 * DAY, promptCount: 1 }), 9, now), true);
-assert.equal(m.shouldAutoPromptReview(seen(900, { lastPromptAt: now - 300 * DAY, promptCount: 3 }), 9, now), false, 'never more than 3 times');
-assert.deepEqual(m.parseReviewPromptState(null), { firstSeenAt: null, lastPromptAt: null, promptCount: 0 });
-assert.deepEqual(m.parseReviewPromptState('{bad json'), { firstSeenAt: null, lastPromptAt: null, promptCount: 0 });
-assert.deepEqual(m.parseReviewPromptState('{"firstSeenAt":5,"lastPromptAt":"x","promptCount":2.7}'), { firstSeenAt: 5, lastPromptAt: null, promptCount: 2 });
 
 // ---------- Feedback ----------
 assert.match(m.validateFeedback('قصير'), /10 أحرف/);

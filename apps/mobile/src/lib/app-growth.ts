@@ -1,9 +1,8 @@
-// Onboarding copy, store links, the share message, review-prompt timing and feedback validation.
+// Onboarding copy, store links, the share message, and feedback validation.
 // Pure values and functions only (no React Native imports) so scripts/test-app-growth.mjs can test them directly.
 
 export const PLAY_PACKAGE_ID = 'com.hasan99.labbayk';
 export const PLAY_STORE_WEB_URL = `https://play.google.com/store/apps/details?id=${PLAY_PACKAGE_ID}`;
-export const PLAY_STORE_MARKET_URL = `market://details?id=${PLAY_PACKAGE_ID}`;
 
 export const SHARE_MESSAGE = [
   'بدك شي من السوق وما عندك وقت تطلع؟ 🛵',
@@ -98,32 +97,6 @@ export function swipeTarget(index: number, count: number, dx: number, vx: number
   if (!passed) return index;
   const next = dx > 0 ? index + 1 : index - 1;
   return Math.min(count - 1, Math.max(0, next));
-}
-
-// ---------- In-app review timing ----------
-export type ReviewPromptState = { firstSeenAt: number | null; lastPromptAt: number | null; promptCount: number };
-export const emptyReviewPromptState: ReviewPromptState = { firstSeenAt: null, lastPromptAt: null, promptCount: 0 };
-const DAY = 24 * 60 * 60 * 1000;
-export const REVIEW_RULES = { minCompletedOrders: 2, minDaysSinceFirstSeen: 3, minDaysBetweenPrompts: 120, maxPrompts: 3 } as const;
-
-/** Only after real use (2+ delivered orders, 3+ days), at most 3 times, at least 120 days apart. */
-export function shouldAutoPromptReview(state: ReviewPromptState, completedOrders: number, now: number): boolean {
-  if (completedOrders < REVIEW_RULES.minCompletedOrders) return false;
-  if (!state.firstSeenAt || now - state.firstSeenAt < REVIEW_RULES.minDaysSinceFirstSeen * DAY) return false;
-  if (state.promptCount >= REVIEW_RULES.maxPrompts) return false;
-  if (state.lastPromptAt && now - state.lastPromptAt < REVIEW_RULES.minDaysBetweenPrompts * DAY) return false;
-  return true;
-}
-
-export function parseReviewPromptState(raw: string | null): ReviewPromptState {
-  if (!raw) return { ...emptyReviewPromptState };
-  try {
-    const value = JSON.parse(raw) as Partial<ReviewPromptState>;
-    const num = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? n : null);
-    return { firstSeenAt: num(value.firstSeenAt), lastPromptAt: num(value.lastPromptAt), promptCount: Math.max(0, Math.floor(num(value.promptCount) ?? 0)) };
-  } catch {
-    return { ...emptyReviewPromptState };
-  }
 }
 
 // ---------- Feedback ----------

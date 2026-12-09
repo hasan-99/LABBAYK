@@ -1,20 +1,14 @@
-import { Linking, Platform, Share } from 'react-native';
+import { Platform, Share } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { supabase } from '@/lib/supabase';
 import {
-  PLAY_STORE_MARKET_URL, PLAY_STORE_WEB_URL, SHARE_MESSAGE, onboardingStorageKey, parseReviewPromptState, shouldAutoPromptReview,
+  PLAY_STORE_WEB_URL, SHARE_MESSAGE, onboardingStorageKey,
   type FeedbackCategory, type OnboardingRole,
 } from '@/lib/app-growth';
 
-// Native modules are loaded defensively: a JS bundle running on an older binary without them
-// must keep working (the feature simply falls back to opening the store page).
-type StoreReviewModule = typeof import('expo-store-review');
 type ClipboardModule = typeof import('expo-clipboard');
-let storeReview: StoreReviewModule | null = null;
 let clipboard: ClipboardModule | null = null;
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- a static import would throw on binaries without the module
-try { storeReview = require('expo-store-review') as StoreReviewModule; } catch { storeReview = null; }
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- same reason as above
 try { clipboard = require('expo-clipboard') as ClipboardModule; } catch { clipboard = null; }
 
@@ -24,44 +18,6 @@ export async function isOnboardingDone(role: OnboardingRole): Promise<boolean> {
 }
 export async function markOnboardingDone(role: OnboardingRole): Promise<void> {
   try { await AsyncStorage.setItem(onboardingStorageKey(role), 'done'); } catch { /* storage full or unavailable: it shows once more next time */ }
-}
-
-// ---------- Store page and review ----------
-/** Opens the Google Play listing. Returns false only when no app or browser could open it. */
-export async function openStoreListing(): Promise<boolean> {
-  if (Platform.OS === 'android') {
-    try { await Linking.openURL(PLAY_STORE_MARKET_URL); return true; } catch { /* Play Store app missing: use the web page */ }
-  }
-  try { await Linking.openURL(PLAY_STORE_WEB_URL); return true; } catch { return false; }
-}
-
-const reviewStateKey = 'labbayk:review-prompt';
-
-/** Records the first time the app ran on this device; the automatic prompt waits a few days after it. */
-export async function noteAppSeen(now = Date.now()): Promise<void> {
-  try {
-    const state = parseReviewPromptState(await AsyncStorage.getItem(reviewStateKey));
-    if (state.firstSeenAt) return;
-    await AsyncStorage.setItem(reviewStateKey, JSON.stringify({ ...state, firstSeenAt: now }));
-  } catch { /* ignore */ }
-}
-
-let reviewInFlight = false;
-/**
- * Asks Google Play for its in-app review card when the timing rules allow it. Google decides whether
- * the card actually appears (quota, closed testing, account), so this never shows any message itself.
- */
-export async function maybeRequestInAppReview(completedOrders: number, now = Date.now()): Promise<void> {
-  if (Platform.OS !== 'android' || !storeReview || reviewInFlight) return;
-  reviewInFlight = true;
-  try {
-    const state = parseReviewPromptState(await AsyncStorage.getItem(reviewStateKey));
-    if (!shouldAutoPromptReview(state, completedOrders, now)) return;
-    if (!(await storeReview.isAvailableAsync())) return;
-    // Count the attempt before asking so a crash or quota refusal never turns into repeated prompts.
-    await AsyncStorage.setItem(reviewStateKey, JSON.stringify({ ...state, lastPromptAt: now, promptCount: state.promptCount + 1 }));
-    await storeReview.requestReview();
-  } catch { /* Play could not show the card; stay silent */ } finally { reviewInFlight = false; }
 }
 
 // ---------- Share ----------
