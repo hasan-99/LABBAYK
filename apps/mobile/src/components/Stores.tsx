@@ -313,7 +313,19 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
     const dx = x - start.x;
     const dy = y - start.y;
     if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
-    setTab(dx < 0 ? 'info' : 'menu');
+    if (dx < 0) {
+      if (tab === 'menu') setTab('info');
+      return;
+    }
+    if (tab === 'info') setTab('menu');
+    else onOpenStore(null);
+  };
+  const captureHorizontalSwipe = (x: number, y: number) => {
+    const start = touchStart.current;
+    if (!start || swipeDisabled.current) return false;
+    const dx = x - start.x;
+    const dy = y - start.y;
+    return Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy) * 1.25;
   };
   const normalizedQuery = normalizeArabic(query);
   const groups = groupItems(store.items.filter((item) => !isSoldOut(item, now))).map((group) => ({ ...group, items: group.items.filter((item) => (!isFixedMenu || item.fixedPriceMinor != null) && (!normalizedQuery || normalizeArabic(item.name).includes(normalizedQuery))) })).filter((group) => group.items.length > 0);
@@ -351,12 +363,11 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
       const touch = event.nativeEvent.touches[0];
       touchStart.current = touch ? { x: touch.pageX, y: touch.pageY } : null;
     }}
-    onTouchEnd={(event) => {
-      const touch = event.nativeEvent.changedTouches[0];
-      if (touch) finishTabSwipe(touch.pageX, touch.pageY);
-      else touchStart.current = null;
+    onMoveShouldSetResponderCapture={(event) => captureHorizontalSwipe(event.nativeEvent.pageX, event.nativeEvent.pageY)}
+    onResponderRelease={(event) => {
+      finishTabSwipe(event.nativeEvent.pageX, event.nativeEvent.pageY);
     }}
-    onTouchCancel={() => { touchStart.current = null; }}
+    onResponderTerminate={() => { touchStart.current = null; }}
   >
     <View style={{ marginHorizontal: -22, marginTop: -12 }}>
       <Cover store={store} height={176} now={now}>
