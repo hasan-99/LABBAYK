@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import { AccessibilityInfo, Animated, Easing, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
@@ -328,7 +328,7 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
     return Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy) * 1.25;
   };
   const normalizedQuery = normalizeArabic(query);
-  const groups = groupItems(store.items.filter((item) => !isSoldOut(item, now))).map((group) => ({ ...group, items: group.items.filter((item) => (!isFixedMenu || item.fixedPriceMinor != null) && (!normalizedQuery || normalizeArabic(item.name).includes(normalizedQuery))) })).filter((group) => group.items.length > 0);
+  const groups = useMemo(() => groupItems(store.items.filter((item) => !isSoldOut(item, now))).map((group) => ({ ...group, items: group.items.filter((item) => (!isFixedMenu || item.fixedPriceMinor != null) && (!normalizedQuery || normalizeArabic(item.name).includes(normalizedQuery))) })).filter((group) => group.items.length > 0), [isFixedMenu, normalizedQuery, now, store.items]);
   const reduce = useReduceMotion();
 
   useEffect(() => {
