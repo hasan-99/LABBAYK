@@ -1691,7 +1691,7 @@ function DriverWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onSho
   </SafeAreaView>;
 }
 
-function SignedInHome({ userId, email, accountCreatedAt, inviteToken, openOrderId, onSignOut, theme, onToggleTheme }: { userId: string; email: string; accountCreatedAt?: string; inviteToken?: string; openOrderId?: string; onSignOut: () => void; theme: 'dark' | 'light'; onToggleTheme: () => void }) {
+function SignedInHome({ userId, email, accountCreatedAt, inviteToken, openOrderId, onSignOut, theme, onToggleTheme, onRegisterBackAction }: { userId: string; email: string; accountCreatedAt?: string; inviteToken?: string; openOrderId?: string; onSignOut: () => void; theme: 'dark' | 'light'; onToggleTheme: () => void; onRegisterBackAction: (action: (() => boolean) | null) => void }) {
   const online = useInternetAvailable();
   const [reviewStatus, setReviewStatus] = useState<string | null>(null);
   const [roles, setRoles] = useState<string[]>([]);
@@ -1785,7 +1785,7 @@ function SignedInHome({ userId, email, accountCreatedAt, inviteToken, openOrderI
   if (roles.includes('super_admin')) return <AdminWorkspace userId={userId} email={email} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme}/>;
   if (isOwner && reviewStatus !== 'approved') return <StoreOwnerWorkspace userId={userId} email={email} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} />;
   const guide = guideRole ? <OnboardingFlow key={guideRole} role={guideRole} visible theme={theme} onDone={closeGuide} /> : null;
-  if (reviewStatus !== 'approved') return <><CustomerHome key={inviteToken ?? 'customer-home'} userId={userId} email={email} inviteToken={inviteToken} openOrderId={openOrderId} showDriverFlow={!!inviteToken || !!reviewStatus} driverStatus={reviewStatus} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme} onShowGuide={() => setGuideRole('customer')}/>{guide}</>;
+  if (reviewStatus !== 'approved') return <><CustomerHome key={inviteToken ?? 'customer-home'} userId={userId} email={email} inviteToken={inviteToken} openOrderId={openOrderId} showDriverFlow={!!inviteToken || !!reviewStatus} driverStatus={reviewStatus} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme} onShowGuide={() => setGuideRole('customer')} onRegisterBackAction={onRegisterBackAction}/>{guide}</>;
   return <><DriverWorkspace userId={userId} email={email} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme} onShowGuide={() => setGuideRole('driver')}/>{guide}</>;
 }
 
@@ -3578,7 +3578,7 @@ function OffersScreen({ balance, enabled, onBack }: { balance: number; lifetime?
   </View>;
 }
 
-function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, showDriverFlow, driverStatus = null, theme, onToggleTheme, onShowGuide }: { onShowGuide?: () => void; driverStatus?: string | null; onSignOut: () => void; userId: string; email: string; inviteToken?: string; openOrderId?: string; showDriverFlow: boolean; theme: 'dark' | 'light'; onToggleTheme: () => void }) {
+function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, showDriverFlow, driverStatus = null, theme, onToggleTheme, onShowGuide, onRegisterBackAction }: { onShowGuide?: () => void; driverStatus?: string | null; onSignOut: () => void; userId: string; email: string; inviteToken?: string; openOrderId?: string; showDriverFlow: boolean; theme: 'dark' | 'light'; onToggleTheme: () => void; onRegisterBackAction: (action: (() => boolean) | null) => void }) {
   const { colors: c, styles: s } = useMobileTheme();
   const online = useInternetAvailable();
   const [request, setRequest] = useState('');
@@ -3709,6 +3709,20 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     setTab(previous);
     setActiveTabAnimation(previous);
   };
+  useEffect(() => {
+    onRegisterBackAction(() => {
+      if (tab === 'stores' && openStoreId) {
+        setOpenStoreId(null);
+        return true;
+      }
+      if (tab !== 'home' || tabHistory.length > 0) {
+        goBack();
+        return true;
+      }
+      return false;
+    });
+    return () => onRegisterBackAction(null);
+  }, [goBack, onRegisterBackAction, openStoreId, tab, tabHistory]);
   const draftDirty = useRef(false);
   useEffect(() => {
     if (!supabase) return;
@@ -4399,6 +4413,8 @@ export default function HomeScreen() {
   const { invite: rawInvite, openOrder: rawOpenOrder } = useLocalSearchParams<{ invite?: string | string[]; openOrder?: string | string[] }>();
   const router = useRouter();
   const exitPromptOpen = useRef(false);
+  const internalBackActionRef = useRef<(() => boolean) | null>(null);
+  const registerInternalBackAction = useCallback((action: (() => boolean) | null) => { internalBackActionRef.current = action; }, []);
   const inviteFromLink = Array.isArray(rawInvite) ? rawInvite[0] : rawInvite;
   const openOrderId = Array.isArray(rawOpenOrder) ? rawOpenOrder[0] : rawOpenOrder;
   const [inviteToken, setInviteToken] = useState('');
@@ -4420,6 +4436,7 @@ export default function HomeScreen() {
   useEffect(() => {
     if (Platform.OS !== 'android' || !ready || !session || passwordRecovery || signingOut) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (internalBackActionRef.current?.()) return true;
       // Let Expo Router handle real route history; ask only when back would exit the app.
       if (router.canGoBack()) return false;
       if (exitPromptOpen.current) return true;
@@ -4580,7 +4597,7 @@ export default function HomeScreen() {
         ? <PasswordRecoveryScreen onDone={() => setPasswordRecovery(false)} theme={theme} />
       : !session
         ? <AuthScreen inviteToken={inviteToken || undefined} theme={theme} />
-        : <SignedInHome userId={session.user.id} email={session.user.email ?? ''} accountCreatedAt={session.user.created_at} inviteToken={inviteToken || undefined} openOrderId={openOrderId} onSignOut={async () => {
+      : <SignedInHome userId={session.user.id} email={session.user.email ?? ''} accountCreatedAt={session.user.created_at} inviteToken={inviteToken || undefined} openOrderId={openOrderId} onRegisterBackAction={registerInternalBackAction} onSignOut={async () => {
           // Show progress right away and never wait more than a few seconds on a weak connection.
           const upTo = (task: Promise<unknown>, ms: number) => Promise.race([task, new Promise((resolve) => setTimeout(resolve, ms))]);
           setSigningOut(true);
