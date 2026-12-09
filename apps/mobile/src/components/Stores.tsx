@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
-import { AccessibilityInfo, Animated, Easing, Keyboard, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { AppText as Text } from '@/components/AppText';
@@ -305,13 +305,16 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   const offers = activeOffers(store, now);
   const swipeDisabled = useRef(false);
   swipeDisabled.current = keyboardOpen || customOpen || sheet || pickId !== null;
-  const tabSwipe = useRef(PanResponder.create({
-    onMoveShouldSetPanResponder: (_event, gesture) => swipeDisabled.current === false && Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.4,
-    onPanResponderRelease: (_event, gesture) => {
-      if (Math.abs(gesture.dx) < 64 || Math.abs(gesture.dx) < Math.abs(gesture.dy) * 1.4) return;
-      setTab((current) => gesture.dx < 0 ? 'info' : 'menu');
-    },
-  })).current;
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const finishTabSwipe = (x: number, y: number) => {
+    const start = touchStart.current;
+    touchStart.current = null;
+    if (!start || swipeDisabled.current) return;
+    const dx = x - start.x;
+    const dy = y - start.y;
+    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
+    setTab(dx < 0 ? 'info' : 'menu');
+  };
   const normalizedQuery = normalizeArabic(query);
   const groups = groupItems(store.items.filter((item) => !isSoldOut(item, now))).map((group) => ({ ...group, items: group.items.filter((item) => (!isFixedMenu || item.fixedPriceMinor != null) && (!normalizedQuery || normalizeArabic(item.name).includes(normalizedQuery))) })).filter((group) => group.items.length > 0);
   const reduce = useReduceMotion();
@@ -342,7 +345,19 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   };
   useEffect(() => { if (focusItemId) goToItem(focusItemId); }, [focusItemId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return <View style={{ direction: 'rtl' }} {...tabSwipe.panHandlers}>
+  return <View
+    style={{ direction: 'rtl' }}
+    onTouchStart={(event) => {
+      const touch = event.nativeEvent.touches[0];
+      touchStart.current = touch ? { x: touch.pageX, y: touch.pageY } : null;
+    }}
+    onTouchEnd={(event) => {
+      const touch = event.nativeEvent.changedTouches[0];
+      if (touch) finishTabSwipe(touch.pageX, touch.pageY);
+      else touchStart.current = null;
+    }}
+    onTouchCancel={() => { touchStart.current = null; }}
+  >
     <View style={{ marginHorizontal: -22, marginTop: -12 }}>
       <Cover store={store} height={176} now={now}>
         <Pressable onPress={() => onOpenStore(null)} accessibilityRole="button" accessibilityLabel="رجوع إلى المتاجر" style={{ position: 'absolute', right: 16, top: 12, zIndex: 5, width: 40, height: 40, borderRadius: 13, backgroundColor: 'rgba(11,20,17,0.78)', alignItems: 'center', justifyContent: 'center' }}><Sym ios="arrow.right" android="arrow_forward" size={21} color="#FFFFFF" /></Pressable>
