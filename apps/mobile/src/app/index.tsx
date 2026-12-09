@@ -2,7 +2,7 @@ import { Children, Component, Fragment, createContext, isValidElement, useCallba
 import { confirmDialog } from '@/components/ConfirmDialog';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import type { Metadata } from 'expo-router/server';
-import { AccessibilityInfo, ActivityIndicator, Animated, AppState, BackHandler, Easing, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Switch, TextInput, View, type ScrollViewProps } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, AppState, BackHandler, Easing, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Switch, TextInput, View, useWindowDimensions, type ScrollViewProps } from 'react-native';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import * as Notifications from 'expo-notifications';
 import { useNetworkState } from 'expo-network';
@@ -4390,6 +4390,50 @@ function AppAnnouncementModal({ announcement, visible, theme, onDismiss }: { ann
   </Modal>;
 }
 
+/** Swipe inward from the left or right screen edge to go back one step, with an arrow that follows the finger. */
+function EdgeSwipeBack({ enabled, onBack, children }: { enabled: boolean; onBack: () => void; children: ReactNode }) {
+  const { width } = useWindowDimensions();
+  const EDGE = 28; const TRIGGER = 72;
+  const start = useRef<{ x: number; y: number; side: 'left' | 'right' } | null>(null);
+  const active = useRef(false);
+  const [progress] = useState(() => new Animated.Value(0));
+  const [side, setSide] = useState<'left' | 'right'>('left');
+  const inwardOf = (x: number) => { const s = start.current; return s ? (s.side === 'left' ? x - s.x : s.x - x) : 0; };
+  const reset = () => { start.current = null; if (active.current) { active.current = false; Animated.timing(progress, { toValue: 0, duration: 140, useNativeDriver: true }).start(); } };
+  const shift = progress.interpolate({ inputRange: [0, 1], outputRange: side === 'left' ? [-46, 10] : [46, -10] });
+  return <View
+    style={{ flex: 1 }}
+    onTouchStart={(event) => {
+      const touch = event.nativeEvent.touches[0];
+      if (!enabled || event.nativeEvent.touches.length !== 1 || !touch) { start.current = null; return; }
+      const x = touch.pageX;
+      start.current = x <= EDGE ? { x, y: touch.pageY, side: 'left' } : x >= width - EDGE ? { x, y: touch.pageY, side: 'right' } : null;
+    }}
+    onTouchEnd={() => { if (!active.current) start.current = null; }}
+    onMoveShouldSetResponderCapture={(event) => {
+      const s = start.current;
+      if (!enabled || !s) return false;
+      const inward = inwardOf(event.nativeEvent.pageX);
+      const dy = Math.abs(event.nativeEvent.pageY - s.y);
+      if (inward > 12 && inward > dy * 1.5) { active.current = true; setSide(s.side); return true; }
+      return false;
+    }}
+    onResponderTerminationRequest={() => false}
+    onResponderMove={(event) => progress.setValue(Math.max(0, Math.min(1, inwardOf(event.nativeEvent.pageX) / TRIGGER)))}
+    onResponderRelease={(event) => {
+      const done = active.current && inwardOf(event.nativeEvent.pageX) >= TRIGGER;
+      reset();
+      if (done) onBack();
+    }}
+    onResponderTerminate={reset}
+  >
+    {children}
+    <Animated.View pointerEvents="none" style={{ position: 'absolute', top: '45%', [side]: 0, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(11,20,17,0.9)', borderWidth: 1, borderColor: '#B7FF30', alignItems: 'center', justifyContent: 'center', opacity: progress, transform: [{ translateX: shift }], zIndex: 9000 }}>
+      <Text style={{ color: '#B7FF30', fontSize: 26, fontWeight: '900', lineHeight: 30 }}>{side === 'left' ? '‹' : '›'}</Text>
+    </Animated.View>
+  </View>;
+}
+
 export default function HomeScreen() {
   const { invite: rawInvite, openOrder: rawOpenOrder } = useLocalSearchParams<{ invite?: string | string[]; openOrder?: string | string[] }>();
   const router = useRouter();
@@ -4584,7 +4628,7 @@ export default function HomeScreen() {
             await supabase?.auth.signOut({ scope: 'local' });
           } finally { setSigningOut(false); }
         }} theme={theme} onToggleTheme={() => applyTheme(theme === 'dark' ? 'light' : 'dark')} />;
-  return <MobileThemeContext.Provider value={themeContext}><ToastProvider theme={theme}><View style={{ flex: 1, backgroundColor: colors.background }}><NetworkStatusBanner />{screen}{signingOut ? <View accessibilityRole="progressbar" accessibilityLabel="جاري تسجيل الخروج" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 14, backgroundColor: 'rgba(11,20,17,0.88)', zIndex: 9999 }}><ActivityIndicator size="large" color="#B7FF30" /><Text style={{ color: '#EEF3EE', fontSize: 16, fontWeight: '800' }}>جاري تسجيل الخروج…</Text></View> : null}</View><SessionStabilityReleaseNote visible={sessionReleaseNoteVisible} theme={theme} onDismiss={dismissSessionReleaseNote} /><AppAnnouncementModal announcement={appAnnouncement} visible={!!session && !passwordRecovery && !!appAnnouncement && !sessionReleaseNoteVisible} theme={theme} onDismiss={dismissAppAnnouncement} /><PhotoPickerHost theme={theme} /></ToastProvider></MobileThemeContext.Provider>;
+  return <MobileThemeContext.Provider value={themeContext}><ToastProvider theme={theme}><View style={{ flex: 1, backgroundColor: colors.background }}><NetworkStatusBanner /><EdgeSwipeBack enabled={!!session && !passwordRecovery && !signingOut} onBack={() => { internalBackActionRef.current?.(); }}>{screen}</EdgeSwipeBack>{signingOut ? <View accessibilityRole="progressbar" accessibilityLabel="جاري تسجيل الخروج" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 14, backgroundColor: 'rgba(11,20,17,0.88)', zIndex: 9999 }}><ActivityIndicator size="large" color="#B7FF30" /><Text style={{ color: '#EEF3EE', fontSize: 16, fontWeight: '800' }}>جاري تسجيل الخروج…</Text></View> : null}</View><SessionStabilityReleaseNote visible={sessionReleaseNoteVisible} theme={theme} onDismiss={dismissSessionReleaseNote} /><AppAnnouncementModal announcement={appAnnouncement} visible={!!session && !passwordRecovery && !!appAnnouncement && !sessionReleaseNoteVisible} theme={theme} onDismiss={dismissAppAnnouncement} /><PhotoPickerHost theme={theme} /></ToastProvider></MobileThemeContext.Provider>;
 }
 
 const styleDefinitions = {
