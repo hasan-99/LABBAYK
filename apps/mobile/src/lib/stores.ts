@@ -1,7 +1,7 @@
 // Partner stores: types, opening hours, offer progress and the text written into an order.
 // Pure functions only (no React Native imports) so scripts/test-stores.mjs can test them directly.
 
-export type StoreKind = 'bazouriya' | 'roastery' | 'restaurant' | 'asroniyeh' | 'accessories_gifts' | 'bookstore' | 'butcher' | 'sweets' | 'grocery' | 'bakery' | 'other';
+export type StoreKind = 'bazouriya' | 'roastery' | 'restaurant' | 'asroniyeh' | 'accessories_gifts' | 'bookstore' | 'butcher' | 'sweets' | 'grocery' | 'bakery' | 'cleaning' | 'other';
 export type StoreTone = 'lime' | 'dark' | 'mint' | 'sun' | 'rose' | 'sky';
 export type StoreIcon = 'storefront' | 'restaurant' | 'bakery_dining' | 'shopping_cart' | 'local_cafe' | 'icecream';
 
@@ -30,6 +30,7 @@ export const STORE_KINDS: { key: StoreKind; label: string; plural: string }[] = 
   { key: 'sweets', label: 'حلويات', plural: 'حلويات' },
   { key: 'grocery', label: 'سوبرماركت', plural: 'سوبرماركت' },
   { key: 'bakery', label: 'مخبز', plural: 'مخابز' },
+  { key: 'cleaning', label: 'منظفات', plural: 'منظفات' },
   { key: 'other', label: 'غير ذلك', plural: 'غير ذلك' },
 ];
 export const STORE_ICONS: { key: StoreIcon; label: string }[] = [
