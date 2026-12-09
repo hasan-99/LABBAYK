@@ -652,6 +652,7 @@ function StoreTab({ p, store, now, busy, canWrite, paused, ownerName, email, pro
   const [nameText, setNameText] = useState(ownerName);
   const [phoneText, setPhoneText] = useState(phone);
   const [inviteCode, setInviteCode] = useState('');
+  const [showInviteForm, setShowInviteForm] = useState(false);
   const support = useSupportContact();
   useEffect(() => setNameText(ownerName), [ownerName]);
   useEffect(() => setPhoneText(phone), [phone, store.id]);
@@ -671,12 +672,15 @@ function StoreTab({ p, store, now, busy, canWrite, paused, ownerName, email, pro
         <View style={{ flex: 1 }}><Text style={{ color: p.muted, fontSize: 11.5, textAlign: 'right' }}>{title}</Text><Text style={{ color: p.text, fontSize: 14, fontWeight: '800', textAlign: 'right' }}>{text}</Text></View>
       </View>)}
     </View>
-    <View style={{ backgroundColor: p.surface, borderRadius: 20, borderWidth: 1, borderColor: p.border, padding: 14, gap: 10 }}>
-      <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>ربط محل آخر</Text>
-      <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right' }}>إذا الإدارة أعطتك رمز دعوة لمحل ثاني، أدخله هون لربطه بنفس الحساب. بعدها بتقدر تبدّل بين محلاتك من أعلى الشاشة.</Text>
+    {showInviteForm ? <View style={{ backgroundColor: p.surface, borderRadius: 20, borderWidth: 1, borderColor: p.border, padding: 14, gap: 10 }}>
+      <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Pressable onPress={() => { setShowInviteForm(false); setInviteCode(''); }} accessibilityRole="button" accessibilityLabel="إغلاق ربط محل آخر" style={{ width: 36, height: 36, borderRadius: 12, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.muted, fontSize: 20, fontWeight: '900' }}>×</Text></Pressable>
+        <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>ربط محل آخر</Text>
+      </View>
+      <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right' }}>أدخل رمز الدعوة الذي أعطتك إياه الإدارة لربط المحل بنفس حسابك.</Text>
       <TextInput value={inviteCode} onChangeText={(value) => setInviteCode(value.replace(/[^0-9a-z]/gi, '').toUpperCase().slice(0, 12))} maxLength={12} autoCapitalize="characters" autoCorrect={false} placeholder="رمز الدعوة" placeholderTextColor={p.muted} accessibilityLabel="رمز دعوة المحل" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, minHeight: 50, textAlign: 'center', writingDirection: 'ltr', letterSpacing: 2, fontSize: 17, fontWeight: '900' }} />
-      <Btn p={p} label="ربط محل جديد" disabled={!canWrite || inviteCode.length < 6} busy={busy === 'store-invite'} onPress={() => void onRedeemStoreInvite(inviteCode).then((linked) => { if (linked) setInviteCode(''); })} />
-    </View>
+      <Btn p={p} label="ربط محل جديد" disabled={!canWrite || inviteCode.length < 6} busy={busy === 'store-invite'} onPress={() => void onRedeemStoreInvite(inviteCode).then((linked) => { if (linked) { setInviteCode(''); setShowInviteForm(false); } })} />
+    </View> : <Btn p={p} tone="quiet" label="＋ ربط محل جديد" onPress={() => setShowInviteForm(true)} />}
     <View style={{ backgroundColor: p.surface, borderRadius: 20, borderWidth: 1, borderColor: profileComplete ? p.border : p.goldFg, padding: 14, gap: 10 }}>
       <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         <View style={{ flex: 1, gap: 3 }}><Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>بيانات صاحب المحل</Text>{!profileComplete ? <Text style={{ color: p.goldFg, fontSize: 11.5, textAlign: 'right' }}>الاسم والإيميل والجوال مطلوبين لاستقبال الطلبات</Text> : null}</View>
