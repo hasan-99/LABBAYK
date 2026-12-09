@@ -45,6 +45,21 @@ const ART: Record<StoreKind, [string, string, string]> = {
   bazouriya: ['🥜', '🧈', '🌻'], roastery: ['🥜', '☕', '🍫'], restaurant: ['🌯', '🍟', '🥤'], asroniyeh: ['🥙', '🥪', '🧆'], accessories_gifts: ['🎁', '👜', '💍'], bookstore: ['📚', '✏️', '📒'], butcher: ['🥩', '🍖', '🥓'], sweets: ['🧁', '🍯', '🍰'], grocery: ['🛒', '🥛', '🍞'], bakery: ['🥖', '🥐', '🍞'], cleaning: ['🧴', '🧼', '🧽'], other: ['🛍️', '🏷️', '⭐'],
 };
 const IOS_ICON: Record<StoreIcon, SFSymbol> = { storefront: 'storefront.fill', restaurant: 'fork.knife', bakery_dining: 'birthday.cake.fill', shopping_cart: 'cart.fill', local_cafe: 'cup.and.saucer.fill', icecream: 'snowflake' };
+const FILTER_KIND_ICON: Record<StoreKind | 'all', { ios: SFSymbol; android: AndroidSymbol }> = {
+  all: { ios: 'storefront.fill', android: 'storefront' },
+  bazouriya: { ios: 'leaf.fill', android: 'grain' },
+  roastery: { ios: 'cup.and.saucer.fill', android: 'coffee' },
+  restaurant: { ios: 'fork.knife', android: 'restaurant' },
+  asroniyeh: { ios: 'takeoutbag.and.cup.and.straw.fill', android: 'takeout_dining' },
+  accessories_gifts: { ios: 'gift.fill', android: 'featured_seasonal_and_gifts' },
+  bookstore: { ios: 'book.closed.fill', android: 'menu_book' },
+  butcher: { ios: 'fork.knife', android: 'set_meal' },
+  sweets: { ios: 'birthday.cake.fill', android: 'cake' },
+  grocery: { ios: 'cart.fill', android: 'grocery' },
+  bakery: { ios: 'birthday.cake.fill', android: 'bakery_dining' },
+  cleaning: { ios: 'sparkles', android: 'cleaning_services' },
+  other: { ios: 'square.grid.2x2.fill', android: 'category' },
+};
 
 /** The store's logo when it has one (circle-cropped by the parent), otherwise its icon. */
 function Mark({ store, size, color }: { store: Store; size: number; color: string }) {
@@ -184,8 +199,10 @@ function StoresList({ stores, loading, failed, online, theme, onOpenStore, onRef
           <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingBottom: 8 }}>
             {filterOptions.map((option) => {
               const selected = draftKind === option.key;
-              return <Pressable key={option.key} onPress={() => setDraftKind(option.key)} accessibilityRole="radio" accessibilityState={{ selected }} style={{ width: '48%', minHeight: 48, paddingHorizontal: 11, borderRadius: 14, borderWidth: 1, borderColor: selected ? LIME : p.border, backgroundColor: selected ? LIME : p.field, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 5 }}>
-                <Text numberOfLines={1} style={{ flex: 1, color: selected ? INK : p.text, fontSize: 13.5, fontWeight: selected ? '900' : '800', textAlign: 'right' }}>{option.label}</Text>
+              const icon = FILTER_KIND_ICON[option.key];
+              return <Pressable key={option.key} onPress={() => setDraftKind(option.key)} accessibilityRole="radio" accessibilityState={{ selected }} style={{ width: '48%', minHeight: 50, paddingHorizontal: 9, borderRadius: 14, borderWidth: 1, borderColor: selected ? LIME : p.border, backgroundColor: selected ? LIME : p.field, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                <View style={{ width: 27, height: 27, borderRadius: 9, backgroundColor: selected ? 'rgba(11,20,17,0.10)' : p.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ...icon, web: icon.android }} tintColor={selected ? INK : theme === 'dark' ? LIME : p.accent} size={16} /></View>
+                <Text numberOfLines={1} style={{ flex: 1, color: selected ? INK : p.text, fontSize: 12.5, fontWeight: selected ? '900' : '800', textAlign: 'right' }}>{option.label}</Text>
                 <Text style={{ color: selected ? '#25381A' : p.muted, fontSize: 11, fontWeight: '800' }}>{option.count}</Text>
               </Pressable>;
             })}
