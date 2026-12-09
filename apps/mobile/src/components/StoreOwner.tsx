@@ -671,9 +671,7 @@ function OwnerItemSheet({ p, busy, fixedPriceRequired, initial, categories, onSa
   const pickImage = async () => {
     setPickingImage(true);
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) { toast('اسمح للتطبيق بالوصول للصور حتى تختار صورة للصنف.'); return; }
-      const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.75, exif: false });
+      const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.75, exif: false, legacy: Platform.OS === 'android' });
       if (picked.canceled) return;
       const asset = picked.assets[0];
       const compressed = await shrinkPhoto(asset, 720, 0.58);

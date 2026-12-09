@@ -301,7 +301,7 @@ function StoreForm({ p, busy, initial, phoneInitial, phoneSupported, onSave, onD
   const [logoError, setLogoError] = useState('');
   const pickLogo = async () => {
     setLogoError('');
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.8, exif: false });
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.8, exif: false, legacy: Platform.OS === 'android' });
     if (result.canceled || !result.assets[0]) return;
     const picked = result.assets[0];
     const shrunk = await shrinkPhoto(picked, 512, 0.82);

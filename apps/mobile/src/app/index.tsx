@@ -1571,7 +1571,7 @@ function DriverWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onSho
     Animated.spring(tabScale, { toValue: 1, useNativeDriver: true, speed: 22, bounciness: 7 }).start();
   };
   const choosePhoto = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.78, exif: false });
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.78, exif: false, legacy: Platform.OS === 'android' });
     if (result.canceled || !result.assets[0]) return;
     const picked = result.assets[0];
     // A profile photo is shown at most ~120 px wide: 512 px keeps it sharp at a fraction of the size.
@@ -3782,7 +3782,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     return () => { active = false; };
   }, [userId]);
   const pickProfileAvatar = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.78, exif: false });
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.78, exif: false, legacy: Platform.OS === 'android' });
     if (result.canceled || !result.assets[0]) return;
     const picked = result.assets[0];
     // A profile photo is shown at most ~120 px wide: 512 px keeps it sharp at a fraction of the size.
