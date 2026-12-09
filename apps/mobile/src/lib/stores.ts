@@ -1,7 +1,7 @@
 // Partner stores: types, opening hours, offer progress and the text written into an order.
 // Pure functions only (no React Native imports) so scripts/test-stores.mjs can test them directly.
 
-export type StoreKind = 'bazouriya' | 'roastery' | 'restaurant' | 'sweets' | 'grocery' | 'bakery' | 'other';
+export type StoreKind = 'bazouriya' | 'roastery' | 'restaurant' | 'asroniyeh' | 'sweets' | 'grocery' | 'bakery' | 'other';
 export type StoreTone = 'lime' | 'dark' | 'mint' | 'sun';
 export type StoreIcon = 'storefront' | 'restaurant' | 'bakery_dining' | 'shopping_cart' | 'local_cafe' | 'icecream';
 
@@ -23,6 +23,7 @@ export const STORE_KINDS: { key: StoreKind; label: string; plural: string }[] = 
   { key: 'bazouriya', label: 'بزورية', plural: 'بزوريات' },
   { key: 'roastery', label: 'محمصة', plural: 'محامص' },
   { key: 'restaurant', label: 'مطعم', plural: 'مطاعم' },
+  { key: 'asroniyeh', label: 'عصرونية', plural: 'عصرونيات' },
   { key: 'sweets', label: 'حلويات', plural: 'حلويات' },
   { key: 'grocery', label: 'سوبرماركت', plural: 'سوبرماركت' },
   { key: 'bakery', label: 'مخبز', plural: 'مخابز' },
@@ -38,6 +39,7 @@ export const STORE_TONE_COLORS: Record<StoreTone, { bg: string; fg: string }> = 
   lime: { bg: '#B7FF30', fg: '#0B1411' }, dark: { bg: '#1F4A2E', fg: '#DFFFAD' }, mint: { bg: '#52D5A0', fg: '#062418' }, sun: { bg: '#F5C268', fg: '#3A2400' },
 };
 export const kindLabel = (kind: string) => STORE_KINDS.find((k) => k.key === kind)?.label ?? 'محل';
+export const isFixedMenuStore = (kind: StoreKind | string) => kind === 'restaurant' || kind === 'asroniyeh';
 
 // ---------- Opening hours (Damascus local time) ----------
 export const DAMASCUS_TZ = 'Asia/Damascus';
@@ -166,7 +168,7 @@ export function buildOrderBlock(store: Store, lines: StoreLine[], now: Date = ne
     const item = itemOf(store, line.itemId);
     const name = line.customName ?? item?.name;
     if (name && line.qty > 0 && line.value > 0 && (!item || !isSoldOut(item, now))) {
-      out.push(`${orderLineText(name, line)}${line.customNote ? ` — ${store.kind === 'restaurant' ? 'ملاحظة للمطعم' : 'ملاحظة'}: ${line.customNote}` : ''}`);
+      out.push(`${orderLineText(name, line)}${line.customNote ? ` — ملاحظة للمحل: ${line.customNote}` : ''}`);
       kept.push(line);
     }
   }

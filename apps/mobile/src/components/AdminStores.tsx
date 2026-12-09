@@ -9,7 +9,7 @@ import { sfName } from '@/lib/sf-symbols';
 import { AppText as Text } from '@/components/AppText';
 import { useAppToast } from '@/components/Toast';
 import { supabase } from '@/lib/supabase';
-import { HOUR_OPTIONS, MAX_FIXED_PRICE, STORE_ICONS, STORE_KINDS, STORE_TONES, STORE_TONE_COLORS, amountLabel, formatHour, hoursLabel, kindLabel, parseWhole, untilLabel, type StoreIcon, type StoreKind, type StoreTone } from '@/lib/stores';
+import { HOUR_OPTIONS, MAX_FIXED_PRICE, STORE_ICONS, STORE_KINDS, STORE_TONES, STORE_TONE_COLORS, amountLabel, formatHour, hoursLabel, isFixedMenuStore, kindLabel, parseWhole, untilLabel, type StoreIcon, type StoreKind, type StoreTone } from '@/lib/stores';
 
 // Admin: manage partner stores, items and offers from the phone, inside the admin «المزيد» tab
 // (the top bar and tab bar stay). Designed to match the approved prototype: a summary card, a stores
@@ -220,7 +220,7 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
             {pencil(`تعديل ${item.name}`, () => setSheet({ kind: 'item', id: item.id }))}
           </View>)}</View>
         </View>)}
-        <View style={{ ...rtl, flexDirection: 'row', gap: 8, padding: 12, borderRadius: 14, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border }}><Sym name="info" size={16} color={p.muted} /><Text style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 19 }}>{store.kind === 'restaurant' ? 'أصناف المطعم لازم يكون لها سعر ثابت. الزبون يختار الوجبة والكمية، والطلبات الخاصة توصل للمطعم كنص.' : 'فينا نحدد سعر ثابت للوجبات والقطع. الأصناف بدون سعر بتضل بالوزن أو بالمبلغ، وصاحب المحل بيأكد السعر النهائي للطلب.'}</Text></View>
+        <View style={{ ...rtl, flexDirection: 'row', gap: 8, padding: 12, borderRadius: 14, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border }}><Sym name="info" size={16} color={p.muted} /><Text style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 19 }}>{isFixedMenuStore(store.kind) ? 'أصناف المطعم والعصرونية لازم يكون لها سعر ثابت. الزبون يختار الصنف والكمية، والطلبات الخاصة توصل للمحل كنص.' : 'فينا نحدد سعر ثابت للوجبات والقطع. الأصناف بدون سعر بتضل بالوزن أو بالمبلغ، وصاحب المحل بيأكد السعر النهائي للطلب.'}</Text></View>
       </> : null}
 
       {store && tab === 'offers' ? <>
@@ -238,7 +238,7 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
         </View>; })}</View> : null}
       </> : null}
 
-      {store && sheet?.kind === 'item' ? <ItemSheet p={p} busy={busy} fixedPriceRequired={store.kind === 'restaurant'} initial={sheet.id ? items.find((i) => i.id === sheet.id) ?? null : null} categories={[...new Set(myItems.map((i) => i.category))]} onClose={() => setSheet(null)}
+      {store && sheet?.kind === 'item' ? <ItemSheet p={p} busy={busy} fixedPriceRequired={isFixedMenuStore(store.kind)} initial={sheet.id ? items.find((i) => i.id === sheet.id) ?? null : null} categories={[...new Set(myItems.map((i) => i.category))]} onClose={() => setSheet(null)}
         onSave={(v) => void run(() => sheet.id ? supabase!.from('store_items').update(v).eq('id', sheet.id) : supabase!.from('store_items').insert({ ...v, store_id: store.id, sort_order: myItems.length }), 'انحفظ الصنف.', () => setSheet(null))} /> : null}
       {store && sheet?.kind === 'offer' ? <OfferSheet p={p} busy={busy} items={myItems} initial={sheet.id ? offers.find((o) => o.id === sheet.id) ?? null : null} onClose={() => setSheet(null)}
         onSave={(v) => void run(() => sheet.id ? supabase!.from('store_offers').update(v).eq('id', sheet.id) : supabase!.from('store_offers').insert({ ...v, store_id: store.id, active: true }), 'انحفظ العرض.', () => setSheet(null))} /> : null}

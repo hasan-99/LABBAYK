@@ -12,7 +12,7 @@ import { supabase } from '@/lib/supabase';
 import { cacheKey, createRefreshScheduler, readMemory, readPersisted, writePersisted } from '@/lib/data-cache';
 import { storeLogoUrl } from '@/lib/stores-data';
 import { useSupportContact, whatsappUrl } from '@/lib/support-contact';
-import { agoLabel, formatHour, groupItems, hoursLabel, isPaused, isSoldOut, kindLabel, ownerOrderGroup, parseAmount, pauseEndLabel, pauseUntil, type StoreItem, type StoreKind } from '@/lib/stores';
+import { agoLabel, formatHour, groupItems, hoursLabel, isFixedMenuStore, isPaused, isSoldOut, kindLabel, ownerOrderGroup, parseAmount, pauseEndLabel, pauseUntil, type StoreItem, type StoreKind } from '@/lib/stores';
 
 // The restaurant-owner app: three tabs (الطلبات / القائمة / المحل). The owner answers new orders with a
 // preparation time, types the purchase total when the order is ready, sees the driver's name and phone once one
@@ -319,7 +319,7 @@ export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSig
         onReady={async (order) => { if (await ask('الطلب جاهز؟', `رح نبلّغ السائق والزبون إنو طلب #${order.order_id.slice(0, 6)} جاهز للاستلام.`, 'جاهز')) void run(`ready-${order.order_id}`, () => supabase!.rpc('store_mark_order_ready', { p_order_id: order.order_id }), 'الطلب جاهز وبلّغنا السائق والزبون'); }}
         />
         : activeTab === 'history' ? <HistoryTab p={p} userId={userId} />
-        : activeTab === 'menu' ? <MenuTab p={p} items={items} now={now} busy={busy} canWrite={canWrite} fixedPriceRequired={store.kind === 'restaurant'} onToggle={(item, available) => void run(`item-${item.id}`, () => supabase!.rpc('store_set_item_available', { p_item_id: item.id, p_available: available }), available ? `${item.name} رجع متوفر` : `${item.name} صار مخفي لحد ما ترجّعه`)}
+        : activeTab === 'menu' ? <MenuTab p={p} items={items} now={now} busy={busy} canWrite={canWrite} fixedPriceRequired={isFixedMenuStore(store.kind)} onToggle={(item, available) => void run(`item-${item.id}`, () => supabase!.rpc('store_set_item_available', { p_item_id: item.id, p_available: available }), available ? `${item.name} رجع متوفر` : `${item.name} صار مخفي لحد ما ترجّعه`)}
           onSaveItem={async (initial, values) => {
             const result = initial
               ? await run(`save-item-${initial.id}`, () => supabase!.from('store_items').update(values).eq('id', initial.id).eq('store_id', store.id), `تعدّل ${values.name}`)
@@ -615,7 +615,7 @@ function OwnerItemSheet({ p, busy, fixedPriceRequired, initial, categories, onSa
     <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>{OWNER_ITEM_UNITS.slice(0, 12).map((value) => <Pressable key={value} onPress={() => { setUnit(value); setCustomUnit(false); }} accessibilityRole="button" accessibilityState={{ selected: !customUnit && unit === value }} style={{ minHeight: 38, paddingHorizontal: 11, borderRadius: 13, justifyContent: 'center', backgroundColor: !customUnit && unit === value ? p.accent : p.bg, borderWidth: 1, borderColor: !customUnit && unit === value ? p.accent : p.border }}><Text style={{ color: !customUnit && unit === value ? p.onAccent : p.text, fontSize: 12, fontWeight: '800' }}>{value}</Text></Pressable>)}</View>
     <Pressable onPress={() => setCustomUnit((value) => !value)} accessibilityRole="button" accessibilityState={{ selected: customUnit }} style={{ alignSelf: 'flex-start', minHeight: 38, justifyContent: 'center', paddingHorizontal: 10 }}><Text style={{ color: p.accent, fontSize: 13, fontWeight: '900' }}>{customUnit ? 'اختيار وحدة من القائمة' : '＋ وحدة مخصصة'}</Text></Pressable>
     {customUnit ? <TextInput value={unit} onChangeText={(value) => setUnit(value.slice(0, 20))} maxLength={20} placeholder="اكتب الوحدة" placeholderTextColor={p.muted} style={inputStyle} /> : null}
-    <Text style={{ color: p.muted, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>{fixedPriceRequired ? 'السعر الثابت · مطلوب للمطاعم' : 'السعر الثابت · اختياري'}</Text>
+    <Text style={{ color: p.muted, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>{fixedPriceRequired ? 'السعر الثابت · مطلوب للمطاعم والعصرونيات' : 'السعر الثابت · اختياري'}</Text>
     <TextInput value={priceText} onChangeText={(value) => setPriceText(value.replace(/[^0-9٠-٩]/g, '').slice(0, 9))} keyboardType="number-pad" placeholder={fixedPriceRequired ? 'السعر بالليرة السورية' : 'اتركه فارغاً للبيع بالوزن أو المبلغ'} placeholderTextColor={p.muted} style={inputStyle} />
     <TextInput value={description} onChangeText={(value) => setDescription(value.slice(0, 80))} maxLength={80} placeholder="وصف قصير (اختياري)" placeholderTextColor={p.muted} style={inputStyle} />
     <TextInput value={emoji} onChangeText={(value) => setEmoji(value.slice(0, 8))} maxLength={8} placeholder="إيموجي الصنف" placeholderTextColor={p.muted} style={{ ...inputStyle, textAlign: 'center' }} />
