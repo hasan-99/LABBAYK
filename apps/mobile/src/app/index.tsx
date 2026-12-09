@@ -41,7 +41,7 @@ import { StoreOwnerWorkspace } from '@/components/StoreOwner';
 import { onRoleRefresh } from '@/lib/role-refresh';
 import { addCustomLine, addLine, buildOrderBlock, changeLineQty, earnedOffers, qtyByItem, setLineNote, stripOrderBlock, type Store, type StoreLine, type StoreMode } from '@/lib/stores';
 import { AppExtrasSection } from '@/components/AppExtrasSection';
-import { isOnboardingDone, markOnboardingDone, maybeRequestInAppReview, noteAppSeen } from '@/lib/app-growth-device';
+import { isOnboardingDone, markOnboardingDone, noteAppSeen } from '@/lib/app-growth-device';
 import { isNewAccount, type OnboardingRole } from '@/lib/app-growth';
 
 const c: any = tokens.color;
@@ -3926,13 +3926,6 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   useEffect(() => { if ((tab === 'home' || tab === 'orders') && ordersFetchedAt.current && Date.now() - ordersFetchedAt.current > 30 * 1000) refreshOrdersRef.current?.(); }, [tab]);
   const activeCustomerOrders = orders.filter((order) => customerGroup(order.status) === 'live');
   const completedCustomerOrders = orders.filter((order) => customerGroup(order.status) === 'done').length;
-  // A calm moment for Google Play's review card: the person is looking at their orders and has already
-  // received some. The timing rules (2+ delivered orders, 3+ days, 120 days apart, 3 times max) live in app-growth.
-  useEffect(() => {
-    if (tab !== 'orders' || !online || completedCustomerOrders < 2) return;
-    const timer = setTimeout(() => { void maybeRequestInAppReview(completedCustomerOrders); }, 2500);
-    return () => clearTimeout(timer);
-  }, [tab, online, completedCustomerOrders]);
   // One accepted order: the home screen shows the delivery countdown. Several orders (or none accepted yet): the plain banner.
   const countdownOrder = activeCustomerOrders.length === 1 && hasCountdown(activeCustomerOrders[0].status, activeCustomerOrders[0].accepted_at) ? activeCustomerOrders[0] : null;
   // Right after delivery: "بالهنا والشفا" on the newest delivered order (the card hides itself after three minutes).
