@@ -2,7 +2,7 @@ import { Children, Component, Fragment, createContext, isValidElement, useCallba
 import { confirmDialog } from '@/components/ConfirmDialog';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import type { Metadata } from 'expo-router/server';
-import { AccessibilityInfo, ActivityIndicator, Animated, AppState, Easing, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Switch, TextInput, View, type ScrollViewProps } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, AppState, BackHandler, Easing, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Switch, TextInput, View, type ScrollViewProps } from 'react-native';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import * as Notifications from 'expo-notifications';
 import { useNetworkState } from 'expo-network';
@@ -4397,6 +4397,7 @@ function AppAnnouncementModal({ announcement, visible, theme, onDismiss, onUpdat
 export default function HomeScreen() {
   const { invite: rawInvite, openOrder: rawOpenOrder } = useLocalSearchParams<{ invite?: string | string[]; openOrder?: string | string[] }>();
   const router = useRouter();
+  const exitPromptOpen = useRef(false);
   const inviteFromLink = Array.isArray(rawInvite) ? rawInvite[0] : rawInvite;
   const openOrderId = Array.isArray(rawOpenOrder) ? rawOpenOrder[0] : rawOpenOrder;
   const [inviteToken, setInviteToken] = useState('');
@@ -4415,6 +4416,24 @@ export default function HomeScreen() {
     void AsyncStorage.setItem(mobileThemeKey, nextTheme).catch(() => {});
   }, []);
   useEffect(() => { void noteAppSeen(); }, []);
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !ready || !session || passwordRecovery || signingOut) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      // Let Expo Router handle real route history; ask only when back would exit the app.
+      if (router.canGoBack()) return false;
+      if (exitPromptOpen.current) return true;
+      exitPromptOpen.current = true;
+      void confirmDialog('مغادرة التطبيق؟', 'هل تريد الخروج من تطبيق لبّيك؟', 'مغادرة', {
+        cancelLabel: 'بقاء',
+        danger: true,
+        theme,
+      }).then((shouldExit) => {
+        if (shouldExit) BackHandler.exitApp();
+      }).finally(() => { exitPromptOpen.current = false; });
+      return true;
+    });
+    return () => subscription.remove();
+  }, [ready, session?.user.id, passwordRecovery, signingOut, router, theme]);
   useEffect(() => {
     let active = true;
     void AsyncStorage.getItem(mobileThemeKey).then((savedTheme) => {
