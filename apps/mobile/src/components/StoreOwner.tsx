@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, AppState, Keyboard, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Switch, TextInput, Vibration, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
 import { confirmDialog } from '@/components/ConfirmDialog';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SymbolView, type AndroidSymbol } from 'expo-symbols';
@@ -10,7 +11,8 @@ import { AppText as Text } from '@/components/AppText';
 import { useAppToast } from '@/components/Toast';
 import { supabase } from '@/lib/supabase';
 import { cacheKey, createRefreshScheduler, readMemory, readPersisted, writePersisted } from '@/lib/data-cache';
-import { storeLogoUrl } from '@/lib/stores-data';
+import { storeItemImageUrl, storeLogoUrl } from '@/lib/stores-data';
+import { shrinkPhoto, type ShrunkPhoto } from '@/lib/image-compress';
 import { useSupportContact, whatsappUrl } from '@/lib/support-contact';
 import { agoLabel, formatHour, groupItems, hoursLabel, isFixedMenuStore, isPaused, isSoldOut, kindLabel, ownerOrderGroup, parseAmount, pauseEndLabel, pauseUntil, type StoreItem, type StoreKind } from '@/lib/stores';
 
@@ -29,7 +31,7 @@ const rtl = { direction: 'rtl' } as const;
 const money = new Intl.NumberFormat('en-US');
 
 type OStore = { id: string; name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; logo_path: string | null; paused_until: string | null };
-type OItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; sold_out_until: string | null; fixed_price_minor: number | null };
+type OItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; image_path: string | null; sort_order: number; sold_out_until: string | null; fixed_price_minor: number | null };
 type OOrder = Database['public']['Functions']['store_list_orders']['Returns'][number];
 type Sheet = { kind: 'accept' | 'reject' | 'add'; order: OOrder } | null;
 type OwnerWorkspaceData = { stores: OStore[]; items: OItem[]; orders: OOrder[]; phones: Record<string, string | null> };
@@ -47,6 +49,7 @@ function Sym({ name, size = 18, color }: { name: AndroidSymbol; size?: number; c
 const ask = (title: string, message: string, label: string) => confirmDialog(title, message, label);
 const errorText = (message: string) =>
   message.includes('already answered') ? 'تم الرد على هالطلب من قبل.' : message.includes('closed') ? 'هالطلب انتهى أو انلغى.' : message.includes('not being prepared') ? 'لازم تقبل الطلب أول.'
+    : message.includes('Item photo too large') ? 'الصورة كبيرة حتى بعد الضغط. جرّب صورة ثانية.'
     : message.includes('Purchase already recorded') ? 'سعر هالطلب مسجّل من قبل.' : message.includes('Invalid item text') ? 'اكتب اسم الصنف (من حرفين لـ 60 حرف).' : message.includes('too long') ? 'نص الطلب صار طويل كتير.' : message.includes('Invalid price') ? 'اكتب السعر بشكل صحيح.' : message.includes('Preparation time') ? 'اختار وقت التجهيز.'
       : message.includes('not ready') ? 'الطلب لسا مو جاهز.' : message.includes('Invalid pause') ? 'مدة غير صحيحة.' : 'ما زبطت العملية. تأكد من الاتصال وحاول مرة ثانية.';
 
@@ -104,7 +107,7 @@ async function loadAll(userId: string): Promise<OwnerWorkspaceData | null> {
       if (result.error) result = await supabase!.from('stores').select('id,name,kind,area,open_hour,close_hour,paused_until').in('id', ids).order('created_at') as typeof result;
       return result;
     })(),
-    supabase.from('store_items').select('id,store_id,category,name,unit,description,emoji,sort_order,sold_out_until,fixed_price_minor').in('store_id', ids).order('sort_order').order('created_at'),
+    supabase.from('store_items').select('id,store_id,category,name,unit,description,emoji,image_path,sort_order,sold_out_until,fixed_price_minor').in('store_id', ids).order('sort_order').order('created_at'),
     supabase.rpc('store_list_orders'),
   ]);
   if (s.error || i.error || o.error) return null;
@@ -343,15 +346,36 @@ export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSig
         />
         : activeTab === 'history' ? <HistoryTab p={p} userId={userId} />
         : activeTab === 'menu' ? <MenuTab p={p} items={items} now={now} busy={busy} canWrite={canWrite} fixedPriceRequired={isFixedMenuStore(store.kind)} onToggle={(item, available) => void run(`item-${item.id}`, () => supabase!.rpc('store_set_item_available', { p_item_id: item.id, p_available: available }), available ? `${item.name} رجع متوفر` : `${item.name} صار مخفي لحد ما ترجّعه`)}
-          onSaveItem={async (initial, values) => {
-            const result = initial
-              ? await run(`save-item-${initial.id}`, () => supabase!.from('store_items').update(values).eq('id', initial.id).eq('store_id', store.id), `تعدّل ${values.name}`)
-              : await run('add-item', () => supabase!.from('store_items').insert({ ...values, store_id: store.id, sort_order: items.length }), `انضاف ${values.name}`);
+          onSaveItem={async (initial, values, imageDraft, removeImage) => {
+            let uploadedPath: string | null = null;
+            const result = await run(initial ? `save-item-${initial.id}` : 'add-item', async () => {
+              let imagePath = removeImage ? null : initial?.image_path ?? null;
+              if (imageDraft) {
+                const response = await fetch(imageDraft.uri);
+                const body = await response.arrayBuffer();
+                if (body.byteLength > 1_000_000) return { error: { message: 'Item photo too large' } };
+                uploadedPath = `${store.id}/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.jpg`;
+                const { error: uploadError } = await supabase!.storage.from('store-item-images').upload(uploadedPath, body, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false });
+                if (uploadError) { uploadedPath = null; return { error: uploadError }; }
+                imagePath = uploadedPath;
+              }
+              const nextValues = { ...values, image_path: imagePath };
+              const saved = initial
+                ? await supabase!.from('store_items').update(nextValues).eq('id', initial.id).eq('store_id', store.id)
+                : await supabase!.from('store_items').insert({ ...nextValues, store_id: store.id, sort_order: items.length });
+              if (saved.error && uploadedPath) { await supabase!.storage.from('store-item-images').remove([uploadedPath]); uploadedPath = null; }
+              if (!saved.error && initial?.image_path && initial.image_path !== imagePath) await supabase!.storage.from('store-item-images').remove([initial.image_path]);
+              return saved;
+            }, initial ? `تعدّل ${values.name}` : `انضاف ${values.name}`);
             return result;
           }}
           onDeleteItem={async (item) => {
             if (!(await ask('حذف الصنف؟', `رح ينحذف «${item.name}» من قائمة المحل، وأي عرض مرتبط فيه رح ينحذف كمان.`, 'حذف الصنف'))) return;
-            void run(`delete-item-${item.id}`, () => supabase!.from('store_items').delete().eq('id', item.id).eq('store_id', store.id), 'انحذف الصنف');
+            void run(`delete-item-${item.id}`, async () => {
+              const deleted = await supabase!.from('store_items').delete().eq('id', item.id).eq('store_id', store.id);
+              if (!deleted.error && item.image_path) await supabase!.storage.from('store-item-images').remove([item.image_path]);
+              return deleted;
+            }, 'انحذف الصنف');
           }} />
           : <StoreTab p={p} store={store} now={now} busy={busy} canWrite={canWrite} paused={pausedNow} ownerName={ownerName} email={email} profileComplete={ownerDetailsReady} phone={ownerPhone} profileLoaded={profileLoaded} onSignOut={onSignOut} onRedeemStoreInvite={redeemStoreInvite}
             onSaveStoreDetails={(area, openHour, closeHour) => run('store-details', () => supabase!.rpc('store_update_details', { p_store_id: store.id, p_area: area, p_open_hour: openHour, p_close_hour: closeHour }), 'انحفظ موقع المحل وساعات العمل')}
@@ -588,9 +612,17 @@ function RejectSheet({ p, order, busy, onClose, onReject }: { p: Palette; order:
 }
 // ---------------------------------------------------------------- menu
 type ItemDraft = Pick<OItem, 'category' | 'name' | 'unit' | 'description' | 'emoji' | 'fixed_price_minor'>;
-function MenuTab({ p, items, now, busy, canWrite, fixedPriceRequired, onToggle, onSaveItem, onDeleteItem }: { p: Palette; items: OItem[]; now: Date; busy: string | null; canWrite: boolean; fixedPriceRequired: boolean; onToggle: (item: OItem, available: boolean) => void; onSaveItem: (initial: OItem | null, values: ItemDraft) => Promise<boolean>; onDeleteItem: (item: OItem) => void }) {
+function OwnerItemPhoto({ uri }: { uri: string }) {
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return <>
+    {!loaded && !failed ? <View pointerEvents="none" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: '#304238', padding: 6, justifyContent: 'space-between' }}><View style={{ width: '60%', height: 6, borderRadius: 3, backgroundColor: '#40564A' }} /><View style={{ width: '80%', height: 6, borderRadius: 3, backgroundColor: '#40564A', alignSelf: 'flex-end' }} /></View> : null}
+    {!failed ? <Image source={{ uri }} contentFit="cover" cachePolicy="memory-disk" transition={120} onLoad={() => setLoaded(true)} onError={() => setFailed(true)} style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: loaded ? 1 : 0 }} /> : null}
+  </>;
+}
+function MenuTab({ p, items, now, busy, canWrite, fixedPriceRequired, onToggle, onSaveItem, onDeleteItem }: { p: Palette; items: OItem[]; now: Date; busy: string | null; canWrite: boolean; fixedPriceRequired: boolean; onToggle: (item: OItem, available: boolean) => void; onSaveItem: (initial: OItem | null, values: ItemDraft, imageDraft: ShrunkPhoto | null, removeImage: boolean) => Promise<boolean>; onDeleteItem: (item: OItem) => void }) {
   const [editing, setEditing] = useState<OItem | null | undefined>(undefined);
-  const asStoreItems: (StoreItem & { raw: OItem })[] = items.map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until, fixedPriceMinor: i.fixed_price_minor, raw: i }));
+  const asStoreItems: (StoreItem & { raw: OItem })[] = items.map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, imageUri: i.image_path ? storeItemImageUrl(i.image_path) : null, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until, fixedPriceMinor: i.fixed_price_minor, raw: i }));
   const groups = groupItems(asStoreItems) as { category: string; items: (StoreItem & { raw: OItem })[] }[];
   return <>
     <View>
@@ -602,7 +634,7 @@ function MenuTab({ p, items, now, busy, canWrite, fixedPriceRequired, onToggle, 
       <View style={{ backgroundColor: p.surface, borderRadius: 18, borderWidth: 1, borderColor: p.border, overflow: 'hidden' }}>
         {group.items.map((item, index) => { const out = isSoldOut(item, now);
           return <View key={item.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 11, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
-            <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', opacity: out ? 0.45 : 1 }}><Text style={{ fontSize: 25 }}>{item.emoji}</Text></View>
+            <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', opacity: out ? 0.45 : 1 }}><Text style={{ fontSize: 25 }}>{item.emoji}</Text>{item.imageUri ? <OwnerItemPhoto key={item.imageUri} uri={item.imageUri} /> : null}</View>
             <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: out ? p.muted : p.text, fontSize: 14, fontWeight: '800', textAlign: 'right' }}>{item.name}</Text><Text numberOfLines={1} style={{ color: out ? p.danger : p.muted, fontSize: 11, fontWeight: out ? '800' : '400', textAlign: 'right' }}>{out ? 'مخفي' : item.fixedPriceMinor ? `${item.unit} · ${money.format(item.fixedPriceMinor)} ل.س` : item.unit}</Text></View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
               <View style={{ width: 52, height: 40, alignItems: 'center', justifyContent: 'center' }}><Switch value={!out} disabled={!canWrite || busy === `item-${item.id}`} onValueChange={(next) => onToggle(item.raw, next)} accessibilityLabel={`${item.name}: ${out ? 'مخفي' : 'متوفر'}`} trackColor={{ true: p.accent, false: p.border }} /></View>
@@ -612,12 +644,18 @@ function MenuTab({ p, items, now, busy, canWrite, fixedPriceRequired, onToggle, 
           </View>; })}
       </View>
     </View>)}
-    {editing !== undefined ? <OwnerItemSheet key={editing?.id ?? 'new-item'} p={p} busy={!!busy} fixedPriceRequired={fixedPriceRequired} initial={editing} categories={[...new Set(items.map((item) => item.category))]} onClose={() => setEditing(undefined)} onSave={(values) => { void onSaveItem(editing, values).then((saved) => { if (saved) setEditing(undefined); }); }} /> : null}
+    {editing !== undefined ? <OwnerItemSheet key={editing?.id ?? 'new-item'} p={p} busy={!!busy} fixedPriceRequired={fixedPriceRequired} initial={editing} categories={[...new Set(items.map((item) => item.category))]} onClose={() => setEditing(undefined)} onSave={(values, imageDraft, removeImage) => { void onSaveItem(editing, values, imageDraft, removeImage).then((saved) => { if (saved) setEditing(undefined); }); }} /> : null}
   </>;
 }
 
 const OWNER_ITEM_UNITS = ['كيلو', 'غرام', 'حبة', 'عبوة', 'كيس', 'ربطة', 'صحن', 'وجبة', 'سندويشة', 'لتر', 'قطعة', 'علبة', 'باكيت', 'قارورة', 'صندوق', 'زوج', 'دستة', 'كوب', 'نفر', 'فروج'];
-function OwnerItemSheet({ p, busy, fixedPriceRequired, initial, categories, onSave, onClose }: { p: Palette; busy: boolean; fixedPriceRequired: boolean; initial: OItem | null; categories: string[]; onSave: (values: ItemDraft) => void; onClose: () => void }) {
+function OwnerItemSheet({ p, busy, fixedPriceRequired, initial, categories, onSave, onClose }: { p: Palette; busy: boolean; fixedPriceRequired: boolean; initial: OItem | null; categories: string[]; onSave: (values: ItemDraft, imageDraft: ShrunkPhoto | null, removeImage: boolean) => void; onClose: () => void }) {
+  const toast = useAppToast();
+  const [imageDraft, setImageDraft] = useState<ShrunkPhoto | null>(null);
+  const [removeImage, setRemoveImage] = useState(false);
+  const [pickingImage, setPickingImage] = useState(false);
+  const [previewLoaded, setPreviewLoaded] = useState(false);
+  const [previewFailed, setPreviewFailed] = useState(false);
   const [name, setName] = useState(initial?.name ?? '');
   const [category, setCategory] = useState(initial?.category ?? categories[0] ?? '');
   const [unit, setUnit] = useState(initial?.unit ?? (fixedPriceRequired ? 'وجبة' : 'كيلو'));
@@ -628,10 +666,42 @@ function OwnerItemSheet({ p, busy, fixedPriceRequired, initial, categories, onSa
   const price = parseAmount(priceText);
   const valid = name.trim().length >= 2 && name.trim().length <= 60 && category.trim().length > 0 && unit.trim().length > 0 && (!priceText.trim() || price !== null) && (!fixedPriceRequired || (price !== null && price > 0));
   const inputStyle = { color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, minHeight: 50, textAlign: 'right' as const, writingDirection: 'rtl' as const, fontSize: 15 };
+  const existingImage = initial?.image_path && !removeImage ? storeItemImageUrl(initial.image_path) : null;
+  const previewUri = imageDraft?.uri ?? existingImage;
+  const pickImage = async () => {
+    setPickingImage(true);
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) { toast('اسمح للتطبيق بالوصول للصور حتى تختار صورة للصنف.'); return; }
+      const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.75, exif: false });
+      if (picked.canceled) return;
+      const asset = picked.assets[0];
+      const compressed = await shrinkPhoto(asset, 720, 0.58);
+      if (!compressed) { toast('ما قدرنا نضغط الصورة. جرّب صورة ثانية.'); return; }
+      setImageDraft(compressed);
+      setRemoveImage(false);
+      setPreviewLoaded(false);
+      setPreviewFailed(false);
+    } catch { toast('ما قدرنا نفتح الصور. حاول مرة ثانية.'); }
+    finally { setPickingImage(false); }
+  };
   return <Sheet_ p={p} title={initial ? 'تعديل الصنف' : 'إضافة صنف جديد'} onClose={onClose}>
     <Text style={{ color: p.muted, fontSize: 12, lineHeight: 19, textAlign: 'right' }}>{categories.length ? 'القسم والوحدة مختارين تلقائياً.' : 'اكتب القسم واختر وحدة البيع.'} {fixedPriceRequired ? 'اكتب اسم الصنف وسعره الثابت؛ الوصف اختياري.' : 'اكتب اسم الصنف فقط؛ السعر والوصف اختياريان.'}</Text>
     <Text style={{ color: p.muted, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>اسم الصنف</Text>
     <TextInput value={name} onChangeText={(value) => setName(value.slice(0, 60))} maxLength={60} placeholder="مثال: بزر دوار الشمس" placeholderTextColor={p.muted} style={inputStyle} />
+    <Text style={{ color: p.muted, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>صورة المنتج · اختيارية</Text>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.bg }}>
+      <View style={{ width: 82, height: 82, borderRadius: 15, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+        {previewUri && !previewFailed ? <>
+          {!previewLoaded ? <View pointerEvents="none" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: '#304238', padding: 8, justifyContent: 'space-between' }}><View style={{ width: '60%', height: 7, borderRadius: 4, backgroundColor: '#40564A' }} /><View style={{ width: '80%', height: 7, borderRadius: 4, backgroundColor: '#40564A', alignSelf: 'flex-end' }} /></View> : null}
+          <Image key={previewUri} source={{ uri: previewUri }} contentFit="cover" cachePolicy="memory-disk" transition={120} onLoad={() => setPreviewLoaded(true)} onError={() => { setPreviewLoaded(true); setPreviewFailed(true); }} style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: previewLoaded ? 1 : 0 }} />
+        </> : <Text style={{ fontSize: 31 }}>{emoji || '🛒'}</Text>}
+      </View>
+      <View style={{ flex: 1, gap: 8 }}>
+        <Btn p={p} label={pickingImage ? 'جاري تجهيز الصورة…' : previewUri ? 'تغيير الصورة' : '＋ اختيار صورة'} tone="quiet" disabled={busy || pickingImage} busy={pickingImage} onPress={() => void pickImage()} />
+        {previewUri ? <Pressable disabled={busy || pickingImage} onPress={() => { setImageDraft(null); setRemoveImage(!!initial?.image_path); setPreviewLoaded(false); setPreviewFailed(false); }} accessibilityRole="button" style={{ minHeight: 32, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.danger, fontSize: 12, fontWeight: '800' }}>إزالة الصورة</Text></Pressable> : <Text style={{ color: p.muted, fontSize: 11, lineHeight: 16, textAlign: 'right' }}>نضغط الصورة ونحولها قبل رفعها لتخفيف البيانات.</Text>}
+      </View>
+    </View>
     <Text style={{ color: p.muted, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>القسم</Text>
     {categories.length ? <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>{categories.map((value) => <Pressable key={value} onPress={() => setCategory(value)} accessibilityRole="button" accessibilityState={{ selected: category === value }} style={{ minHeight: 38, paddingHorizontal: 11, borderRadius: 13, justifyContent: 'center', backgroundColor: category === value ? p.accent : p.bg, borderWidth: 1, borderColor: category === value ? p.accent : p.border }}><Text style={{ color: category === value ? p.onAccent : p.text, fontSize: 12, fontWeight: '800' }}>{value}</Text></Pressable>)}</View> : null}
     <TextInput value={category} onChangeText={(value) => setCategory(value.slice(0, 40))} maxLength={40} placeholder={categories.length ? 'أو اكتب قسماً جديداً' : 'اكتب اسم القسم'} placeholderTextColor={p.muted} style={inputStyle} />
@@ -643,7 +713,7 @@ function OwnerItemSheet({ p, busy, fixedPriceRequired, initial, categories, onSa
     <TextInput value={priceText} onChangeText={(value) => setPriceText(value.replace(/[^0-9٠-٩]/g, '').slice(0, 9))} keyboardType="number-pad" placeholder={fixedPriceRequired ? 'السعر بالليرة السورية' : 'اتركه فارغاً للبيع بالوزن أو المبلغ'} placeholderTextColor={p.muted} style={inputStyle} />
     <TextInput value={description} onChangeText={(value) => setDescription(value.slice(0, 80))} maxLength={80} placeholder="وصف قصير (اختياري)" placeholderTextColor={p.muted} style={inputStyle} />
     <TextInput value={emoji} onChangeText={(value) => setEmoji(value.slice(0, 8))} maxLength={8} placeholder="إيموجي الصنف" placeholderTextColor={p.muted} style={{ ...inputStyle, textAlign: 'center' }} />
-    <Btn p={p} label={initial ? 'حفظ التعديلات' : 'إضافة الصنف'} disabled={!valid} busy={busy} onPress={() => onSave({ category: category.trim(), name: name.trim(), unit: unit.trim(), description: description.trim() || null, emoji: emoji.trim() || '🛒', fixed_price_minor: priceText.trim() ? price : null })} />
+    <Btn p={p} label={initial ? 'حفظ التعديلات' : 'إضافة الصنف'} disabled={!valid} busy={busy || pickingImage} onPress={() => onSave({ category: category.trim(), name: name.trim(), unit: unit.trim(), description: description.trim() || null, emoji: emoji.trim() || '🛒', fixed_price_minor: priceText.trim() ? price : null }, imageDraft, removeImage)} />
   </Sheet_>;
 }
 

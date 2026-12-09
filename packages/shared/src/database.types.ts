@@ -952,6 +952,7 @@ export type Database = {
           created_at: string
           description: string | null
           emoji: string
+          image_path: string | null
           id: string
           name: string
           sort_order: number
@@ -965,6 +966,7 @@ export type Database = {
           created_at?: string
           description?: string | null
           emoji: string
+          image_path?: string | null
           id?: string
           name: string
           sort_order?: number
@@ -978,6 +980,7 @@ export type Database = {
           created_at?: string
           description?: string | null
           emoji?: string
+          image_path?: string | null
           id?: string
           name?: string
           sort_order?: number

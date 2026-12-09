@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
-import { AccessibilityInfo, Animated, Easing, Keyboard, Modal, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { AppText as Text } from '@/components/AppText';
@@ -20,6 +20,18 @@ const palettes = {
 type Palette = typeof palettes.dark;
 const LIME = '#B7FF30';
 const INK = '#0B1411';
+
+function StoreItemPhoto({ uri }: { uri: string }) {
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return <>
+    {!loaded && !failed ? <View pointerEvents="none" style={{ ...StyleSheet.absoluteFill, backgroundColor: '#304238', padding: 8, justifyContent: 'space-between' }}>
+      <View style={{ width: '62%', height: 7, borderRadius: 4, backgroundColor: '#40564A' }} />
+      <View style={{ width: '80%', height: 7, borderRadius: 4, backgroundColor: '#40564A', alignSelf: 'flex-end' }} />
+    </View> : null}
+    {!failed ? <Image source={{ uri }} contentFit="cover" cachePolicy="memory-disk" transition={120} onLoad={() => setLoaded(true)} onError={() => setFailed(true)} style={{ ...StyleSheet.absoluteFill, opacity: loaded ? 1 : 0 }} /> : null}
+  </>;
+}
 
 const TONE: Record<StoreTone, { bg: string; ink: string; soft: string }> = {
   lime: { bg: '#B7FF30', ink: '#0B1411', soft: 'rgba(255,255,255,0.38)' },
@@ -311,7 +323,10 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
             const mine = lines.filter((line) => line.itemId === item.id);
             return <Animated.View key={item.id} ref={(node) => { rowRefs.current[item.id] = node as unknown as View | null; }} collapsable={false} style={{ borderBottomWidth: 1, borderBottomColor: p.divider, paddingVertical: 12, opacity: out ? 0.5 : 1, backgroundColor: flashing ? flash.interpolate({ inputRange: [0, 1], outputRange: ['rgba(183,255,48,0)', 'rgba(183,255,48,0.18)'] }) : 'transparent' }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                <View style={{ width: 64, height: 64, borderRadius: 18, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 33 }}>{item.emoji}</Text></View>
+                <View style={{ width: 64, height: 64, borderRadius: 18, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+                  <Text style={{ fontSize: 33 }}>{item.emoji}</Text>
+                  {item.imageUri ? <StoreItemPhoto key={item.imageUri} uri={item.imageUri} /> : null}
+                </View>
                 <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800' }}>{item.name}</Text><Text style={{ color: out ? '#FF8A8A' : p.muted, fontSize: 11.5, lineHeight: 18, fontWeight: out ? '800' : '400' }}>{out ? 'غير متوفر حالياً' : item.fixedPriceMinor != null ? `${amountLabel(item.fixedPriceMinor)} · ${item.unit}${item.description ? ` · ${item.description}` : ''}` : `بالوزن أو بالمبلغ${item.description ? ` · ${item.description}` : ''}`}</Text></View>
                 <Pressable disabled={!can} onPress={() => setPickId(picking ? null : item.id)} accessibilityRole="button" accessibilityState={{ expanded: picking }} accessibilityLabel={picking ? `إغلاق خيارات ${item.name}` : `إضافة ${item.name}`} style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center', opacity: can ? 1 : 0.35 }}><Text style={{ color: INK, fontSize: 20, fontWeight: '900', lineHeight: 22, transform: [{ rotate: picking ? '45deg' : '0deg' }] }}>+</Text></Pressable>
               </View>

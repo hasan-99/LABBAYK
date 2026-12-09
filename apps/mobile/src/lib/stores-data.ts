@@ -11,9 +11,10 @@ const FRESH_MS = 2 * 60 * 1000;
 // «خلص لليوم» and «معلّق» change while the app is open: refresh every few minutes and when it comes to the foreground.
 const POLL_MS = 3 * 60 * 1000;
 const STALE_OK_MS = 24 * 60 * 60 * 1000;
-const COLUMNS = 'id,name,kind,area,open_hour,close_hour,tags,icon,tone,logo_path,paused_until,sort_order,created_at,store_items(id,category,name,unit,description,emoji,sort_order,sold_out_until,fixed_price_minor,created_at),store_offers(id,item_id,need,reward,emoji,ends_at,created_at)';
+const COLUMNS = 'id,name,kind,area,open_hour,close_hour,tags,icon,tone,logo_path,paused_until,sort_order,created_at,store_items(id,category,name,unit,description,emoji,image_path,sort_order,sold_out_until,fixed_price_minor,created_at),store_offers(id,item_id,need,reward,emoji,ends_at,created_at)';
 
 export const storeLogoUrl = (path: string) => supabase ? supabase.storage.from('store-logos').getPublicUrl(path).data.publicUrl : '';
+export const storeItemImageUrl = (path: string) => supabase ? supabase.storage.from('store-item-images').getPublicUrl(path).data.publicUrl : '';
 
 export async function fetchStores(): Promise<Store[]> {
   if (!supabase) throw new Error('not configured');
@@ -21,11 +22,11 @@ export async function fetchStores(): Promise<Store[]> {
   let { data, error } = await query(COLUMNS);
   // Until the logo migration is applied the column does not exist: show the stores without logos.
   // Older databases lack the newer columns: fall back step by step.
-  if (error) ({ data, error } = await query(COLUMNS.replace('paused_until,', '').replace('sold_out_until,', '')));
-  if (error) ({ data, error } = await query(COLUMNS.replace('paused_until,', '').replace('sold_out_until,', '').replace('logo_path,', '')));
-  if (error) ({ data, error } = await query(COLUMNS.replace('paused_until,', '').replace('sold_out_until,', '').replace('logo_path,', '').replace('fixed_price_minor,', '')));
+  if (error) ({ data, error } = await query(COLUMNS.replace('image_path,', '').replace('paused_until,', '').replace('sold_out_until,', '')));
+  if (error) ({ data, error } = await query(COLUMNS.replace('image_path,', '').replace('paused_until,', '').replace('sold_out_until,', '').replace('logo_path,', '')));
+  if (error) ({ data, error } = await query(COLUMNS.replace('image_path,', '').replace('paused_until,', '').replace('sold_out_until,', '').replace('logo_path,', '').replace('fixed_price_minor,', '')));
   if (error) throw error;
-  return mapStoreRows((data ?? []) as unknown as StoreRow[], storeLogoUrl);
+  return mapStoreRows((data ?? []) as unknown as StoreRow[], storeLogoUrl, storeItemImageUrl);
 }
 
 export type StoresState = { stores: Store[] | null; loading: boolean; failed: boolean; refresh: (force?: boolean) => Promise<void> };
