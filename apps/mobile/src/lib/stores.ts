@@ -2,7 +2,7 @@
 // Pure functions only (no React Native imports) so scripts/test-stores.mjs can test them directly.
 
 export type StoreKind = 'bazouriya' | 'roastery' | 'restaurant' | 'asroniyeh' | 'accessories_gifts' | 'bookstore' | 'sweets' | 'grocery' | 'bakery' | 'other';
-export type StoreTone = 'lime' | 'dark' | 'mint' | 'sun';
+export type StoreTone = 'lime' | 'dark' | 'mint' | 'sun' | 'rose' | 'sky';
 export type StoreIcon = 'storefront' | 'restaurant' | 'bakery_dining' | 'shopping_cart' | 'local_cafe' | 'icecream';
 
 export type StoreItem = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sortOrder: number; soldOutUntil: string | null; fixedPriceMinor?: number | null };
@@ -35,10 +35,11 @@ export const STORE_ICONS: { key: StoreIcon; label: string }[] = [
   { key: 'storefront', label: 'محل' }, { key: 'restaurant', label: 'مطعم' }, { key: 'bakery_dining', label: 'مخبز' },
   { key: 'shopping_cart', label: 'سوبرماركت' }, { key: 'local_cafe', label: 'كافيه' }, { key: 'icecream', label: 'بوظة' },
 ];
-export const STORE_TONES: StoreTone[] = ['lime', 'dark', 'mint', 'sun'];
+export const STORE_TONES: StoreTone[] = ['lime', 'dark', 'mint', 'sun', 'rose', 'sky'];
 /** Tile colours the admin screens use to show a store's tone. */
 export const STORE_TONE_COLORS: Record<StoreTone, { bg: string; fg: string }> = {
   lime: { bg: '#B7FF30', fg: '#0B1411' }, dark: { bg: '#1F4A2E', fg: '#DFFFAD' }, mint: { bg: '#52D5A0', fg: '#062418' }, sun: { bg: '#F5C268', fg: '#3A2400' },
+  rose: { bg: '#F28B82', fg: '#3C1010' }, sky: { bg: '#72A7F7', fg: '#102746' },
 };
 export const kindLabel = (kind: string) => STORE_KINDS.find((k) => k.key === kind)?.label ?? 'محل';
 export const isFixedMenuStore = (kind: StoreKind | string) => kind === 'restaurant' || kind === 'asroniyeh';

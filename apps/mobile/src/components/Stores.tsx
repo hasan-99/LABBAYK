@@ -26,6 +26,8 @@ const TONE: Record<StoreTone, { bg: string; ink: string; soft: string }> = {
   dark: { bg: '#1F4A2D', ink: '#F3F7F3', soft: 'rgba(183,255,48,0.16)' },
   mint: { bg: '#3EC48D', ink: '#062418', soft: 'rgba(255,255,255,0.32)' },
   sun: { bg: '#F5A623', ink: '#2B1A00', soft: 'rgba(255,255,255,0.32)' },
+  rose: { bg: '#F28B82', ink: '#3C1010', soft: 'rgba(255,255,255,0.32)' },
+  sky: { bg: '#72A7F7', ink: '#102746', soft: 'rgba(255,255,255,0.32)' },
 };
 const ART: Record<StoreKind, [string, string, string]> = {
   bazouriya: ['🥜', '🧈', '🌻'], roastery: ['🥜', '☕', '🍫'], restaurant: ['🌯', '🍟', '🥤'], asroniyeh: ['🥙', '🥪', '🧆'], accessories_gifts: ['🎁', '👜', '💍'], bookstore: ['📚', '✏️', '📒'], sweets: ['🧁', '🍯', '🍰'], grocery: ['🛒', '🥛', '🍞'], bakery: ['🥖', '🥐', '🍞'], other: ['🛍️', '🏷️', '⭐'],
