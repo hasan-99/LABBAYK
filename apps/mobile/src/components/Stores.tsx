@@ -28,7 +28,7 @@ const TONE: Record<StoreTone, { bg: string; ink: string; soft: string }> = {
   sun: { bg: '#F5A623', ink: '#2B1A00', soft: 'rgba(255,255,255,0.32)' },
 };
 const ART: Record<StoreKind, [string, string, string]> = {
-  bazouriya: ['🥜', '🧈', '🌻'], roastery: ['🥜', '☕', '🍫'], restaurant: ['🌯', '🍟', '🥤'], asroniyeh: ['🥙', '🥪', '🧆'], sweets: ['🧁', '🍯', '🍰'], grocery: ['🛒', '🥛', '🍞'], bakery: ['🥖', '🥐', '🍞'], other: ['🛍️', '🏷️', '⭐'],
+  bazouriya: ['🥜', '🧈', '🌻'], roastery: ['🥜', '☕', '🍫'], restaurant: ['🌯', '🍟', '🥤'], asroniyeh: ['🥙', '🥪', '🧆'], accessories_gifts: ['🎁', '👜', '💍'], sweets: ['🧁', '🍯', '🍰'], grocery: ['🛒', '🥛', '🍞'], bakery: ['🥖', '🥐', '🍞'], other: ['🛍️', '🏷️', '⭐'],
 };
 const IOS_ICON: Record<StoreIcon, SFSymbol> = { storefront: 'storefront.fill', restaurant: 'fork.knife', bakery_dining: 'birthday.cake.fill', shopping_cart: 'cart.fill', local_cafe: 'cup.and.saucer.fill', icecream: 'snowflake' };
 
