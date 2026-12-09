@@ -1,7 +1,7 @@
 // Partner stores: types, opening hours, offer progress and the text written into an order.
 // Pure functions only (no React Native imports) so scripts/test-stores.mjs can test them directly.
 
-export type StoreKind = 'bazouriya' | 'roastery' | 'restaurant' | 'asroniyeh' | 'accessories_gifts' | 'bookstore' | 'butcher' | 'sweets' | 'grocery' | 'bakery' | 'other';
+export type StoreKind = 'bazouriya' | 'roastery' | 'restaurant' | 'asroniyeh' | 'accessories_gifts' | 'bookstore' | 'meat' | 'sweets' | 'grocery' | 'bakery' | 'other';
 export type StoreTone = 'lime' | 'dark' | 'mint' | 'sun' | 'rose' | 'sky';
 export type StoreIcon = 'storefront' | 'restaurant' | 'bakery_dining' | 'shopping_cart' | 'local_cafe' | 'icecream';
 
@@ -26,7 +26,7 @@ export const STORE_KINDS: { key: StoreKind; label: string; plural: string }[] = 
   { key: 'asroniyeh', label: 'عصرونية', plural: 'عصرونيات' },
   { key: 'accessories_gifts', label: 'عطورات وهدايا', plural: 'عطورات وهدايا' },
   { key: 'bookstore', label: 'مكتبة', plural: 'مكتبات' },
-  { key: 'butcher', label: 'لحّام', plural: 'ملاحم' },
+  { key: 'meat', label: 'لحمة', plural: 'لحوم' },
   { key: 'sweets', label: 'حلويات', plural: 'حلويات' },
   { key: 'grocery', label: 'سوبرماركت', plural: 'سوبرماركت' },
   { key: 'bakery', label: 'مخبز', plural: 'مخابز' },
