@@ -4457,25 +4457,28 @@ export default function HomeScreen() {
     setTheme(nextTheme);
     void AsyncStorage.setItem(mobileThemeKey, nextTheme).catch(() => {});
   }, []);
+  const promptExit = useCallback(() => {
+    if (exitPromptOpen.current) return;
+    exitPromptOpen.current = true;
+    void confirmDialog('مغادرة التطبيق؟', 'هل تريد الخروج من تطبيق لبّيك؟', 'مغادرة', {
+      cancelLabel: 'بقاء',
+      danger: true,
+      theme,
+    }).then((shouldExit) => {
+      if (shouldExit) BackHandler.exitApp();
+    }).finally(() => { exitPromptOpen.current = false; });
+  }, [theme]);
   useEffect(() => {
     if (Platform.OS !== 'android' || !ready || !session || passwordRecovery || signingOut) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (internalBackActionRef.current?.()) return true;
       // Let Expo Router handle real route history; ask only when back would exit the app.
       if (router.canGoBack()) return false;
-      if (exitPromptOpen.current) return true;
-      exitPromptOpen.current = true;
-      void confirmDialog('مغادرة التطبيق؟', 'هل تريد الخروج من تطبيق لبّيك؟', 'مغادرة', {
-        cancelLabel: 'بقاء',
-        danger: true,
-        theme,
-      }).then((shouldExit) => {
-        if (shouldExit) BackHandler.exitApp();
-      }).finally(() => { exitPromptOpen.current = false; });
+      promptExit();
       return true;
     });
     return () => subscription.remove();
-  }, [ready, session?.user.id, passwordRecovery, signingOut, router, theme]);
+  }, [ready, session?.user.id, passwordRecovery, signingOut, router, promptExit]);
   useEffect(() => {
     let active = true;
     void AsyncStorage.getItem(mobileThemeKey).then((savedTheme) => {
@@ -4628,7 +4631,7 @@ export default function HomeScreen() {
             await supabase?.auth.signOut({ scope: 'local' });
           } finally { setSigningOut(false); }
         }} theme={theme} onToggleTheme={() => applyTheme(theme === 'dark' ? 'light' : 'dark')} />;
-  return <MobileThemeContext.Provider value={themeContext}><ToastProvider theme={theme}><View style={{ flex: 1, backgroundColor: colors.background }}><NetworkStatusBanner /><EdgeSwipeBack enabled={!!session && !passwordRecovery && !signingOut} onBack={() => { internalBackActionRef.current?.(); }}>{screen}</EdgeSwipeBack>{signingOut ? <View accessibilityRole="progressbar" accessibilityLabel="جاري تسجيل الخروج" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 14, backgroundColor: 'rgba(11,20,17,0.88)', zIndex: 9999 }}><ActivityIndicator size="large" color="#B7FF30" /><Text style={{ color: '#EEF3EE', fontSize: 16, fontWeight: '800' }}>جاري تسجيل الخروج…</Text></View> : null}</View><SessionStabilityReleaseNote visible={sessionReleaseNoteVisible} theme={theme} onDismiss={dismissSessionReleaseNote} /><AppAnnouncementModal announcement={appAnnouncement} visible={!!session && !passwordRecovery && !!appAnnouncement && !sessionReleaseNoteVisible} theme={theme} onDismiss={dismissAppAnnouncement} /><PhotoPickerHost theme={theme} /></ToastProvider></MobileThemeContext.Provider>;
+  return <MobileThemeContext.Provider value={themeContext}><ToastProvider theme={theme}><View style={{ flex: 1, backgroundColor: colors.background }}><NetworkStatusBanner /><EdgeSwipeBack enabled={!!session && !passwordRecovery && !signingOut} onBack={() => { if (!internalBackActionRef.current?.() && !router.canGoBack()) promptExit(); }}>{screen}</EdgeSwipeBack>{signingOut ? <View accessibilityRole="progressbar" accessibilityLabel="جاري تسجيل الخروج" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 14, backgroundColor: 'rgba(11,20,17,0.88)', zIndex: 9999 }}><ActivityIndicator size="large" color="#B7FF30" /><Text style={{ color: '#EEF3EE', fontSize: 16, fontWeight: '800' }}>جاري تسجيل الخروج…</Text></View> : null}</View><SessionStabilityReleaseNote visible={sessionReleaseNoteVisible} theme={theme} onDismiss={dismissSessionReleaseNote} /><AppAnnouncementModal announcement={appAnnouncement} visible={!!session && !passwordRecovery && !!appAnnouncement && !sessionReleaseNoteVisible} theme={theme} onDismiss={dismissAppAnnouncement} /><PhotoPickerHost theme={theme} /></ToastProvider></MobileThemeContext.Provider>;
 }
 
 const styleDefinitions = {
