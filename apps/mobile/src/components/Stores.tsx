@@ -129,9 +129,16 @@ function StoresList({ stores, loading, failed, online, theme, onOpenStore, onRef
   const p = palettes[theme];
   const now = useClock();
   const [kind, setKind] = useState<StoreKind | 'all'>('all');
+  const [draftKind, setDraftKind] = useState<StoreKind | 'all'>('all');
+  const [filterOpen, setFilterOpen] = useState(false);
   const [query, setQuery] = useState('');
   const kinds = STORE_KINDS.filter((k) => (stores ?? []).some((s) => s.kind === k.key));
   const list = filterStores(stores ?? [], kind, query);
+  const filterOptions = [
+    { key: 'all' as const, label: 'كل أنواع المتاجر', count: stores?.length ?? 0 },
+    ...kinds.map((k) => ({ key: k.key, label: k.plural, count: (stores ?? []).filter((store) => store.kind === k.key).length })),
+  ];
+  const openFilter = () => { Keyboard.dismiss(); setDraftKind(kind); setFilterOpen(true); };
   return <View style={{ direction: 'rtl', gap: 4 }}>
     <Text style={{ color: p.text, fontSize: 26, fontWeight: '900', marginTop: 4 }}>المتاجر</Text>
     <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20 }}>محلات شريكة بعروضها وأصنافها. وإذا ما لقيت محلك، اطلب من أي مكان من الرئيسية.</Text>
@@ -140,13 +147,16 @@ function StoresList({ stores, loading, failed, online, theme, onOpenStore, onRef
       <TextInput value={query} onChangeText={setQuery} placeholder="دوّر على محل أو صنف" placeholderTextColor={p.muted} accessibilityLabel="بحث عن محل أو صنف" style={{ flex: 1, minWidth: 0, color: p.text, fontSize: 14, fontFamily: 'Tajawal_500Medium', textAlign: 'right', writingDirection: 'rtl', paddingVertical: 0 }} />
       {query ? <Pressable onPress={() => setQuery('')} hitSlop={8} accessibilityRole="button" accessibilityLabel="مسح البحث"><Sym ios="xmark.circle.fill" android="close" size={20} color={p.muted} /></Pressable> : null}
     </View>
-    {kinds.length > 1 ? <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ direction: 'rtl', marginHorizontal: -22 }} contentContainerStyle={{ flexDirection: 'row', gap: 8, paddingHorizontal: 22, paddingVertical: 10 }}>
-      {[{ key: 'all' as const, label: 'الكل' }, ...kinds.map((k) => ({ key: k.key, label: k.plural }))].map((chip) => {
-        const on = kind === chip.key;
-        return <Pressable key={chip.key} onPress={() => setKind(chip.key)} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ height: 36, paddingHorizontal: 14, borderRadius: 18, justifyContent: 'center', backgroundColor: on ? LIME : p.surface, borderWidth: 1, borderColor: on ? LIME : p.border }}>
-          <Text style={{ color: on ? INK : p.text, fontSize: 13, fontWeight: '800' }}>{chip.label}</Text></Pressable>;
-      })}
-    </ScrollView> : <View style={{ height: 8 }} />}
+    {kinds.length > 1 ? <>
+      <Pressable onPress={openFilter} accessibilityRole="button" accessibilityLabel={`فلترة المتاجر، ${kind === 'all' ? 'كل أنواع المتاجر' : STORE_KINDS.find((k) => k.key === kind)?.plural}`} accessibilityState={{ expanded: filterOpen }} style={{ minHeight: 48, marginTop: 8, paddingHorizontal: 12, borderRadius: 15, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
+          <View style={{ width: 30, height: 30, borderRadius: 10, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Sym ios="slider.horizontal.3" android="tune" size={17} color={theme === 'dark' ? LIME : p.accent} /></View>
+          <Text style={{ color: p.text, fontSize: 14, fontWeight: '800' }}>{kind === 'all' ? 'كل أنواع المتاجر' : STORE_KINDS.find((k) => k.key === kind)?.plural}</Text>
+        </View>
+        <Sym ios="chevron.down" android="expand_more" size={19} color={theme === 'dark' ? LIME : p.accent} />
+      </Pressable>
+      <Text style={{ color: p.muted, fontSize: 11.5, textAlign: 'right', marginTop: 2 }}>اضغط لاختيار نوع المتجر</Text>
+    </> : <View style={{ height: 8 }} />}
     {!stores ? (loading ? <View style={{ gap: 12 }}>{[0, 1].map((i) => <View key={i} style={{ height: 190, borderRadius: 22, backgroundColor: p.raised, opacity: 0.6 }} />)}</View>
       : <View style={{ padding: 20, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border, alignItems: 'center', gap: 10 }}>
           <Text style={{ color: p.muted, fontSize: 13.5, lineHeight: 22, textAlign: 'center' }}>{online ? 'ما قدرنا نحمّل المتاجر. جرّب مرة ثانية.' : 'تحتاج اتصال لتحميل المتاجر أول مرة.'}</Text>
@@ -161,6 +171,30 @@ function StoresList({ stores, loading, failed, online, theme, onOpenStore, onRef
           <View style={{ flex: 1 }}><Text style={{ color: p.text, fontSize: 14, fontWeight: '900' }}>مو لاقي محلك؟ اطلب من أي مكان</Text><Text style={{ color: p.muted, fontSize: 11.5, lineHeight: 18 }}>اكتب طلبك وسمّي المحل، والسائق بيشتريه لعندك.</Text></View>
         </Pressable>
       </>}
+    <Modal visible={filterOpen} transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => setFilterOpen(false)}>
+      <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: p.scrim }}>
+        <Pressable onPress={() => setFilterOpen(false)} accessibilityRole="button" accessibilityLabel="إغلاق الفلترة" style={{ ...StyleSheet.absoluteFill }} />
+        <View accessibilityViewIsModal style={{ backgroundColor: p.sheet, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: p.border, paddingHorizontal: 18, paddingTop: 12, paddingBottom: 26, maxHeight: '78%' }}>
+          <View style={{ width: 44, height: 5, borderRadius: 3, backgroundColor: p.border, alignSelf: 'center', marginBottom: 12 }} />
+          <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+            <Text accessibilityRole="header" style={{ color: p.text, fontSize: 20, fontWeight: '900', textAlign: 'right' }}>فلترة المتاجر</Text>
+            <Pressable onPress={() => setFilterOpen(false)} accessibilityRole="button" accessibilityLabel="إغلاق" style={{ width: 38, height: 38, borderRadius: 13, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Sym ios="xmark" android="close" size={18} color={p.muted} /></Pressable>
+          </View>
+          <Text style={{ color: p.muted, fontSize: 12.5, textAlign: 'right', marginBottom: 14 }}>اختار نوع المحل اللي بدك تتسوق منه</Text>
+          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingBottom: 8 }}>
+            {filterOptions.map((option) => {
+              const selected = draftKind === option.key;
+              return <Pressable key={option.key} onPress={() => setDraftKind(option.key)} accessibilityRole="radio" accessibilityState={{ selected }} style={{ width: '48%', minHeight: 48, paddingHorizontal: 11, borderRadius: 14, borderWidth: 1, borderColor: selected ? LIME : p.border, backgroundColor: selected ? LIME : p.field, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 5 }}>
+                <Text numberOfLines={1} style={{ flex: 1, color: selected ? INK : p.text, fontSize: 13.5, fontWeight: selected ? '900' : '800', textAlign: 'right' }}>{option.label}</Text>
+                <Text style={{ color: selected ? '#25381A' : p.muted, fontSize: 11, fontWeight: '800' }}>{option.count}</Text>
+              </Pressable>;
+            })}
+          </ScrollView>
+          <Pressable onPress={() => { setKind(draftKind); setFilterOpen(false); }} accessibilityRole="button" style={{ minHeight: 50, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: LIME, marginTop: 8 }}><Text style={{ color: INK, fontSize: 15, fontWeight: '900' }}>عرض المتاجر</Text></Pressable>
+          <Pressable onPress={() => { setDraftKind('all'); setKind('all'); setFilterOpen(false); }} accessibilityRole="button" style={{ minHeight: 40, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.muted, fontSize: 12.5, fontWeight: '800' }}>مسح الفلتر</Text></Pressable>
+        </View>
+      </View>
+    </Modal>
   </View>;
 }
 
