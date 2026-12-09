@@ -1209,6 +1209,7 @@ export type Database = {
       store_mark_order_picked: { Args: { p_order_id: string }; Returns: undefined }
       store_set_paused: { Args: { p_store_id: string; p_until: string | null }; Returns: undefined }
       store_set_owner_phone: { Args: { p_store_id: string; p_phone: string | null }; Returns: undefined }
+      store_update_details: { Args: { p_store_id: string; p_area: string; p_open_hour: number; p_close_hour: number }; Returns: undefined }
       store_set_item_available: { Args: { p_item_id: string; p_available: boolean }; Returns: undefined }
       server_now: { Args: Record<PropertyKey, never>; Returns: string }
       accept_order_offer: { Args: { p_offer_id: string }; Returns: string }

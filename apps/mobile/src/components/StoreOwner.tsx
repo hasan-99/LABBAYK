@@ -354,6 +354,7 @@ export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSig
             void run(`delete-item-${item.id}`, () => supabase!.from('store_items').delete().eq('id', item.id).eq('store_id', store.id), 'انحذف الصنف');
           }} />
           : <StoreTab p={p} store={store} now={now} busy={busy} canWrite={canWrite} paused={pausedNow} ownerName={ownerName} email={email} profileComplete={ownerDetailsReady} phone={ownerPhone} profileLoaded={profileLoaded} onSignOut={onSignOut} onRedeemStoreInvite={redeemStoreInvite}
+            onSaveStoreDetails={(area, openHour, closeHour) => run('store-details', () => supabase!.rpc('store_update_details', { p_store_id: store.id, p_area: area, p_open_hour: openHour, p_close_hour: closeHour }), 'انحفظ موقع المحل وساعات العمل')}
             onSaveDetails={async (nameValue, phoneValue) => {
               const name = nameValue.trim();
               if (name !== ownerName.trim()) {
@@ -647,15 +648,20 @@ function OwnerItemSheet({ p, busy, fixedPriceRequired, initial, categories, onSa
 }
 
 // ---------------------------------------------------------------- the store
-function StoreTab({ p, store, now, busy, canWrite, paused, ownerName, email, profileComplete, phone, profileLoaded, onSaveDetails, onPause, onResume, onSignOut, onRedeemStoreInvite }: { p: Palette; store: OStore; now: Date; busy: string | null; canWrite: boolean; paused: boolean; ownerName: string; email: string; profileComplete: boolean; phone: string; profileLoaded: boolean; onSaveDetails: (name: string, phone: string) => PromiseLike<boolean>; onPause: (kind: 'hour' | 'tomorrow') => void; onResume: () => void; onSignOut: () => void; onRedeemStoreInvite: (code: string) => Promise<boolean> }) {
+function StoreTab({ p, store, now, busy, canWrite, paused, ownerName, email, profileComplete, phone, profileLoaded, onSaveDetails, onSaveStoreDetails, onPause, onResume, onSignOut, onRedeemStoreInvite }: { p: Palette; store: OStore; now: Date; busy: string | null; canWrite: boolean; paused: boolean; ownerName: string; email: string; profileComplete: boolean; phone: string; profileLoaded: boolean; onSaveDetails: (name: string, phone: string) => PromiseLike<boolean>; onSaveStoreDetails: (area: string, openHour: number, closeHour: number) => PromiseLike<boolean>; onPause: (kind: 'hour' | 'tomorrow') => void; onResume: () => void; onSignOut: () => void; onRedeemStoreInvite: (code: string) => Promise<boolean> }) {
   const [editingDetails, setEditingDetails] = useState(false);
   const [nameText, setNameText] = useState(ownerName);
   const [phoneText, setPhoneText] = useState(phone);
+  const [editingStoreDetails, setEditingStoreDetails] = useState(false);
+  const [areaText, setAreaText] = useState(store.area);
+  const [openHour, setOpenHour] = useState(store.open_hour);
+  const [closeHour, setCloseHour] = useState(store.close_hour);
   const [inviteCode, setInviteCode] = useState('');
   const [showInviteForm, setShowInviteForm] = useState(false);
   const support = useSupportContact();
   useEffect(() => setNameText(ownerName), [ownerName]);
   useEffect(() => setPhoneText(phone), [phone, store.id]);
+  useEffect(() => { setAreaText(store.area); setOpenHour(store.open_hour); setCloseHour(store.close_hour); }, [store.id, store.area, store.open_hour, store.close_hour]);
   useEffect(() => { if (editingDetails) { setNameText(ownerName); setPhoneText(phone); } }, [editingDetails, ownerName, phone]);
   const confirmPause = async (kind: 'hour' | 'tomorrow') => { if (await ask('توقيف استقبال الطلبات؟', kind === 'hour' ? 'المحل رح يظهر معلّق عند الزباين لمدة ساعة.' : 'المحل رح يظهر معلّق عند الزباين لبكرا الصبح.', 'توقيف')) onPause(kind); };
   return <>
@@ -667,6 +673,10 @@ function StoreTab({ p, store, now, busy, canWrite, paused, ownerName, email, pro
         : <View style={{ flexDirection: 'row', gap: 10 }}><Btn p={p} flex tone="quiet" label="وقّف ساعة" disabled={!canWrite} busy={busy === 'pause'} onPress={() => void confirmPause('hour')} /><Btn p={p} flex tone="quiet" label="وقّف لبكرا الصبح" disabled={!canWrite} busy={busy === 'pause'} onPress={() => void confirmPause('tomorrow')} /></View>}
     </View>
     <View style={{ backgroundColor: p.surface, borderRadius: 22, borderWidth: 1, borderColor: p.border, paddingHorizontal: 16 }}>
+      <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 12 }}>
+        <Pressable disabled={!canWrite} onPress={() => setEditingStoreDetails(true)} accessibilityRole="button" accessibilityLabel="تعديل موقع المحل وساعات العمل" style={{ minHeight: 36, paddingHorizontal: 13, borderRadius: 12, borderWidth: 1, borderColor: p.accent, alignItems: 'center', justifyContent: 'center', opacity: canWrite ? 1 : 0.5 }}><Text style={{ color: p.accent, fontSize: 12.5, fontWeight: '900' }}>تعديل ✎</Text></Pressable>
+        <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>بيانات المحل</Text>
+      </View>
       {[['🏪', 'المحل', `${store.name} · ${kindLabel(store.kind)}`], ['📍', 'الموقع', store.area], ['🕐', 'ساعات العمل', hoursLabel({ openHour: store.open_hour, closeHour: store.close_hour }) + (store.open_hour === store.close_hour ? '' : ` (${formatHour(store.open_hour)} → ${formatHour(store.close_hour)})`)]].map(([icon, title, text], index) => <View key={title} style={{ ...rtl, flexDirection: 'row', gap: 12, paddingVertical: 13, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
         <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 19 }}>{icon}</Text></View>
         <View style={{ flex: 1 }}><Text style={{ color: p.muted, fontSize: 11.5, textAlign: 'right' }}>{title}</Text><Text style={{ color: p.text, fontSize: 14, fontWeight: '800', textAlign: 'right' }}>{text}</Text></View>
@@ -696,7 +706,7 @@ function StoreTab({ p, store, now, busy, canWrite, paused, ownerName, email, pro
       {support?.phone ? <Pressable onPress={() => void Linking.openURL(`tel:${support.phone}`).catch(() => undefined)} accessibilityRole="button" accessibilityLabel="اتصل بالإدارة" style={{ flex: 1, minHeight: 50, borderRadius: 15, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 14, fontWeight: '900' }}>📞 اتصل بالإدارة</Text></Pressable> : null}
       {support?.whatsapp ? <Pressable onPress={() => void Linking.openURL(whatsappUrl(support.whatsapp as string)).catch(() => undefined)} accessibilityRole="button" accessibilityLabel="واتساب الإدارة" style={{ flex: 1, minHeight: 50, borderRadius: 15, backgroundColor: '#25D366', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#06210F', fontSize: 14, fontWeight: '900' }}>💬 واتساب الإدارة</Text></Pressable> : null}
     </View>
-    <Text style={{ color: p.muted, fontSize: 12, lineHeight: 20, textAlign: 'right' }}>لتعديل ساعات العمل أو الأصناف، تواصل مع الإدارة.</Text>
+    <Text style={{ color: p.muted, fontSize: 12, lineHeight: 20, textAlign: 'right' }}>تقدر تعدّل موقع المحل وساعات دوامه من زر «تعديل». لتعديل اسم المحل أو أصنافه، تواصل مع الإدارة.</Text>
     <Btn p={p} tone="quiet" label="تسجيل الخروج" onPress={onSignOut} />
     {editingDetails ? <Sheet_ p={p} title="تعديل بيانات صاحب المحل" onClose={() => setEditingDetails(false)}>
       <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>الإيميل المرتبط بالحساب: {email || 'غير مضاف'}</Text>
@@ -709,5 +719,25 @@ function StoreTab({ p, store, now, busy, canWrite, paused, ownerName, email, pro
       {phoneText !== '' && !/^\d{10}$/.test(phoneText) ? <Text style={{ color: p.goldFg, fontSize: 12, textAlign: 'right' }}>أدخل رقمًا مؤلفًا من 10 أرقام.</Text> : null}
       <Btn p={p} label="حفظ البيانات" disabled={nameText.trim().length < 2 || !email.trim() || !/^\d{10}$/.test(phoneText)} busy={busy === 'owner-name' || busy === 'phone'} onPress={() => void onSaveDetails(nameText, phoneText).then((saved) => { if (saved) setEditingDetails(false); })} />
     </Sheet_> : null}
+    {editingStoreDetails ? <Sheet_ p={p} title="تعديل بيانات المحل" onClose={() => setEditingStoreDetails(false)}>
+      <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>عدّل المنطقة وساعات الدوام الظاهرة للزبائن.</Text>
+      <Text style={{ color: p.muted, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>موقع المحل / المنطقة</Text>
+      <TextInput value={areaText} onChangeText={(value) => setAreaText(value.slice(0, 80))} maxLength={80} autoCapitalize="sentences" placeholder="مثال: شارع العام · ريف دمشق" placeholderTextColor={p.muted} accessibilityLabel="موقع المحل أو المنطقة" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, minHeight: 52, textAlign: 'right', fontSize: 15, fontWeight: '700' }} />
+      <OwnerHourStepper p={p} label="يفتح" value={openHour} onChange={setOpenHour} />
+      <OwnerHourStepper p={p} label="يسكّر" value={closeHour} onChange={setCloseHour} />
+      <Text style={{ color: p.muted, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>الدوام بتوقيت دمشق. اختيار نفس ساعة الفتح والإغلاق يعني المحل مفتوح طول اليوم.</Text>
+      <Btn p={p} label="حفظ بيانات المحل" disabled={!areaText.trim() || areaText.trim().length > 80} busy={busy === 'store-details'} onPress={() => void onSaveStoreDetails(areaText.trim(), openHour, closeHour).then((saved) => { if (saved) setEditingStoreDetails(false); })} />
+    </Sheet_> : null}
   </>;
+}
+
+function OwnerHourStepper({ p, label, value, onChange }: { p: Palette; label: string; value: number; onChange: (hour: number) => void }) {
+  return <View style={{ gap: 7 }}>
+    <Text style={{ color: p.muted, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>{label}</Text>
+    <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 52, paddingHorizontal: 12, borderRadius: 15, borderWidth: 1, borderColor: p.border, backgroundColor: p.bg }}>
+      <Pressable onPress={() => onChange((value + 23) % 24)} accessibilityRole="button" accessibilityLabel={`تقليل ساعة ${label}`} style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.accent, fontSize: 22, fontWeight: '900' }}>−</Text></Pressable>
+      <Text style={{ color: p.text, fontSize: 17, fontWeight: '900' }}>{formatHour(value)}</Text>
+      <Pressable onPress={() => onChange((value + 1) % 24)} accessibilityRole="button" accessibilityLabel={`زيادة ساعة ${label}`} style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.accent, fontSize: 22, fontWeight: '900' }}>+</Text></Pressable>
+    </View>
+  </View>;
 }
