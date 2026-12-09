@@ -290,6 +290,29 @@ export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSig
     }
   };
 
+  const redeemStoreInvite = async (code: string) => {
+    if (!canWrite) { toast('ما في اتصال مؤكد. حدّث الصفحة قبل تنفيذ التغيير.'); return false; }
+    if (actionLock.current) return false;
+    actionLock.current = true;
+    setBusy('store-invite');
+    try {
+      const { data: storeName, error } = await supabase!.rpc('redeem_store_invite', { p_code: code.trim() });
+      if (error || !storeName) {
+        toast('الرمز غير صالح أو منتهي أو مستخدم. تأكد من الإدارة.');
+        return false;
+      }
+      toast(`تم ربط ${storeName} بحسابك`);
+      await refresh();
+      return true;
+    } catch {
+      toast('ما زبط ربط المحل. تأكد من الاتصال وحاول مرة ثانية.');
+      return false;
+    } finally {
+      actionLock.current = false;
+      setBusy(null);
+    }
+  };
+
   const header = <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, paddingTop: 10, paddingBottom: 12 }}>
     <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>{logoUri ? <Image source={{ uri: logoUri }} cachePolicy="memory-disk" contentFit="cover" style={{ width: '100%', height: '100%' }} accessibilityLabel={`شعار ${store?.name ?? 'المحل'}`} /> : <Sym name="storefront" size={24} color={p.accent} />}</View>
     <View style={{ flex: 1, minWidth: 0 }}>
@@ -330,7 +353,7 @@ export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSig
             if (!(await ask('حذف الصنف؟', `رح ينحذف «${item.name}» من قائمة المحل، وأي عرض مرتبط فيه رح ينحذف كمان.`, 'حذف الصنف'))) return;
             void run(`delete-item-${item.id}`, () => supabase!.from('store_items').delete().eq('id', item.id).eq('store_id', store.id), 'انحذف الصنف');
           }} />
-          : <StoreTab p={p} store={store} now={now} busy={busy} canWrite={canWrite} paused={pausedNow} ownerName={ownerName} email={email} profileComplete={ownerDetailsReady} phone={ownerPhone} profileLoaded={profileLoaded} onSignOut={onSignOut}
+          : <StoreTab p={p} store={store} now={now} busy={busy} canWrite={canWrite} paused={pausedNow} ownerName={ownerName} email={email} profileComplete={ownerDetailsReady} phone={ownerPhone} profileLoaded={profileLoaded} onSignOut={onSignOut} onRedeemStoreInvite={redeemStoreInvite}
             onSaveDetails={async (nameValue, phoneValue) => {
               const name = nameValue.trim();
               if (name !== ownerName.trim()) {
@@ -624,10 +647,11 @@ function OwnerItemSheet({ p, busy, fixedPriceRequired, initial, categories, onSa
 }
 
 // ---------------------------------------------------------------- the store
-function StoreTab({ p, store, now, busy, canWrite, paused, ownerName, email, profileComplete, phone, profileLoaded, onSaveDetails, onPause, onResume, onSignOut }: { p: Palette; store: OStore; now: Date; busy: string | null; canWrite: boolean; paused: boolean; ownerName: string; email: string; profileComplete: boolean; phone: string; profileLoaded: boolean; onSaveDetails: (name: string, phone: string) => PromiseLike<boolean>; onPause: (kind: 'hour' | 'tomorrow') => void; onResume: () => void; onSignOut: () => void }) {
+function StoreTab({ p, store, now, busy, canWrite, paused, ownerName, email, profileComplete, phone, profileLoaded, onSaveDetails, onPause, onResume, onSignOut, onRedeemStoreInvite }: { p: Palette; store: OStore; now: Date; busy: string | null; canWrite: boolean; paused: boolean; ownerName: string; email: string; profileComplete: boolean; phone: string; profileLoaded: boolean; onSaveDetails: (name: string, phone: string) => PromiseLike<boolean>; onPause: (kind: 'hour' | 'tomorrow') => void; onResume: () => void; onSignOut: () => void; onRedeemStoreInvite: (code: string) => Promise<boolean> }) {
   const [editingDetails, setEditingDetails] = useState(false);
   const [nameText, setNameText] = useState(ownerName);
   const [phoneText, setPhoneText] = useState(phone);
+  const [inviteCode, setInviteCode] = useState('');
   const support = useSupportContact();
   useEffect(() => setNameText(ownerName), [ownerName]);
   useEffect(() => setPhoneText(phone), [phone, store.id]);
@@ -645,6 +669,12 @@ function StoreTab({ p, store, now, busy, canWrite, paused, ownerName, email, pro
         <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 19 }}>{icon}</Text></View>
         <View style={{ flex: 1 }}><Text style={{ color: p.muted, fontSize: 11.5, textAlign: 'right' }}>{title}</Text><Text style={{ color: p.text, fontSize: 14, fontWeight: '800', textAlign: 'right' }}>{text}</Text></View>
       </View>)}
+    </View>
+    <View style={{ backgroundColor: p.surface, borderRadius: 20, borderWidth: 1, borderColor: p.border, padding: 14, gap: 10 }}>
+      <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>ربط محل آخر</Text>
+      <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right' }}>إذا الإدارة أعطتك رمز دعوة لمحل ثاني، أدخله هون لربطه بنفس الحساب. بعدها بتقدر تبدّل بين محلاتك من أعلى الشاشة.</Text>
+      <TextInput value={inviteCode} onChangeText={(value) => setInviteCode(value.replace(/[^0-9a-z]/gi, '').toUpperCase().slice(0, 12))} maxLength={12} autoCapitalize="characters" autoCorrect={false} placeholder="رمز الدعوة" placeholderTextColor={p.muted} accessibilityLabel="رمز دعوة المحل" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, minHeight: 50, textAlign: 'center', writingDirection: 'ltr', letterSpacing: 2, fontSize: 17, fontWeight: '900' }} />
+      <Btn p={p} label="ربط محل جديد" disabled={!canWrite || inviteCode.length < 6} busy={busy === 'store-invite'} onPress={() => void onRedeemStoreInvite(inviteCode).then((linked) => { if (linked) setInviteCode(''); })} />
     </View>
     <View style={{ backgroundColor: p.surface, borderRadius: 20, borderWidth: 1, borderColor: profileComplete ? p.border : p.goldFg, padding: 14, gap: 10 }}>
       <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
