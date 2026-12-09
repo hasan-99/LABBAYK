@@ -122,6 +122,7 @@ export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSig
   const [storeId, setStoreId] = useState<string | null>(null);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const actionLock = useRef(false);
   const [now, setNow] = useState(() => new Date());
   const seenNew = useRef<Set<string> | null>(null);
   const refreshingRef = useRef(false);
@@ -262,14 +263,23 @@ export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSig
 
   const run = async (key: string, action: () => PromiseLike<{ error: { message: string } | null }>, okMessage?: string) => {
     if (!canWrite) { toast('ما في اتصال مؤكد. حدّث الصفحة قبل تنفيذ التغيير.'); return false; }
-    if (busy) return false;
+    if (actionLock.current) return false;
+    actionLock.current = true;
     setBusy(key);
-    const { error } = await action();
-    setBusy(null);
-    if (error) { toast(errorText(error.message)); void refresh(); return false; }
-    if (okMessage) toast(okMessage);
-    await refresh();
-    return true;
+    try {
+      const { error } = await action();
+      if (error) { toast(errorText(error.message)); await refresh(); return false; }
+      if (okMessage) toast(okMessage);
+      await refresh();
+      return true;
+    } catch {
+      toast('ما زبطت العملية. تأكد من الاتصال وحاول مرة ثانية.');
+      await refresh();
+      return false;
+    } finally {
+      actionLock.current = false;
+      setBusy(null);
+    }
   };
 
   const header = <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, paddingTop: 10, paddingBottom: 12 }}>
@@ -550,11 +560,13 @@ function MenuTab({ p, items, now, busy, canWrite, fixedPriceRequired, onToggle, 
   const [editing, setEditing] = useState<OItem | null | undefined>(undefined);
   const asStoreItems: (StoreItem & { raw: OItem })[] = items.map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until, fixedPriceMinor: i.fixed_price_minor, raw: i }));
   const groups = groupItems(asStoreItems) as { category: string; items: (StoreItem & { raw: OItem })[] }[];
-  const outCount = asStoreItems.filter((i) => isSoldOut(i, now)).length;
   return <>
-    <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-      <View style={{ flex: 1, padding: 12, borderRadius: 16, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border }}><Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>اطفي الصنف إذا خلص. بيختفي عند الزباين وبيرجع لحاله الساعة 5 الصبح.{outCount ? `\nخالص حالياً: ${outCount}` : ''}</Text></View>
-      <Pressable disabled={!canWrite || !!busy} onPress={() => setEditing(null)} accessibilityRole="button" accessibilityLabel="إضافة صنف جديد" style={{ minHeight: 48, paddingHorizontal: 14, borderRadius: 15, backgroundColor: p.accent, justifyContent: 'center', opacity: !canWrite || busy ? 0.5 : 1 }}><Text style={{ color: p.onAccent, fontSize: 14, fontWeight: '900' }}>＋ صنف</Text></Pressable>
+    <View style={{ gap: 7 }}>
+      <Pressable disabled={!canWrite || !!busy} onPress={() => setEditing(null)} accessibilityRole="button" accessibilityLabel="إضافة صنف جديد" accessibilityState={{ disabled: !canWrite || !!busy }} style={{ minHeight: 48, alignSelf: 'flex-start', paddingHorizontal: 16, borderRadius: 15, backgroundColor: p.accent, justifyContent: 'center', opacity: !canWrite || busy ? 0.5 : 1 }}><Text style={{ color: p.onAccent, fontSize: 14, fontWeight: '900' }}>＋ إضافة صنف</Text></Pressable>
+      <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+        <Sym name="info" size={15} color={p.muted} />
+        <Text numberOfLines={1} style={{ flex: 1, color: p.muted, fontSize: 12, textAlign: 'right' }}>الصنف المخفي يرجع متوفراً الساعة 5 صباحاً.</Text>
+      </View>
     </View>
     {!items.length ? <View style={{ alignItems: 'center', gap: 8, paddingVertical: 36 }}><Text style={{ fontSize: 44 }}>🍽️</Text><Text style={{ color: p.text, fontSize: 16, fontWeight: '900' }}>القائمة فاضية</Text><Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'center' }}>اضغط «＋ صنف» لتضيف أول صنف لمتجرك.</Text></View> : null}
     {groups.map((group) => <View key={group.category} style={{ gap: 2 }}>
@@ -587,6 +599,7 @@ function OwnerItemSheet({ p, busy, fixedPriceRequired, initial, categories, onSa
   const valid = name.trim().length >= 2 && name.trim().length <= 60 && category.trim().length > 0 && unit.trim().length > 0 && (!priceText.trim() || price !== null) && (!fixedPriceRequired || (price !== null && price > 0));
   const inputStyle = { color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 14, paddingHorizontal: 14, minHeight: 50, textAlign: 'right' as const, writingDirection: 'rtl' as const, fontSize: 15 };
   return <Sheet_ p={p} title={initial ? 'تعديل الصنف' : 'إضافة صنف جديد'} onClose={onClose}>
+    <Text style={{ color: p.muted, fontSize: 12, lineHeight: 19, textAlign: 'right' }}>{categories.length ? 'القسم والوحدة مختارين تلقائياً.' : 'اكتب القسم واختر وحدة البيع.'} {fixedPriceRequired ? 'اكتب اسم الصنف وسعره الثابت؛ الوصف اختياري.' : 'اكتب اسم الصنف فقط؛ السعر والوصف اختياريان.'}</Text>
     <Text style={{ color: p.muted, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>اسم الصنف</Text>
     <TextInput value={name} onChangeText={(value) => setName(value.slice(0, 60))} maxLength={60} placeholder="مثال: بزر دوار الشمس" placeholderTextColor={p.muted} style={inputStyle} />
     <Text style={{ color: p.muted, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>القسم</Text>
