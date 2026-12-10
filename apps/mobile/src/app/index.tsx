@@ -3715,6 +3715,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         requestKey.current = draft.idempotencyKey;
         setPendingOrderId(draft.pendingOrderId ?? '');
         setOrderImages((draft.images ?? []).map((image) => ({ ...image, uri: '' })));
+        setStoreOrder(draft.storeOrder ?? null);
       }
       setDraftLoadedFor(userId);
     });
@@ -3723,12 +3724,12 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   useEffect(() => {
     if (!draftReady) return;
     const timeout = setTimeout(() => {
-      void saveCustomerOrderDraft(userId, { schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: pendingOrderId || undefined, images: orderImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) })
+      void saveCustomerOrderDraft(userId, { storeOrder: storeOrder ?? undefined, schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: pendingOrderId || undefined, images: orderImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) })
         .then(() => setDraftSaveError(false))
         .catch(() => setDraftSaveError(true));
     }, 800); // saved after a pause in typing, not on nearly every keystroke
     return () => clearTimeout(timeout);
-  }, [userId, draftReady, request, addressId, pendingOrderId, orderImages, loyaltyPointsSelected]);
+  }, [userId, draftReady, request, addressId, pendingOrderId, orderImages, loyaltyPointsSelected, storeOrder]);
   // The delivery address is re-read when coming back from the address book, otherwise at most once a minute.
   const addressesFetchedAt = useRef(0);
   const addressesDirty = useRef(true);
@@ -3913,7 +3914,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (!pendingOrderId && (!addressId || !request.trim())) { setRequestMessage('اختار العنوان واكتب تفاصيل طلبك.'); return; }
     // Feedback first: the button switches to its busy state before any storage or network work.
     setSending(true); setRequestMessage(''); attemptedKey.current = requestKey.current;
-    await saveCustomerOrderDraft(userId, { schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: pendingOrderId || undefined, images: orderImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
+    await saveCustomerOrderDraft(userId, { storeOrder: storeOrder ?? undefined, schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: pendingOrderId || undefined, images: orderImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
     let orderId = pendingOrderId;
     if (!orderId) {
       const orderArgs = { p_idempotency_key: requestKey.current, p_address_id: addressId, p_request_text: request.trim(), p_is_urgent: false, p_loyalty_discount_tier_points: loyaltyPointsSelected };
@@ -3940,7 +3941,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       }
       orderId = data;
       setPendingOrderId(orderId);
-      await saveCustomerOrderDraft(userId, { schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: orderId, images: orderImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
+      await saveCustomerOrderDraft(userId, { storeOrder: storeOrder ?? undefined, schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: orderId, images: orderImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
     }
     let existingImageNames = new Set<string>();
     // Only a resumed order can already have uploaded photos; a brand-new one skips this round trip.
@@ -3962,7 +3963,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           const uploadedImage = { ...image, uploaded: true };
           const updatedImages = orderImages.map((item) => item.id === image.id ? uploadedImage : item);
           setOrderImages(updatedImages);
-          await saveCustomerOrderDraft(userId, { schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: orderId, images: updatedImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
+          await saveCustomerOrderDraft(userId, { storeOrder: storeOrder ?? undefined, schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: orderId, images: updatedImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
           continue;
         }
         const body = await fetch(image.uri).then((response) => response.arrayBuffer());
@@ -3973,7 +3974,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         const uploadedImage = { ...image, uploaded: true };
         const updatedImages = orderImages.map((item) => item.id === image.id ? uploadedImage : item);
         setOrderImages(updatedImages);
-        await saveCustomerOrderDraft(userId, { schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: orderId, images: updatedImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
+        await saveCustomerOrderDraft(userId, { storeOrder: storeOrder ?? undefined, schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: orderId, images: updatedImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
       } catch {
         setSending(false);
         setRequestMessage('وصل طلبك، بس ما قدرنا نرفع كل الصور. اضغط إرسال الطلب مرة ثانية لنكمل الرفع بدون إنشاء طلب جديد.');

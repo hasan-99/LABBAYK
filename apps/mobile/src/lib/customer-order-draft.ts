@@ -2,6 +2,8 @@ import type { Database } from '@labbayk/shared/database.types';
 import { getOfflineItem, removeOfflineItem, setOfflineItem } from './offline-storage';
 
 export type CustomerOrderImageDraft = { id: string; mimeType: string; extension: string; uploaded: boolean };
+/** The partner store an order is for, so a draft restored after the app was closed is still an order from that store. */
+export type CustomerOrderStoreDraft = { block: string; store: string; storeId: string; summary: string };
 export type CustomerOrderDraft = {
   schemaVersion: 1;
   savedAt: string;
@@ -11,6 +13,7 @@ export type CustomerOrderDraft = {
   loyaltyPointsToRedeem?: 0 | 3 | 4 | 5;
   pendingOrderId?: string;
   images?: CustomerOrderImageDraft[];
+  storeOrder?: CustomerOrderStoreDraft;
 };
 
 type OrderSummary = Pick<Database['public']['Tables']['orders']['Row'], 'id'|'status'|'delivery_fee_minor'|'delivery_quote_set_at'|'delivery_quote_approved_at'|'purchase_amount_minor'|'purchase_approved_at'|'created_at'|'accepted_at'|'delivery_proof_path'|'loyalty_points_redeemed'|'loyalty_discount_minor'>;
@@ -54,7 +57,13 @@ export const loadCustomerOrderDraft = (userId: string) => enqueue(async (): Prom
     const images = (draft.images ?? []) as CustomerOrderImageDraft[];
     const pendingOrderId = typeof draft.pendingOrderId === 'string' && /^[a-f0-9-]{36}$/i.test(draft.pendingOrderId) ? draft.pendingOrderId : undefined;
     const loyaltyPointsToRedeem = draft.loyaltyPointsToRedeem === 3 || draft.loyaltyPointsToRedeem === 4 || draft.loyaltyPointsToRedeem === 5 ? draft.loyaltyPointsToRedeem : 0;
-    return { schemaVersion: 1, savedAt: new Date(savedAt).toISOString(), request: draft.request, addressId: draft.addressId, idempotencyKey: draft.idempotencyKey, loyaltyPointsToRedeem, pendingOrderId, images };
+    // The store link only counts while the order lines it wrote are still at the start of the text.
+    const so = draft.storeOrder as Partial<CustomerOrderStoreDraft> | undefined;
+    const storeOrder = so && typeof so === 'object' && typeof so.block === 'string' && so.block.length > 0 && so.block.length <= 3000 && draft.request.startsWith(so.block)
+      && typeof so.store === 'string' && so.store.length <= 120 && typeof so.summary === 'string' && so.summary.length <= 300
+      && typeof so.storeId === 'string' && /^[a-f0-9-]{36}$/i.test(so.storeId)
+      ? { block: so.block, store: so.store, storeId: so.storeId, summary: so.summary } : undefined;
+    return { schemaVersion: 1, savedAt: new Date(savedAt).toISOString(), request: draft.request, addressId: draft.addressId, idempotencyKey: draft.idempotencyKey, loyaltyPointsToRedeem, pendingOrderId, images, storeOrder };
   } catch {
     // This catch only covers parsing/validation. Storage read failures are handled above.
     await removeOfflineItem(storageKey(userId)).catch(() => {});
