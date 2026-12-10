@@ -305,13 +305,12 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   const searchRowRef = useRef<ComponentRef<typeof View> | null>(null);
   const hoursOpen = isOpenNow(store, now); const paused = isPaused(store, now); const open = hoursOpen && !paused;
   const offers = activeOffers(store, now);
-  const swipeDisabled = useRef(false);
-  swipeDisabled.current = keyboardOpen || customOpen || sheet || pickId !== null;
+  const swipeDisabled = keyboardOpen || customOpen || sheet || pickId !== null;
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const finishTabSwipe = (x: number, y: number) => {
     const start = touchStart.current;
     touchStart.current = null;
-    if (!start || swipeDisabled.current) return;
+    if (!start || swipeDisabled) return;
     const dx = x - start.x;
     const dy = y - start.y;
     if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
@@ -324,7 +323,7 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   };
   const captureHorizontalSwipe = (x: number, y: number) => {
     const start = touchStart.current;
-    if (!start || swipeDisabled.current) return false;
+    if (!start || swipeDisabled) return false;
     const dx = x - start.x;
     const dy = y - start.y;
     return Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy) * 1.25;

@@ -6,6 +6,7 @@ const source = await readFile(new URL('../src/lib/app-growth.ts', import.meta.ur
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
 const m = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
 const DAY = 24 * 60 * 60 * 1000;
+const now = Date.now();
 
 // ---------- Store links and share message ----------
 assert.equal(m.PLAY_PACKAGE_ID, 'com.hasan99.labbayk');
