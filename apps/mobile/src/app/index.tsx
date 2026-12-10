@@ -3630,6 +3630,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const openStoreObj = storesData.stores?.find((store) => store.id === openStoreId) ?? null;
   const linesForOpenStore: StoreLine[] = storeCart.storeId === openStoreId ? storeCart.lines : [];
   const lineSeq = useRef(0);
+  // Set when the basket sends the person back to the order form, so the page lands on the send button.
+  const scrollToSendRef = useRef(false);
   const updateStoreLines = (store: Store, update: (base: StoreLine[]) => StoreLine[] | null) => {
     const base = storeCart.storeId === store.id ? storeCart.lines : [];
     const lines = update(base); if (!lines) return;
@@ -3663,6 +3665,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     setRequest((current) => text + stripOrderBlock(current, previous));
     setStoreOrder({ block: text, store: store.name, storeId: store.id, summary: `${count} ${count === 1 ? 'صنف' : 'أصناف'}${gifts.length ? ' + ' + gifts.map((gift) => `${gift.emoji} ${gift.reward}`).join('، ') : ''}` });
     setStoreCart({ storeId: null, lines: [] }); setOpenStoreId(null);
+    scrollToSendRef.current = true;
     navigate('home');
   };
   useEffect(() => {
@@ -4045,7 +4048,14 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   };
   const contentTab = useDeferredValue(tab);
   const bodyScrollRef = useRef<ScrollHandle>(null);
-  useEffect(() => { bodyScrollRef.current?.scrollTo({ y: 0, animated: false }); }, [contentTab]);
+  useEffect(() => {
+    if (contentTab === 'home' && scrollToSendRef.current) {
+      scrollToSendRef.current = false;
+      const timer = setTimeout(() => bodyScrollRef.current?.scrollToEnd({ animated: true }), 300);
+      return () => clearTimeout(timer);
+    }
+    bodyScrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [contentTab]);
   const displayedOrders = notificationOrderId ? [...orders].sort((left,right) => Number(right.id === notificationOrderId) - Number(left.id === notificationOrderId)) : orders;
   const filteredOrders = displayedOrders.filter((order) => orderFilter === 'all' || customerGroup(order.status) === orderFilter);
   // The home page opens only once its first data (draft, delivery address, orders) is in, so it paints
