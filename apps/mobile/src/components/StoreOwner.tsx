@@ -64,7 +64,7 @@ function useKeyboardHeight() {
   return height;
 }
 
-function Sheet_({ p, title, onClose, children }: { p: Palette; title: string; onClose: () => void; children: ReactNode }) {
+function Sheet_({ p, title, onClose, children, footer, centerTitle }: { p: Palette; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; centerTitle?: boolean }) {
   const keyboard = useKeyboardHeight();
   const { height: screen } = useWindowDimensions();
   // with the keyboard up the sheet sits on top of it and may use only the room left above it
@@ -72,9 +72,10 @@ function Sheet_({ p, title, onClose, children }: { p: Palette; title: string; on
   return <Modal transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
     <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: p.scrim, paddingBottom: keyboard }}>
       <Pressable onPress={onClose} accessibilityLabel="إغلاق" style={{ flex: 1 }} />
-      <View style={{ ...rtl, maxHeight: room, backgroundColor: p.sheet, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: p.border, paddingHorizontal: 16, paddingTop: 10, paddingBottom: keyboard ? 12 : 22 }}>
+      <View style={{ ...rtl, maxHeight: room, backgroundColor: p.sheet, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: p.border, paddingHorizontal: 16, paddingTop: 10, paddingBottom: footer ? 0 : keyboard ? 12 : 22 }}>
         <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: p.border, marginBottom: 12 }} />
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14, paddingBottom: 8 }}><Text style={{ color: p.text, fontSize: 19, fontWeight: '900', textAlign: 'right' }}>{title}</Text>{children}</ScrollView>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: footer ? 20 : 14, paddingBottom: footer ? 16 : 8 }}><Text style={{ color: p.text, fontSize: 19, fontWeight: '900', textAlign: centerTitle ? 'center' : 'right' }}>{title}</Text>{children}</ScrollView>
+        {footer ? <View style={{ marginHorizontal: -16, paddingHorizontal: 16, paddingTop: 14, paddingBottom: keyboard ? 14 : 34, gap: 10, backgroundColor: p.raised, borderTopWidth: 1, borderTopColor: p.border, borderTopLeftRadius: 24, borderTopRightRadius: 24 }}>{footer}</View> : null}
       </View>
     </View>
   </Modal>;
@@ -578,14 +579,26 @@ function StatusBadge({ p, group, order, cancelled, rejected }: { p: Palette; gro
 function AcceptSheet({ p, order, busy, onClose, onAccept }: { p: Palette; order: OOrder; busy: boolean; onClose: () => void; onAccept: (minutes: number, price: number) => void }) {
   const [minutes, setMinutes] = useState(20); const [text, setText] = useState('');
   const price = parseAmount(text);
-  return <Sheet_ p={p} title={`قبول الطلب #${order.order_id.slice(0, 6)}`} onClose={onClose}>
-    <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>كم سعر الطلب؟</Text>
-    <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>مجموع أسعار الأصناف بس، بدون أجرة التوصيل. السائق بيدفعو للمحل والزبون بيدفعو مع أجرة التوصيل. ما بتقدر تعدّلو بعد القبول.</Text>
-    <TextInput value={text} onChangeText={(v) => setText(v.replace(/[^0-9٠-٩]/g, '').slice(0, 9))} keyboardType="number-pad" placeholder="مثال: 45000" placeholderTextColor={p.muted} accessibilityLabel="سعر الطلب" style={{ color: p.accent, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 16, paddingHorizontal: 16, minHeight: 62, textAlign: 'left', writingDirection: 'ltr', fontSize: 26, fontWeight: '900' }} />
-    {price !== null ? <Text style={{ color: p.muted, fontSize: 13, textAlign: 'right' }}>{money.format(price)} ل.س</Text> : null}
-    <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>بعد قد إيش بيكون جاهز؟</Text>
-    <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{PREP_OPTIONS.map((m) => <Chip key={m} p={p} label={`${m} دقيقة`} on={minutes === m} onPress={() => setMinutes(m)} />)}</View>
-    <Btn p={p} label={`قبول · جاهز بعد ${minutes} دقيقة`} disabled={price === null || price < 1} busy={busy} onPress={() => { if (price !== null) onAccept(minutes, price); }} />
+  const footer = <>
+    <View style={{ ...rtl, flexDirection: 'row', justifyContent: 'space-between' }}>
+      <Text style={{ color: p.muted, fontSize: 13.5 }}>السعر <Text style={{ color: p.text, fontWeight: '800' }}>{price !== null ? `${money.format(price)} ل.س` : '—'}</Text></Text>
+      <Text style={{ color: p.muted, fontSize: 13.5 }}>جاهز بعد <Text style={{ color: p.text, fontWeight: '800' }}>{minutes} دقيقة</Text></Text>
+    </View>
+    <Btn p={p} label="قبول الطلب" disabled={price === null || price < 1} busy={busy} onPress={() => { if (price !== null) onAccept(minutes, price); }} />
+  </>;
+  return <Sheet_ p={p} title={`قبول الطلب #${order.order_id.slice(0, 6)}`} onClose={onClose} footer={footer} centerTitle>
+    <View style={{ backgroundColor: p.bg, borderColor: p.border, borderWidth: 1.5, borderRadius: 24, paddingTop: 16, paddingBottom: 14, paddingHorizontal: 14, alignItems: 'center', gap: 2 }}>
+      <Text style={{ color: p.muted, fontSize: 13 }}>سعر الطلب</Text>
+      <TextInput value={text} onChangeText={(v) => setText(v.replace(/[^0-9٠-٩]/g, '').slice(0, 9))} keyboardType="number-pad" placeholder="45000" placeholderTextColor={p.border} accessibilityLabel="سعر الطلب" style={{ alignSelf: 'stretch', color: p.accent, minHeight: 64, paddingVertical: 0, textAlign: 'center', writingDirection: 'ltr', fontSize: 42, fontWeight: '900' }} />
+      <Text style={{ color: p.muted, fontSize: 13 }}>ليرة سورية · ما بيتعدّل بعد القبول</Text>
+    </View>
+    <View style={{ gap: 10 }}>
+      <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>بعد قد إيش بيكون جاهز؟</Text>
+      <View style={{ ...rtl, flexDirection: 'row', backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 18, padding: 4, gap: 4 }}>
+        {PREP_OPTIONS.map((m) => <Pressable key={m} onPress={() => setMinutes(m)} accessibilityRole="button" accessibilityLabel={`${m} دقيقة`} accessibilityState={{ selected: minutes === m }} style={{ flex: 1, minHeight: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: minutes === m ? p.accent : 'transparent' }}>
+          <Text style={{ color: minutes === m ? p.onAccent : p.text, fontSize: 14, fontWeight: '800' }}>{m} د</Text></Pressable>)}
+      </View>
+    </View>
   </Sheet_>;
 }
 function AddItemSheet({ p, order, busy, onClose, onAdd }: { p: Palette; order: OOrder; busy: boolean; onClose: () => void; onAdd: (text: string, price: number) => void }) {
