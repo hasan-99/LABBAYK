@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import { AccessibilityInfo, Animated, Easing, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
@@ -286,9 +286,31 @@ function Ribbon({ store, count, onPress }: { store: Store; count: number; onPres
   </Animated.View>;
 }
 
+type StoreItem = Store['items'][number];
+/** One menu row. Memoized so tapping «+» on a row redraws only that row instead of the whole menu. */
+const StoreItemRow = memo(function StoreItemRow({ item, store, open, now, offers, cart, lines, picked, flashing, flash, registerRow, setPickId, onAddLine, p, theme }: { item: StoreItem; store: Store; open: boolean; now: Date; offers: StoreOffer[]; cart: Cart; lines: StoreLine[]; picked: boolean; flashing: boolean; flash: Animated.Value; registerRow: (id: string, node: View | null) => void; setPickId: (id: string | null) => void; onAddLine: FlowProps['onAddLine']; p: Palette; theme: Theme }) {
+  const out = isSoldOut(item, now); const can = open && !out;
+  const q = cart[item.id] ?? 0; const perks = offers.filter((offer) => offer.itemId === item.id);
+  const picking = picked && can;
+  const mine = lines.filter((line) => line.itemId === item.id);
+  return <Animated.View key={item.id} ref={(node) => registerRow(item.id, node as unknown as View | null)} collapsable={false} style={{ borderBottomWidth: 1, borderBottomColor: p.divider, paddingVertical: 12, opacity: out ? 0.5 : 1, backgroundColor: flashing ? flash.interpolate({ inputRange: [0, 1], outputRange: ['rgba(183,255,48,0)', 'rgba(183,255,48,0.18)'] }) : 'transparent' }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <View style={{ width: 64, height: 64, borderRadius: 18, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+        <Text style={{ fontSize: 33 }}>{item.emoji}</Text>
+        {item.imageUri ? <StoreItemPhoto key={item.imageUri} uri={item.imageUri} /> : null}
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800' }}>{item.name}</Text><Text style={{ color: out ? '#FF8A8A' : p.muted, fontSize: 11.5, lineHeight: 18, fontWeight: out ? '800' : '400' }}>{out ? 'غير متوفر حالياً' : item.fixedPriceMinor != null ? `${amountLabel(item.fixedPriceMinor)} · ${item.unit}${item.description ? ` · ${item.description}` : ''}` : `بالوزن أو بالمبلغ${item.description ? ` · ${item.description}` : ''}`}</Text></View>
+      <Pressable disabled={!can} onPress={() => setPickId(picking ? null : item.id)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityRole="button" accessibilityState={{ expanded: picking }} accessibilityLabel={picking ? `إغلاق خيارات ${item.name}` : `إضافة ${item.name}`} style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center', opacity: can ? 1 : 0.35 }}><Text style={{ color: INK, fontSize: 20, fontWeight: '900', lineHeight: 22, transform: [{ rotate: picking ? '45deg' : '0deg' }] }}>+</Text></Pressable>
+    </View>
+    {mine.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>{mine.map((line) => <View key={line.id} style={{ alignSelf: 'flex-start', paddingHorizontal: 11, paddingVertical: 4, borderRadius: 11, backgroundColor: p.tint }}><Text style={{ color: theme === 'dark' ? LIME : '#405D1B', fontSize: 11.5, fontWeight: '800' }}>{line.mode === 'request' ? 'طلب خاص' : line.mode === 'fixed' ? `${line.qty} ×` : line.mode === 'amount' ? 'بمبلغ' : 'بالوزن'} {line.mode === 'request' ? '' : lineValueLabel(line)}</Text></View>)}</View> : null}
+    {picking ? item.fixedPriceMinor ? <FixedPricePicker item={item} price={item.fixedPriceMinor} p={p} theme={theme} onAdd={(qty) => { onAddLine(store, item.id, 'fixed', item.fixedPriceMinor!, qty); setPickId(null); }} /> : <ItemPicker item={item} p={p} theme={theme} onAdd={(mode, value, qty) => { onAddLine(store, item.id, mode, value, qty); setPickId(null); }} /> : null}
+    {perks.map((offer) => { const line = perkText(item, offer, cart); return <PerkLine key={offer.id} offer={offer} text={line.text} earned={line.earned} have={Math.min(q, offer.need)} p={p} theme={theme} />; })}
+  </Animated.View>;
+});
+
 function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, onOpenStore, scrollRef, focusItemId }: FlowProps & { store: Store }) {
   const p = palettes[theme];
-  const cart = qtyByItem(lines);
+  const cart = useMemo(() => qtyByItem(lines), [lines]);
   const isFixedMenu = isFixedMenuStore(store.kind);
   const [pickId, setPickId] = useState<string | null>(null);
   const now = useClock();
@@ -302,9 +324,10 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   const [renderAll, setRenderAll] = useState(false);
   const [flash] = useState(() => new Animated.Value(0));
   const rowRefs = useRef<Record<string, View | null>>({});
+  const registerRow = useCallback((id: string, node: View | null) => { rowRefs.current[id] = node; }, []);
   const searchRowRef = useRef<ComponentRef<typeof View> | null>(null);
   const hoursOpen = isOpenNow(store, now); const paused = isPaused(store, now); const open = hoursOpen && !paused;
-  const offers = activeOffers(store, now);
+  const offers = useMemo(() => activeOffers(store, now), [store, now]);
   const swipeDisabled = keyboardOpen || customOpen || sheet || pickId !== null;
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const finishTabSwipe = (x: number, y: number) => {
@@ -421,23 +444,7 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
         : shownGroups.map((group) => <View key={group.category}>
           <Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900', marginTop: 18, marginBottom: 2 }}>{group.category}</Text>
           {group.items.map((item) => {
-            const out = isSoldOut(item, now); const can = open && !out;
-            const q = cart[item.id] ?? 0; const perks = offers.filter((offer) => offer.itemId === item.id);
-            const flashing = flashId === item.id; const picking = pickId === item.id && can;
-            const mine = lines.filter((line) => line.itemId === item.id);
-            return <Animated.View key={item.id} ref={(node) => { rowRefs.current[item.id] = node as unknown as View | null; }} collapsable={false} style={{ borderBottomWidth: 1, borderBottomColor: p.divider, paddingVertical: 12, opacity: out ? 0.5 : 1, backgroundColor: flashing ? flash.interpolate({ inputRange: [0, 1], outputRange: ['rgba(183,255,48,0)', 'rgba(183,255,48,0.18)'] }) : 'transparent' }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                <View style={{ width: 64, height: 64, borderRadius: 18, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-                  <Text style={{ fontSize: 33 }}>{item.emoji}</Text>
-                  {item.imageUri ? <StoreItemPhoto key={item.imageUri} uri={item.imageUri} /> : null}
-                </View>
-                <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800' }}>{item.name}</Text><Text style={{ color: out ? '#FF8A8A' : p.muted, fontSize: 11.5, lineHeight: 18, fontWeight: out ? '800' : '400' }}>{out ? 'غير متوفر حالياً' : item.fixedPriceMinor != null ? `${amountLabel(item.fixedPriceMinor)} · ${item.unit}${item.description ? ` · ${item.description}` : ''}` : `بالوزن أو بالمبلغ${item.description ? ` · ${item.description}` : ''}`}</Text></View>
-                <Pressable disabled={!can} onPress={() => setPickId(picking ? null : item.id)} accessibilityRole="button" accessibilityState={{ expanded: picking }} accessibilityLabel={picking ? `إغلاق خيارات ${item.name}` : `إضافة ${item.name}`} style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center', opacity: can ? 1 : 0.35 }}><Text style={{ color: INK, fontSize: 20, fontWeight: '900', lineHeight: 22, transform: [{ rotate: picking ? '45deg' : '0deg' }] }}>+</Text></Pressable>
-              </View>
-              {mine.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>{mine.map((line) => <View key={line.id} style={{ alignSelf: 'flex-start', paddingHorizontal: 11, paddingVertical: 4, borderRadius: 11, backgroundColor: p.tint }}><Text style={{ color: theme === 'dark' ? LIME : '#405D1B', fontSize: 11.5, fontWeight: '800' }}>{line.mode === 'request' ? 'طلب خاص' : line.mode === 'fixed' ? `${line.qty} ×` : line.mode === 'amount' ? 'بمبلغ' : 'بالوزن'} {line.mode === 'request' ? '' : lineValueLabel(line)}</Text></View>)}</View> : null}
-              {picking ? item.fixedPriceMinor ? <FixedPricePicker item={item} price={item.fixedPriceMinor} p={p} theme={theme} onAdd={(qty) => { onAddLine(store, item.id, 'fixed', item.fixedPriceMinor!, qty); setPickId(null); }} /> : <ItemPicker item={item} p={p} theme={theme} onAdd={(mode, value, qty) => { onAddLine(store, item.id, mode, value, qty); setPickId(null); }} /> : null}
-              {perks.map((offer) => { const line = perkText(item, offer, cart); return <PerkLine key={offer.id} offer={offer} text={line.text} earned={line.earned} have={Math.min(q, offer.need)} p={p} theme={theme} />; })}
-            </Animated.View>;
+            return <StoreItemRow key={item.id} item={item} store={store} open={open} now={now} offers={offers} cart={cart} lines={lines} picked={pickId === item.id} flashing={flashId === item.id} flash={flash} registerRow={registerRow} setPickId={setPickId} onAddLine={onAddLine} p={p} theme={theme} />;
           })}
         </View>)}
       {normalizedQuery && groups.length === 0 ? <View style={{ marginTop: 14, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, gap: 9 }}>
