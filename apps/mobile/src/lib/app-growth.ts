@@ -35,7 +35,7 @@ const customerSlides: OnboardingSlide[] = [
     key: 'request', art: 'request', eyebrow: 'الخطوة 1',
     title: 'اطلب احتياجاتك بسهولة',
     body: 'اكتب شو بدك متل ما بتحكي، وإذا بتحب حدد من وين تنشرى.',
-    points: ['أرفق لحد 3 صور توضّح طلبك', 'فيك تعلّم الطلب «مستعجل» إذا ضروري'],
+    points: ['أرفق لحد 3 صور توضّح طلبك'],
   },
   {
     key: 'address', art: 'address', eyebrow: 'الخطوة 2',

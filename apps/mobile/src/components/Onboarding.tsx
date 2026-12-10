@@ -74,7 +74,6 @@ function Art({ art, p, size, float }: { art: OnboardingArt; p: Palette; size: nu
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         {[0, 1, 2].map((i) => <View key={i} style={{ width: 42, height: 42, borderRadius: 12, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border, borderStyle: i === 2 ? 'dashed' : 'solid', alignItems: 'center', justifyContent: 'center' }}><Sym ios={i === 2 ? 'plus' : 'photo.fill'} android={i === 2 ? 'add_a_photo' : 'image'} size={18} color={i === 2 ? p.muted : p.accent} /></View>)}
         <View style={{ flex: 1 }} />
-        <Chip label="مستعجل ⚡" p={p} strong />
       </View>
     </MockCard>;
   } else if (art === 'address') {
