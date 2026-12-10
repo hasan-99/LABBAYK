@@ -237,6 +237,13 @@ function Logo({ store, size, p, theme, border }: { store: Store; size: number; p
     <Mark store={store} size={size * 0.5} color={theme === 'dark' ? LIME : p.accent} /></View>;
 }
 
+/** The store's logo (or its icon when it has no logo) in a small rounded tile, for the order banner on the home page. */
+export function StoreLogoBadge({ store, theme, size = 40 }: { store: Store; theme: Theme; size?: number }) {
+  const p = palettes[theme];
+  return <View style={{ width: size, height: size, borderRadius: size * 0.3, backgroundColor: p.surface, borderWidth: 1, borderColor: p.border, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+    <Mark store={store} size={size * 0.55} color={theme === 'dark' ? LIME : p.accent} /></View>;
+}
+
 function StoreCard({ store, p, theme, now, onPress }: { store: Store; p: Palette; theme: Theme; now: Date; onPress: () => void }) {
   const n = activeOffers(store, now).length;
   return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${store.name}، ${kindLabel(store.kind)}`} style={{ marginTop: 12, borderRadius: 22, overflow: 'hidden', backgroundColor: p.surface, borderWidth: 1, borderColor: p.border }}>
