@@ -28,7 +28,7 @@
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/images/labbayk-adaptive-icon.png"
       },
-      "predictiveBackGestureEnabled": true
+      "predictiveBackGestureEnabled": false
     },
     "web": {
       "output": "static",
