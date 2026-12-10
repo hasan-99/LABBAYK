@@ -2017,6 +2017,30 @@ function OrderTrack({ status }: { status: string }) {
 }
 // The driver of an order doesn't change once assigned: one request per order per session, not per visit.
 const driverContactCache = new Map<string, { display_name: string; phone: string | null }>();
+// Long orders: one summary row (count + first items) that opens/closes the full item list.
+function CollapsibleOrderText({ body }: { body: string }) {
+  const { colors: c } = useMobileTheme();
+  const [open, setOpen] = useState(false);
+  const lines = body.split('\n').map((l) => l.trim()).filter(Boolean);
+  const items = lines.map((l) => { const t = l.replace(/^•\s*/, ''); const m = /^(\d+)\s*×\s*(.+?)(?:\s+—\s+(.+))?$/.exec(t); return m ? { qty: m[1], name: m[2], detail: m[3] ?? '' } : { qty: '', name: t, detail: '' }; });
+  const names = items.map((i) => i.name);
+  return <View style={{ gap: 8 }}>
+    <Pressable onPress={() => setOpen((o) => !o)} accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={open ? 'طيّ الطلب' : 'عرض الطلب كامل'} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10 }}>
+      <Text style={{ fontSize: 20 }}>🧾</Text>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={{ color: c.text, fontSize: 14.5, fontWeight: '900', textAlign: 'right' }}>طلبك · {items.length} أصناف</Text>
+        <Text numberOfLines={1} style={{ color: c.muted, fontSize: 12, textAlign: 'right' }}>{open ? 'كل التفاصيل' : `${names.slice(0, 3).join('، ')}${names.length > 3 ? '…' : ''}`}</Text>
+      </View>
+      <View style={{ width: 30, height: 30, borderRadius: 15, borderWidth: 1, borderColor: '#3D5A45', backgroundColor: '#1F2E24', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#B7FF30', fontSize: 15, fontWeight: '900', transform: [{ rotate: open ? '180deg' : '0deg' }] }}>⌄</Text></View>
+    </Pressable>
+    {open ? <View style={{ backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 16, overflow: 'hidden' }}>
+      {items.map((it, i) => <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: i ? 1 : 0, borderTopColor: c.border }}>
+        {it.qty ? <View style={{ minWidth: 30, height: 30, borderRadius: 10, backgroundColor: c.surface, borderColor: c.border, borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#B7FF30', fontSize: 13, fontWeight: '900' }}>×{it.qty}</Text></View> : null}
+        <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: c.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>{it.name}</Text>{it.detail ? <Text style={{ color: c.muted, fontSize: 12, textAlign: 'right' }}>{it.detail}</Text> : null}</View>
+      </View>)}
+    </View> : null}
+  </View>;
+}
 function CustomerDriverRow({ orderId, status }: { orderId: string; status: string }) {
   const { colors: c } = useMobileTheme();
   const online = useInternetAvailable();
@@ -4032,7 +4056,6 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [ordersVisible, setOrdersVisible] = useState(10);
   // Finished and cancelled orders show as one compact row; tapping opens the full card (one at a time).
   const [openFinished, setOpenFinished] = useState<string | null>(null);
-  const [openText, setOpenText] = useState<string | null>(null);
   // A manual refresh keeps the list on screen; only the refresh button dims while it runs.
   const [ordersRefreshing, setOrdersRefreshing] = useState(false);
   // After 15 minutes without a driver the order card changes its message (the server also sends a notification).
@@ -4159,11 +4182,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           </View>}
           {!finished && <View style={{ flexDirection: 'row', gap: 11, alignItems: 'flex-start' }}>
             {!ordersAreStale && <AdminOrderThumb orderId={order.id} />}
-            {(() => { const body = ordersAreStale ? 'تفاصيل الطلب تظهر عند رجوع الاتصال.' : splitPickup(order.request_text).body; const long = !ordersAreStale && (body.split('\n').length > 3 || body.length > 110); const open = openText === order.id;
-              return <Pressable disabled={!long} onPress={() => setOpenText(open ? null : order.id)} accessibilityRole={long ? 'button' : undefined} accessibilityState={long ? { expanded: open } : undefined} accessibilityLabel={long ? (open ? 'طيّ الطلب' : 'عرض الطلب كامل') : undefined} style={{ flex: 1 }}>
-                <Text numberOfLines={open ? undefined : 3} style={{ color: c.text, fontSize: 15, fontWeight: '800', lineHeight: 23, textAlign: 'right' }}>{body}</Text>
-                {long ? <View style={{ alignSelf: 'flex-start', marginTop: 6, minHeight: 30, paddingHorizontal: 12, borderRadius: 15, borderWidth: 1, borderColor: '#3D5A45', backgroundColor: '#1F2E24', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#B7FF30', fontSize: 12.5, fontWeight: '800' }}>{open ? 'إخفاء الطلب ▴' : 'عرض الطلب كامل ▾'}</Text></View> : null}
-              </Pressable>; })()}
+            {(() => { const body = ordersAreStale ? 'تفاصيل الطلب تظهر عند رجوع الاتصال.' : splitPickup(order.request_text).body; const long = !ordersAreStale && (body.split('\n').length > 3 || body.length > 110);
+              return <View style={{ flex: 1 }}>{long ? <CollapsibleOrderText body={body} /> : <Text numberOfLines={3} style={{ color: c.text, fontSize: 15, fontWeight: '800', lineHeight: 23, textAlign: 'right' }}>{body}</Text>}</View>; })()}
           </View>}
           {!cancelled && <OrderTrack status={order.status} />}
           {(!finished || storeInfo[order.id]?.status === 'rejected') && storeInfo[order.id] ? (() => { const info = storeInfo[order.id]; const name = storesData.stores?.find((store) => store.id === info.storeId)?.name ?? 'المحل'; const goods = order.purchase_amount_minor ?? info.price; const total = goods !== null && order.delivery_quote_set_at ? goods + order.delivery_fee_minor - order.loyalty_discount_minor : null;
