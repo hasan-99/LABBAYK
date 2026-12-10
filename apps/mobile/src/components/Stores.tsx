@@ -435,7 +435,7 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
       {([['menu', 'الأصناف'], ['info', 'معلومات']] as const).map(([key, label]) => <Pressable key={key} onPress={() => setTab(key)} accessibilityRole="tab" accessibilityState={{ selected: tab === key }} style={{ flex: 1, height: 38, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: tab === key ? LIME : 'transparent' }}>
         <Text style={{ color: tab === key ? INK : p.muted, fontSize: 13.5, fontWeight: '800' }}>{label}</Text></Pressable>)}
     </View>
-    {tab === 'menu' ? <View>
+    <View style={tab === 'menu' ? undefined : { display: 'none' }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 }}>
         <View ref={searchRowRef} style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 9, height: 46, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface }}>
           <Sym ios="magnifyingglass" android="search" size={19} color={p.muted} />
@@ -457,14 +457,15 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
       {normalizedQuery && groups.length === 0 ? <View style={{ marginTop: 14, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, gap: 9 }}>
         <Text style={{ color: p.text, fontSize: 13.5, lineHeight: 21, textAlign: 'right' }}>ما لقينا «{query.trim()}» ضمن أصناف {store.name}.</Text>
       </View> : null}
-    </View> : <View style={{ marginTop: 6 }}>
+    </View>
+    <View style={tab === 'info' ? { marginTop: 6 } : { display: 'none' }}>
       {[['📍', 'الموقع', store.area], ['🕐', 'ساعات العمل', `${hoursLabel(store)}${paused ? ' · معلّق مؤقتاً' : open ? ' · مفتوح الآن' : ' · مغلق الآن'}`], ['💵', 'الدفع', 'كاش عند الاستلام'],
         ['🛵', 'كيف بيوصل طلبك', 'سائق من فريق لَبّيك بيشتري من المحل وبيوصلك. أجرة التوصيل بتحددها الإدارة وبتظهرلك بالتطبيق.'],
         ['🤝', 'العروض', 'باتفاق مع المحل. العرض بينحسب لحاله لما تكمّل الكمية المطلوبة، وبينتهي بتاريخه.']].map(([icon, title, text]) => <View key={title} style={{ flexDirection: 'row', gap: 12, paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: p.divider }}>
         <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 19 }}>{icon}</Text></View>
         <View style={{ flex: 1 }}><Text style={{ color: p.text, fontSize: 13.5, fontWeight: '800' }}>{title}</Text><Text style={{ color: p.muted, fontSize: 12, lineHeight: 20 }}>{text}</Text></View>
       </View>)}
-    </View>}
+    </View>
     <View style={{ height: 16 }} />
     <OffersSheet visible={sheet} store={store} cart={cart} offers={offers} p={p} now={now} onClose={() => setSheet(false)} onPick={goToItem} />
   </View>;
