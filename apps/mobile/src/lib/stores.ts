@@ -164,7 +164,7 @@ export const setLineNote = (lines: StoreLine[], lineId: string, note: string): S
 };
 /** One order line as written in the request, so the store, the admin, the driver and the receipt all read the same words. */
 export const orderLineText = (name: string, line: Pick<StoreLine, 'mode' | 'value' | 'qty'>) =>
-  line.mode === 'request' ? `طلب خاص: ${name}` : line.mode === 'amount' ? `${line.qty} × ${name} — بمبلغ ${amountLabel(line.value)}` : line.mode === 'weight' ? `${line.qty} × ${name} — بالوزن ${weightLabel(line.value)} (${PRICE_BY_SHOP})` : `${line.qty} × ${name} — ${amountLabel(line.value)} للوحدة (الإجمالي ${amountLabel(line.value * line.qty)})`;
+  line.mode === 'request' ? `• طلب خاص: ${name}` : line.mode === 'amount' ? `• ${line.qty} × ${name} — بمبلغ ${amountLabel(line.value)}` : line.mode === 'weight' ? `• ${line.qty} × ${name} — بالوزن ${weightLabel(line.value)}` : `• ${line.qty} × ${name} — ${amountLabel(line.value)} للوحدة (الإجمالي ${amountLabel(line.value * line.qty)})`;
 /** Lines written at the top of the order request: each selection, then each gift the person earned. */
 export function buildOrderBlock(store: Store, lines: StoreLine[], now: Date = new Date()): { text: string; count: number; gifts: StoreOffer[] } {
   const out: string[] = [];
@@ -173,12 +173,12 @@ export function buildOrderBlock(store: Store, lines: StoreLine[], now: Date = ne
     const item = itemOf(store, line.itemId);
     const name = line.customName ?? item?.name;
     if (name && line.qty > 0 && line.value > 0 && (!item || !isSoldOut(item, now))) {
-      out.push(`${orderLineText(name, line)}${line.customNote ? ` — ملاحظة للمحل: ${line.customNote}` : ''}`);
+      out.push(`${orderLineText(name, line)}${line.customNote ? ` — ملاحظة: ${line.customNote}` : ''}`);
       kept.push(line);
     }
   }
   const gifts = earnedOffers(store, qtyByItem(kept), now);
-  for (const offer of gifts) out.push(`${offer.emoji} ${offer.reward} (عرض: ${offerTitle(store, offer)})`);
+  for (const offer of gifts) out.push(`• ${offer.emoji} ${offer.reward} (عرض: ${offerTitle(store, offer)})`);
   return { text: out.length ? `${out.join('\n')}\n` : '', count: linesCount(kept), gifts };
 }
 /** Removes a block written by buildOrderBlock when it is still the start of the text. */

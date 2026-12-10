@@ -80,9 +80,9 @@ assert.deepEqual(m.earnedOffers(store, { i1: 2, i2: 1 }, now).map((o) => o.id).s
 const L = (id, itemId, mode, value, qty) => ({ id, itemId, mode, value, qty });
 const none = m.buildOrderBlock(store, [], now); assert.equal(none.text, ''); assert.equal(none.count, 0);
 const one = m.buildOrderBlock(store, [L('a', 'i1', 'amount', 50000, 1)], now);
-assert.equal(one.text, '1 × سمنة عربية — بمبلغ 50,000 ل.س\n'); assert.equal(one.gifts.length, 0);
+assert.equal(one.text, '• 1 × سمنة عربية — بمبلغ 50,000 ل.س\n'); assert.equal(one.gifts.length, 0);
 const full = m.buildOrderBlock(store, [L('a', 'i1', 'amount', 25000, 1), L('b', 'i1', 'weight', 500, 1), L('c', 'i3', 'weight', 1000, 2)], now);
-assert.equal(full.text, '1 × سمنة عربية — بمبلغ 25,000 ل.س\n1 × سمنة عربية — بالوزن 500 غ (السعر يحدده المحل بعد التجهيز)\n2 × لوز — بالوزن 1 كغ (السعر يحدده المحل بعد التجهيز)\n🎁 هدية (عرض: اطلب 2 × سمنة عربية وخد هدية)\n');
+assert.equal(full.text, '• 1 × سمنة عربية — بمبلغ 25,000 ل.س\n• 1 × سمنة عربية — بالوزن 500 غ\n• 2 × لوز — بالوزن 1 كغ\n• 🎁 هدية (عرض: اطلب 2 × سمنة عربية وخد هدية)\n');
 assert.equal(full.count, 4); assert.equal(full.gifts.length, 1, 'quantities of different selections of one item add up for offers');
 assert.equal(m.buildOrderBlock(store, [L('z', 'i1', 'amount', 5000, 0), L('y', 'ghost', 'weight', 250, 4), L('x', 'i1', 'weight', 0, 1)], now).text, '', 'zero quantities, zero values and unknown items are ignored');
 // selections: merge, edit, remove, validation
