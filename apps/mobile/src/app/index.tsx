@@ -4032,6 +4032,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [ordersVisible, setOrdersVisible] = useState(10);
   // Finished and cancelled orders show as one compact row; tapping opens the full card (one at a time).
   const [openFinished, setOpenFinished] = useState<string | null>(null);
+  const [openText, setOpenText] = useState<string | null>(null);
   // A manual refresh keeps the list on screen; only the refresh button dims while it runs.
   const [ordersRefreshing, setOrdersRefreshing] = useState(false);
   // After 15 minutes without a driver the order card changes its message (the server also sends a notification).
@@ -4158,7 +4159,11 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           </View>}
           {!finished && <View style={{ flexDirection: 'row', gap: 11, alignItems: 'flex-start' }}>
             {!ordersAreStale && <AdminOrderThumb orderId={order.id} />}
-            <View style={{ flex: 1 }}><Text numberOfLines={3} style={{ color: c.text, fontSize: 15, fontWeight: '800', lineHeight: 23, textAlign: 'right' }}>{ordersAreStale ? 'تفاصيل الطلب تظهر عند رجوع الاتصال.' : splitPickup(order.request_text).body}</Text></View>
+            {(() => { const body = ordersAreStale ? 'تفاصيل الطلب تظهر عند رجوع الاتصال.' : splitPickup(order.request_text).body; const long = !ordersAreStale && (body.split('\n').length > 3 || body.length > 110); const open = openText === order.id;
+              return <Pressable disabled={!long} onPress={() => setOpenText(open ? null : order.id)} accessibilityRole={long ? 'button' : undefined} accessibilityState={long ? { expanded: open } : undefined} accessibilityLabel={long ? (open ? 'طيّ الطلب' : 'عرض الطلب كامل') : undefined} style={{ flex: 1 }}>
+                <Text numberOfLines={open ? undefined : 3} style={{ color: c.text, fontSize: 15, fontWeight: '800', lineHeight: 23, textAlign: 'right' }}>{body}</Text>
+                {long ? <View style={{ alignSelf: 'flex-start', marginTop: 6, minHeight: 30, paddingHorizontal: 12, borderRadius: 15, borderWidth: 1, borderColor: '#3D5A45', backgroundColor: '#1F2E24', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#B7FF30', fontSize: 12.5, fontWeight: '800' }}>{open ? 'إخفاء الطلب ▴' : 'عرض الطلب كامل ▾'}</Text></View> : null}
+              </Pressable>; })()}
           </View>}
           {!cancelled && <OrderTrack status={order.status} />}
           {(!finished || storeInfo[order.id]?.status === 'rejected') && storeInfo[order.id] ? (() => { const info = storeInfo[order.id]; const name = storesData.stores?.find((store) => store.id === info.storeId)?.name ?? 'المحل'; const goods = order.purchase_amount_minor ?? info.price; const total = goods !== null && order.delivery_quote_set_at ? goods + order.delivery_fee_minor - order.loyalty_discount_minor : null;
@@ -4166,7 +4171,6 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
             return <View style={{ backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, padding: 11, gap: 4 }}>
               <Text style={{ color: info.status === 'rejected' ? '#FF8A8A' : c.text, fontSize: 13, fontWeight: '900', textAlign: 'right' }}>🏪 {line}</Text>
               {total !== null ? <Text style={{ color: c.muted, fontSize: 12.5, textAlign: 'right' }}>مشتريات {numberFormatter.format(goods ?? 0)} + توصيل {numberFormatter.format(order.delivery_fee_minor)}{order.loyalty_discount_minor > 0 ? ` − خصم ${numberFormatter.format(order.loyalty_discount_minor)}` : ''} = <Text style={{ color: c.text, fontWeight: '900' }}>{numberFormatter.format(total)} ل.س</Text></Text> : null}
-              {total !== null && info.status !== 'rejected' ? <Text style={{ color: c.muted, fontSize: 11.5, textAlign: 'right' }}>إذا المبلغ مو صحيح، تواصل مع الإدارة من «مشكلة بالطلب» تحت.</Text> : null}
             </View>; })() : null}
           {order.status === 'searching' && <View style={{ backgroundColor: waitedLong(order) ? 'rgba(240,204,131,0.12)' : c.raised, borderColor: waitedLong(order) ? '#C98A2B' : c.border, borderWidth: 1, borderRadius: 14, padding: 11, gap: 3 }}>
             <Text style={{ color: waitedLong(order) ? '#F0CC83' : c.text, fontSize: 13.5, fontWeight: '900', textAlign: 'right' }}>{waitedLong(order) ? 'لسا ما لقينا سائق' : 'عم ندور على سائق لطلبك'}</Text>
