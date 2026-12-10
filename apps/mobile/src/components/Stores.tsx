@@ -307,7 +307,7 @@ const StoreItemRow = memo(function StoreItemRow({ item, store, open, now, offers
         {item.imageUri ? <StoreItemPhoto key={item.imageUri} uri={item.imageUri} /> : null}
       </View>
       <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800' }}>{item.name}</Text><Text style={{ color: out ? '#FF8A8A' : p.muted, fontSize: 11.5, lineHeight: 18, fontWeight: out ? '800' : '400' }}>{out ? 'غير متوفر حالياً' : item.fixedPriceMinor != null ? `${amountLabel(item.fixedPriceMinor)} · ${item.unit}${item.description ? ` · ${item.description}` : ''}` : `بالوزن أو بالمبلغ${item.description ? ` · ${item.description}` : ''}`}</Text></View>
-      <Pressable disabled={!can} onPress={() => setPickId(picking ? null : item.id)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityRole="button" accessibilityState={{ expanded: picking }} accessibilityLabel={picking ? `إغلاق خيارات ${item.name}` : `إضافة ${item.name}`} style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center', opacity: can ? 1 : 0.35 }}><Text style={{ color: INK, fontSize: 20, fontWeight: '900', lineHeight: 22, transform: [{ rotate: picking ? '45deg' : '0deg' }] }}>+</Text></Pressable>
+      <Pressable disabled={!can} onPress={() => setPickId(picking ? null : item.id)} android_ripple={{ color: 'rgba(11,20,17,0.35)', radius: 26 }} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityRole="button" accessibilityState={{ expanded: picking }} accessibilityLabel={picking ? `إغلاق خيارات ${item.name}` : `إضافة ${item.name}`} style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center', opacity: can ? 1 : 0.35 }}><Text style={{ color: INK, fontSize: 20, fontWeight: '900', lineHeight: 22, transform: [{ rotate: picking ? '45deg' : '0deg' }] }}>+</Text></Pressable>
     </View>
     {mine.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>{mine.map((line) => <View key={line.id} style={{ alignSelf: 'flex-start', paddingHorizontal: 11, paddingVertical: 4, borderRadius: 11, backgroundColor: p.tint }}><Text style={{ color: theme === 'dark' ? LIME : '#405D1B', fontSize: 11.5, fontWeight: '800' }}>{line.mode === 'request' ? 'طلب خاص' : line.mode === 'fixed' ? `${line.qty} ×` : line.mode === 'amount' ? 'بمبلغ' : 'بالوزن'} {line.mode === 'request' ? '' : lineValueLabel(line)}</Text></View>)}</View> : null}
     {picking ? item.fixedPriceMinor ? <FixedPricePicker item={item} price={item.fixedPriceMinor} p={p} theme={theme} onAdd={(qty) => { onAddLine(store, item.id, 'fixed', item.fixedPriceMinor!, qty); setPickId(null); }} /> : <ItemPicker item={item} p={p} theme={theme} onAdd={(mode, value, qty) => { onAddLine(store, item.id, mode, value, qty); setPickId(null); }} /> : null}
@@ -508,7 +508,11 @@ function ItemPicker({ item, p, theme, disabled = false, onAdd }: { item: { name:
   const [mode, setMode] = useState<'amount' | 'weight'>('weight');
   const [value, setValue] = useState<number | null>(500);
   const [custom, setCustom] = useState('');
+  // The number field is a real native input, which is slow to mount on cheap phones: it appears only when tapped.
+  const [customOpen, setCustomOpen] = useState(false);
   const [qty, setQty] = useState(1);
+  const [enter] = useState(() => new Animated.Value(0));
+  useEffect(() => { Animated.timing(enter, { toValue: 1, duration: 140, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(); }, [enter]);
   const cap = mode === 'amount' ? MAX_AMOUNT : MAX_WEIGHT_GRAMS;
   const ink = theme === 'dark' ? LIME : '#405D1B';
   const switchMode = (next: 'amount' | 'weight') => { setMode(next); setValue(next === 'weight' ? 500 : 50000); setCustom(''); };
@@ -520,7 +524,7 @@ function ItemPicker({ item, p, theme, disabled = false, onAdd }: { item: { name:
   const options: { key: string; value: number; title: string; sub: string }[] = mode === 'weight'
     ? WEIGHT_PRESETS.map((o) => ({ key: String(o.grams), value: o.grams, title: o.label, sub: weightLabel(o.grams) }))
     : AMOUNT_PRESETS.map((a) => ({ key: String(a), value: a, title: a.toLocaleString('en-US'), sub: 'ل.س' }));
-  return <View style={{ marginTop: 12, padding: 12, borderRadius: 16, backgroundColor: p.surface, borderWidth: 1, borderColor: p.border, gap: 10 }}>
+  return <Animated.View style={{ marginTop: 12, padding: 12, borderRadius: 16, backgroundColor: p.surface, borderWidth: 1, borderColor: p.border, gap: 10, opacity: enter, transform: [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }) }] }}>
     <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', gap: 4, padding: 3, borderRadius: 12, backgroundColor: p.field, borderWidth: 1, borderColor: p.border }}>
       {([['weight', 'بالوزن'], ['amount', 'بالمبلغ']] as const).map(([key, label]) => <Pressable key={key} onPress={() => switchMode(key)} accessibilityRole="radio" accessibilityState={{ selected: mode === key }} style={{ flex: 1, height: 36, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: mode === key ? LIME : 'transparent' }}><Text style={{ color: mode === key ? INK : p.muted, fontSize: 13, fontWeight: '800' }}>{label}</Text></Pressable>)}
     </View>
@@ -529,7 +533,8 @@ function ItemPicker({ item, p, theme, disabled = false, onAdd }: { item: { name:
         <Text style={{ color: on ? ink : p.text, fontSize: 13, fontWeight: '800' }}>{o.title}</Text><Text style={{ color: on ? ink : p.muted, fontSize: 10.5, fontWeight: '700' }}>{o.sub}</Text></Pressable>; })}
     </View>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 44, paddingHorizontal: 12, borderRadius: 13, borderWidth: 1, borderColor: bad ? '#FF8A8A' : p.border, backgroundColor: p.field }}>
-      <TextInput value={custom} onChangeText={onCustom} keyboardType="number-pad" maxLength={8} placeholder={mode === 'amount' ? 'اكتب مبلغ تاني' : 'اكتب وزن تاني'} placeholderTextColor={p.muted} accessibilityLabel={mode === 'amount' ? 'مبلغ آخر بالليرة' : 'وزن آخر بالغرام'} style={{ flex: 1, minWidth: 0, color: p.text, fontSize: 14, fontFamily: 'Tajawal_500Medium', textAlign: 'right', writingDirection: 'rtl', paddingVertical: 0 }} />
+      {customOpen || custom ? <TextInput autoFocus={customOpen && !custom} value={custom} onChangeText={onCustom} keyboardType="number-pad" maxLength={8} placeholder={mode === 'amount' ? 'اكتب مبلغ تاني' : 'اكتب وزن تاني'} placeholderTextColor={p.muted} accessibilityLabel={mode === 'amount' ? 'مبلغ آخر بالليرة' : 'وزن آخر بالغرام'} style={{ flex: 1, minWidth: 0, color: p.text, fontSize: 14, fontFamily: 'Tajawal_500Medium', textAlign: 'right', writingDirection: 'rtl', paddingVertical: 0 }} />
+        : <Pressable onPress={() => setCustomOpen(true)} accessibilityRole="button" accessibilityLabel={mode === 'amount' ? 'مبلغ آخر بالليرة' : 'وزن آخر بالغرام'} style={{ flex: 1, minWidth: 0, height: '100%', justifyContent: 'center' }}><Text style={{ color: p.muted, fontSize: 14, textAlign: 'right' }}>{mode === 'amount' ? 'اكتب مبلغ تاني' : 'اكتب وزن تاني'}</Text></Pressable>}
       <Text style={{ color: p.muted, fontSize: 12, fontWeight: '700' }}>{mode === 'amount' ? 'ل.س' : 'غرام'}</Text>
     </View>
     <Text style={{ color: bad ? '#FF8A8A' : p.muted, fontSize: 11.5, lineHeight: 19 }}>{bad ? (mode === 'amount' ? 'اكتب مبلغ صحيح.' : 'اكتب وزن صحيح بالغرام.') : mode === 'amount' ? 'المبلغ اللي بدك تشتريه من هالصنف.' : PRICE_BY_SHOP + '.'}</Text>
@@ -542,7 +547,7 @@ function ItemPicker({ item, p, theme, disabled = false, onAdd }: { item: { name:
       <Pressable disabled={value === null || disabled} onPress={() => { if (value !== null && !disabled) onAdd(mode, value, qty); }} accessibilityRole="button" accessibilityLabel={`أضف ${item.name} للسلة`} style={{ flex: 1, height: 46, borderRadius: 14, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center', opacity: value === null || disabled ? 0.35 : 1 }}>
         <Text style={{ color: INK, fontSize: 14, fontWeight: '900' }}>أضف للسلة{value !== null ? ` · ${lineValueLabel({ mode, value })}` : ''}</Text></Pressable>
     </View>
-  </View>;
+  </Animated.View>;
 }
 
 function PerkLine({ offer, text, earned, have, p, theme }: { offer: StoreOffer; text: string; earned: boolean; have: number; p: Palette; theme: Theme }) {
