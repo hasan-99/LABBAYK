@@ -12,25 +12,6 @@ import { supabase } from '@/lib/supabase';
 
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/bright';
 
-// Optional aerial photos (so houses and roofs can be seen where OpenStreetMap has no buildings drawn). Needs a free Mapbox
-// public token in EXPO_PUBLIC_MAPBOX_TOKEN; without it the toggle is simply not shown. Photos are heavier than the vector
-// map, so they only load when the user switches them on.
-const MAPBOX_TOKEN = process.env.EXPO_PUBLIC_MAPBOX_TOKEN?.trim() ?? '';
-export const satelliteAvailable = MAPBOX_TOKEN.length > 0;
-const SATELLITE_STYLE = {
-  version: 8 as const,
-  sources: {
-    satellite: {
-      type: 'raster' as const,
-      tiles: [`https://api.mapbox.com/v4/mapbox.satellite/{z}/{x}/{y}.jpg70?access_token=${MAPBOX_TOKEN}`],
-      tileSize: 256,
-      maxzoom: 19,
-      attribution: '© Mapbox © Maxar © OpenStreetMap',
-    },
-  },
-  layers: [{ id: 'satellite', type: 'raster' as const, source: 'satellite' }],
-};
-
 type MapLibreModule = typeof import('@maplibre/maplibre-react-native');
 type LocationModule = typeof import('expo-location');
 let mapLibreCache: MapLibreModule | null | undefined;
@@ -113,7 +94,6 @@ function PinPickerBody({ kind, title, hint, initial, colors, onClose, onConfirm 
   const [note, setNote] = useState('');
   const [mapReady, setMapReady] = useState(false);
   const [mapFailed, setMapFailed] = useState(false);
-  const [satellite, setSatellite] = useState(false);
 
   useEffect(() => {
     // Without a saved pin, start where the phone is (if it lets us) rather than at the city centre.
@@ -163,7 +143,7 @@ function PinPickerBody({ kind, title, hint, initial, colors, onClose, onConfirm 
               <ml.Map
                 key={start ? `${start.latitude.toFixed(4)},${start.longitude.toFixed(4)}` : 'none'}
                 style={{ flex: 1 }}
-                mapStyle={satellite && satelliteAvailable ? SATELLITE_STYLE : MAP_STYLE}
+                mapStyle={MAP_STYLE}
                 touchRotate={false}
                 touchPitch={false}
                 compass={false}
@@ -179,14 +159,6 @@ function PinPickerBody({ kind, title, hint, initial, colors, onClose, onConfirm 
               >
                 <ml.Camera ref={cameraRef} initialViewState={{ center: lngLat(start ?? DAMASCUS), zoom: start ? 16.5 : 12 }} minZoom={9} maxZoom={19} />
               </ml.Map>
-              {satelliteAvailable ? (
-                <Pressable onPress={() => setSatellite((on) => !on)} accessibilityRole="button" accessibilityLabel={satellite ? 'العودة للخريطة العادية' : 'عرض صور جوية للبيوت'}
-                  style={{ position: 'absolute', top: 12, right: 14, minHeight: 42, paddingHorizontal: 14, borderRadius: 21, backgroundColor: satellite ? colors.accent : colors.surface, borderWidth: 1, borderColor: colors.border, flexDirection: 'row-reverse', alignItems: 'center', gap: 7, elevation: 4 }}>
-                  <Text style={{ fontSize: 16 }}>{satellite ? '🗺️' : '🛰️'}</Text>
-                  <Text style={{ color: satellite ? colors.onAccent : colors.text, fontSize: 13, fontWeight: '900' }}>{satellite ? 'خريطة' : 'صور جوية'}</Text>
-                </Pressable>
-              ) : null}
-              {satellite && satelliteAvailable ? <View pointerEvents="none" style={{ position: 'absolute', left: 8, bottom: 8, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 }}><Text style={{ color: '#FFFFFF', fontSize: 10 }}>© Mapbox © Maxar © OpenStreetMap</Text></View> : null}
               {!mapReady || mapFailed ? (
                 <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
                   <View style={{ backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 14, paddingVertical: 10, maxWidth: 300 }}>
