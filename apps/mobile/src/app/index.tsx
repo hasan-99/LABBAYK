@@ -2083,22 +2083,22 @@ function DriverRouteCard({ orderId, status }: { orderId: string; status: string 
   const { colors: c } = useMobileTheme();
   const colors = mapColorsOf(c);
   const trackable = isTrackableStatus(status);
-  const [places, setPlaces] = useState<{ store: LatLng | null; home: LatLng | null } | null>(null);
+  const [places, setPlaces] = useState<{ store: LatLng | null; home: LatLng | null; meters: number | null; road: boolean } | null>(null);
   useEffect(() => {
     if (!supabase) return;
     let active = true;
-    void supabase.from('orders').select('pickup_latitude,pickup_longitude,dropoff_latitude,dropoff_longitude').eq('id', orderId).maybeSingle().then(({ data, error }) => {
+    void supabase.from('orders').select('pickup_latitude,pickup_longitude,dropoff_latitude,dropoff_longitude,delivery_distance_m,delivery_distance_source').eq('id', orderId).maybeSingle().then(({ data, error }) => {
       if (!active || error || !data) return;
-      setPlaces({ store: toLatLng(data.pickup_latitude, data.pickup_longitude), home: toLatLng(data.dropoff_latitude, data.dropoff_longitude) });
+      setPlaces({ store: toLatLng(data.pickup_latitude, data.pickup_longitude), home: toLatLng(data.dropoff_latitude, data.dropoff_longitude), meters: typeof data.delivery_distance_m === 'number' ? data.delivery_distance_m : null, road: data.delivery_distance_source === 'road' });
     });
     return () => { active = false; };
   }, [orderId]);
   useDriverLocationReporter(orderId, trackable);
   if (!places || (!places.store && !places.home)) return null;
-  const meters = places.store && places.home ? distanceMeters(places.store, places.home) : null;
+  const meters = places.meters ?? (places.store && places.home ? distanceMeters(places.store, places.home) : null);
   const toShop = places.store && ['accepted', 'assigned', 'shopping'].includes(status);
   return <View style={{ gap: 9 }}>
-    {meters !== null ? <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>📍 من المحل لبيت الزبون حوالي {formatDistance(meters)} بخط مستقيم</Text> : null}
+    {meters !== null ? <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>📍 من المحل لبيت الزبون حوالي {formatDistance(meters)}{places.meters !== null ? (places.road ? ' بالطريق' : ' (تقريبية)') : ' بخط مستقيم'}</Text> : null}
     <OrderMap store={places.store} home={places.home} colors={colors} height={190} />
     <View style={{ flexDirection: 'row-reverse', gap: 8 }}>
       {toShop && places.store ? <View style={{ flex: 1 }}><MapsButton point={places.store} title="طريق المحل" colors={colors} /></View> : null}
@@ -2120,25 +2120,25 @@ function OfferDistanceHint({ orderId }: { orderId: string }) {
     return () => { active = false; };
   }, [orderId]);
   if (meters === null) return null;
-  return <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>📍 من المحل لبيت الزبون حوالي {formatDistance(meters)} بخط مستقيم</Text>;
+  return <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>📍 من المحل لبيت الزبون حوالي {formatDistance(meters)}</Text>;
 }
 
 // Admin: how far the trip is and whether the system already priced it (store orders under 5 km are priced and sent to
 // the drivers automatically; farther ones wait here for a manual price).
 function AdminDistanceLine({ orderId, status, textColor }: { orderId: string; status: string; textColor: string }) {
-  const [info, setInfo] = useState<{ meters: number | null; auto: boolean } | null>(null);
+  const [info, setInfo] = useState<{ meters: number | null; auto: boolean; road: boolean } | null>(null);
   useEffect(() => {
     if (!supabase) return;
     let active = true;
-    void supabase.from('orders').select('delivery_distance_m,delivery_pricing_mode').eq('id', orderId).maybeSingle().then(({ data, error }) => {
-      if (active && !error && data) setInfo({ meters: typeof data.delivery_distance_m === 'number' ? data.delivery_distance_m : null, auto: data.delivery_pricing_mode === 'auto_distance' });
+    void supabase.from('orders').select('delivery_distance_m,delivery_pricing_mode,delivery_distance_source').eq('id', orderId).maybeSingle().then(({ data, error }) => {
+      if (active && !error && data) setInfo({ meters: typeof data.delivery_distance_m === 'number' ? data.delivery_distance_m : null, auto: data.delivery_pricing_mode === 'auto_distance', road: data.delivery_distance_source === 'road' });
     });
     return () => { active = false; };
   }, [orderId, status]);
   if (!info || info.meters === null) return null;
   const needsPrice = !info.auto && ['requested'].includes(status);
   return <Text style={{ color: needsPrice ? '#F0CC83' : textColor, fontSize: 13, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>
-    {info.auto ? `🤖 سُعّر تلقائياً حسب المسافة (${formatDistance(info.meters)}) · بدون أي إجراء منك` : needsPrice ? `⚠️ المسافة ${formatDistance(info.meters)} · ${autoDeliveryFee(info.meters) === null ? 'أكثر من 5 كم، حدد الأجرة وأرسله للسائقين' : 'حدد الأجرة'}` : `📍 المسافة ${formatDistance(info.meters)} بخط مستقيم`}
+    {info.auto ? `🤖 سُعّر تلقائياً حسب المسافة (${formatDistance(info.meters)} ${info.road ? 'بالطريق' : 'تقريبية'}) · بدون أي إجراء منك` : needsPrice ? `⚠️ المسافة ${formatDistance(info.meters)} ${info.road ? 'بالطريق' : 'تقريبية'} · ${autoDeliveryFee(info.meters) === null ? 'أكثر من 5 كم، حدد الأجرة وأرسله للسائقين' : 'حدد الأجرة'}` : `📍 المسافة ${formatDistance(info.meters)} ${info.road ? 'بالطريق' : 'تقريبية'}`}
   </Text>;
 }
 
@@ -2146,7 +2146,7 @@ function AdminDistanceLine({ orderId, status, textColor }: { orderId: string; st
 // shop pin and the home pin. Without a home pin the fee is set by the administrators after the order is sent.
 function StoreFeeEstimate({ storeId, addressId, onPinAddress }: { storeId: string; addressId: string; onPinAddress: () => void }) {
   const { colors: c } = useMobileTheme();
-  const [pins, setPins] = useState<{ key: string; store: LatLng | null; home: LatLng | null } | null>(null);
+  const [pins, setPins] = useState<{ key: string; store: LatLng | null; home: LatLng | null; meters: number | null; road: boolean } | null>(null);
   const key = `${storeId}:${addressId}`;
   useEffect(() => {
     if (!supabase || !addressId) return;
@@ -2154,14 +2154,23 @@ function StoreFeeEstimate({ storeId, addressId, onPinAddress }: { storeId: strin
     void Promise.all([
       supabase.from('stores').select('latitude,longitude').eq('id', storeId).maybeSingle(),
       supabase.from('addresses').select('latitude,longitude').eq('id', addressId).maybeSingle(),
-    ]).then(([store, home]) => {
-      if (!active) return;
-      setPins({ key, store: store.error ? null : toLatLng(store.data?.latitude, store.data?.longitude), home: home.error ? null : toLatLng(home.data?.latitude, home.data?.longitude) });
+    ]).then(async ([store, home]) => {
+      const from = store.error ? null : toLatLng(store.data?.latitude, store.data?.longitude);
+      const to = home.error ? null : toLatLng(home.data?.latitude, home.data?.longitude);
+      // The road distance comes from the server (OpenRouteService); if it cannot answer, a rough estimate is shown instead.
+      let meters: number | null = null; let road = false;
+      if (from && to) {
+        const answer = await supabase!.functions.invoke('price-store-order', { body: { store_id: storeId, address_id: addressId } }).then((result) => result, () => null);
+        const data = answer && !answer.error ? answer.data as { meters?: number | null; source?: string | null } | null : null;
+        if (typeof data?.meters === 'number') { meters = data.meters; road = data.source === 'road'; }
+        else { meters = Math.ceil(distanceMeters(from, to) * 1.3); }
+      }
+      if (active) setPins({ key, store: from, home: to, meters, road });
     });
     return () => { active = false; };
   }, [storeId, addressId, key]);
   if (!addressId || !pins || pins.key !== key || !pins.store) return null;
-  const meters = pins.home ? distanceMeters(pins.store, pins.home) : null;
+  const meters = pins.home ? pins.meters : null;
   const fee = meters === null ? null : autoDeliveryFee(meters);
   const box = { direction: 'rtl' as const, marginTop: 10, padding: 11, borderRadius: 14, borderWidth: 1, borderColor: c.border, backgroundColor: c.raised, gap: 4 };
   if (meters === null) return <Pressable onPress={onPinAddress} accessibilityRole="button" style={box}>
@@ -2170,7 +2179,7 @@ function StoreFeeEstimate({ storeId, addressId, onPinAddress }: { storeId: strin
   </Pressable>;
   return <View style={box}>
     <Text style={{ color: c.text, fontSize: 13, fontWeight: '900', textAlign: 'right' }}>{fee !== null ? `🛵 أجرة التوصيل ${numberFormatter.format(fee)} ل.س` : '🛵 أجرة التوصيل بتتحدد بعد إرسال الطلب'}</Text>
-    <Text style={{ color: c.muted, fontSize: 12, lineHeight: 19, textAlign: 'right' }}>{fee !== null ? `المسافة من المحل لبيتك حوالي ${formatDistance(meters)}. بتنرسل الطلب للسائقين فوراً.` : `المسافة من المحل لبيتك حوالي ${formatDistance(meters)}. الإدارة رح تحدد الأجرة وتبعت الطلب للسائقين.`}</Text>
+    <Text style={{ color: c.muted, fontSize: 12, lineHeight: 19, textAlign: 'right' }}>{fee !== null ? `المسافة من المحل لبيتك حوالي ${formatDistance(meters)}${pins.road ? ' بالطريق' : ' (تقريبية)'}. بتنرسل الطلب للسائقين فوراً.` : `المسافة من المحل لبيتك حوالي ${formatDistance(meters)}${pins.road ? ' بالطريق' : ' (تقريبية)'}. الإدارة رح تحدد الأجرة وتبعت الطلب للسائقين.`}</Text>
   </View>;
 }
 
@@ -3060,6 +3069,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       if (Date.now() - lastUnansweredOrderCheck.current >= 60_000) {
         lastUnansweredOrderCheck.current = Date.now();
         void supabase.rpc('flag_unanswered_orders').then(() => undefined, () => undefined);
+        void supabase.rpc('price_pending_store_orders').then(() => undefined, () => undefined);
         void supabase.rpc('nag_unanswered_store_orders').then(() => undefined, () => undefined);
       }
       const [orderResult, driverResult, disputeResult, nameMap] = await Promise.all([
@@ -4098,6 +4108,13 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       orderId = data;
       setPendingOrderId(orderId);
       await saveCustomerOrderDraft(userId, { storeOrder: storeOrder ?? undefined, schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: orderId, images: orderImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
+    }
+    // A store order is priced by the server from the road distance; asking twice is harmless. If this call is lost, the
+    // database prices the order from an estimate within a minute.
+    if (storeOrder && orderId) {
+      const pricedOrderId = orderId;
+      void supabase.functions.invoke('price-store-order', { body: { order_id: pricedOrderId } }).then((result) => result, () => ({ error: true }))
+        .then((result) => { if (result && 'error' in result && result.error) setTimeout(() => { void supabase?.rpc('price_pending_store_orders').then(() => undefined, () => undefined); }, 50000); });
     }
     let existingImageNames = new Set<string>();
     // Only a resumed order can already have uploaded photos; a brand-new one skips this round trip.
