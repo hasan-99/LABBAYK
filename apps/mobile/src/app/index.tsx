@@ -41,8 +41,6 @@ import { StoreOwnerWorkspace } from '@/components/StoreOwner';
 import { onRoleRefresh } from '@/lib/role-refresh';
 import { addCustomLine, addLine, buildOrderBlock, changeLineQty, earnedOffers, qtyByItem, setLineNote, stripOrderBlock, type Store, type StoreLine, type StoreMode } from '@/lib/stores';
 import { AppExtrasSection } from '@/components/AppExtrasSection';
-import { DriverTracker, MapsButton, OrderMap, PinPicker, isTrackableStatus, useDriverLocation, useDriverLocationReporter, type MapColors } from '@/components/Maps';
-import { autoDeliveryFee, distanceMeters, formatDistance, toLatLng, type LatLng } from '@/lib/geo';
 import { isOnboardingDone, markOnboardingDone } from '@/lib/app-growth-device';
 import { isNewAccount, type OnboardingRole } from '@/lib/app-growth';
 
@@ -62,7 +60,6 @@ function useMobileTheme() {
   return theme;
 }
 const mobileThemeKey = 'labbayk-theme';
-const mapColorsOf = (c: typeof tokens.color): MapColors => ({ bg: c.background, surface: c.surface, text: c.text, muted: c.muted, border: c.border, accent: c.primary, onAccent: c.background });
 const buildStamp = Updates.createdAt
   ? `آخر تحديث: ${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(Updates.createdAt)}`
   : 'وقت التحديث غير متاح';
@@ -328,8 +325,6 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved }: { userId: st
   const [label, setLabel] = useState('');
   const [landmark, setLandmark] = useState('');
   const [contactPhone, setContactPhone] = useState('');
-  const [pin, setPin] = useState<LatLng | null>(null);
-  const [pinOpen, setPinOpen] = useState(false);
   const [editingAddress, setEditingAddress] = useState<Address | null>(null);
   const editingAddressRef = useRef<Address | null>(null);
   const [busy, setBusy] = useState(false);
@@ -342,7 +337,6 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved }: { userId: st
     setEditingAddress(address);
     setManualCity(address.city); setManualNeighborhood(address.neighborhood); setLabel(address.label);
     setLandmark(address.landmark ?? ''); setContactPhone(address.contact_phone);
-    setPin(toLatLng(address.latitude, address.longitude));
   }, []);
 
   const refresh = useCallback(async () => {
@@ -370,7 +364,6 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved }: { userId: st
       city: cityValue, neighborhood: neighborhoodValue, street: editingAddress?.street ?? null,
       landmark: landmark.trim() || null, building: editingAddress?.building ?? null, floor: editingAddress?.floor ?? null,
       contact_phone: contactPhone.trim(), is_default: editingAddress?.is_default ?? addresses.length === 0,
-      latitude: pin?.latitude ?? null, longitude: pin?.longitude ?? null,
     };
     let savedAddress: Address | null = null;
     let saveError = '';
@@ -398,7 +391,7 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved }: { userId: st
       else savedAddress = data;
     }
     setBusy(false);
-    if (saveError || !savedAddress) { setMessage(saveError.includes('outside the delivery area') ? 'الدبوس برا منطقة التوصيل (دمشق وريفها). حدد موقع بيتك من جديد.' : saveError.includes('Damascus and Rif Dimashq') ? 'التوصيل متاح حالياً بدمشق وريف دمشق فقط.' : 'ما انحفظ العنوان. تأكد من المعلومات والاتصال وجرب مرة ثانية.'); return; }
+    if (saveError || !savedAddress) { setMessage(saveError.includes('Damascus and Rif Dimashq') ? 'التوصيل متاح حالياً بدمشق وريف دمشق فقط.' : 'ما انحفظ العنوان. تأكد من المعلومات والاتصال وجرب مرة ثانية.'); return; }
     const addedAddress = !editingAddress;
     fillAddress(savedAddress);
     setAddresses((current) => [savedAddress!, ...current.filter((address) => address.id !== editingAddress?.id && address.id !== savedAddress!.id)]);
@@ -424,12 +417,6 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved }: { userId: st
       <Text style={s.label}>اسم العنوان</Text><TextInput value={label} onChangeText={setLabel} maxLength={60} placeholder="بيت أبو مالك الجاهوش، الشغل..." placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="اسم العنوان"/>
       <Text style={s.label}>مكان معروف قريب <Text style={s.optional}>اختياري</Text></Text><TextInput value={landmark} onChangeText={setLandmark} maxLength={160} placeholder="مقابل الجامع، جنب الصيدلية..." placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="مكان معروف قريب"/>
       <Text style={s.label}>رقم اتصال أو واتساب <Text style={{ color: c.danger, fontSize: 12 }}>إلزامي</Text></Text><TextInput value={contactPhone} onChangeText={setContactPhone} maxLength={24} keyboardType="phone-pad" placeholder="09xx xxx xxx" placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'ltr'}]} accessibilityLabel="رقم اتصال أو واتساب"/>
-      <Text style={s.label}>موقع بيتك على الخريطة <Text style={s.optional}>بيحدد سعر التوصيل ويسهّل على السائق</Text></Text>
-      <Pressable onPress={() => setPinOpen(true)} accessibilityRole="button" accessibilityLabel="تحديد موقع البيت على الخريطة" style={{ minHeight: 52, borderRadius: 14, borderWidth: 1, borderColor: pin ? c.accent : c.border, backgroundColor: c.surface, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 14, marginBottom: 16 }}>
-        <Text style={{ fontSize: 18 }}>{pin ? '✅' : '📍'}</Text>
-        <Text style={{ color: c.text, fontSize: 14.5, fontWeight: '900' }}>{pin ? 'تم تحديد الموقع · تغيير' : 'حدّد موقع بيتك على الخريطة'}</Text>
-      </Pressable>
-      <PinPicker visible={pinOpen} kind="home" title="وين بيتك؟" hint="حرّك الخريطة حتى يصير الدبوس عند باب بيتك بالضبط." initial={pin} colors={mapColorsOf(c)} onClose={() => setPinOpen(false)} onConfirm={(point) => { setPin(point); setPinOpen(false); }} />
       <Pressable disabled={busy || addressLoading} onPress={() => void save()} style={[s.saveAddress,(busy || addressLoading)&&s.disabled]} accessibilityRole="button"><Text style={s.saveAddressText}>{addressLoading?'عم نحمّل عنوانك…':busy?'عم نحفظ…':editingAddress?'حفظ التعديلات':'حفظ العنوان'}</Text></Pressable>
     </View>
   </View>;
@@ -1291,7 +1278,6 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       </View>
       {order.loyalty_discount_minor ? <Text style={{ color: c.muted, fontSize: 11.5, textAlign: 'right' }}>خصم النقاط على حساب لَبّيك، وعمولتك محسوبة على أجرة التوصيل كاملة.</Text> : null}
       {['purchased', 'delivering'].includes(order.status) && order.purchase_amount_minor !== null && <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#B7FF30', borderRadius: 13, paddingHorizontal: 13, minHeight: 40 }}><Text style={{ color: '#0B1411', fontSize: 12.5, fontWeight: '800' }}>المطلوب تحصيله من الزبون</Text><Text style={{ color: '#0B1411', fontSize: 16, fontWeight: '900' }}>{numberFormatter.format(order.purchase_amount_minor + order.delivery_fee_minor - (order.loyalty_discount_minor ?? 0))} ل.س</Text></View>}
-      <DriverRouteCard orderId={order.id} status={order.status} />
       <DriverImagesRow orderId={order.id} />
       {['accepted', 'assigned'].includes(order.status) && <Pressable disabled={locked} onPress={() => void startShopping(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>{storeFacts[order.id]?.storeId ? '🏪 عالطريق للمحل ←' : 'بدء التسوق ←'}</Text></Pressable>}
       {order.status === 'shopping' && <View style={{ gap: 7 }}>
@@ -1343,7 +1329,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       </View>
       
       <View style={orderSection === 'offers' ? undefined : s.hidden}>{!profile.is_online && <View style={s.driverOrdersHint}><SymbolView name={{ios:'pause.circle.fill',android:'pause_circle',web:'pause_circle'}} tintColor={c.accent} size={19}/><Text style={s.driverOrdersHintText}>الاستقبال متوقف. فعّله من الرئيسية حتى تقدر تقبل عرضاً.</Text></View>}
-    {offers.length ? offers.map((offer) => <View key={offer.id} style={s.driverIncomingCard}><View style={s.driverIncomingTop}><View style={s.driverFeeHighlight}><Text style={s.driverFeeLabel}>أجرة التوصيل</Text><Text style={s.driverFeeValue}>{numberFormatter.format(offer.order.delivery_fee_minor)} ل.س</Text></View></View>{offerShops[offer.order.id] ? <Text style={{ color: c.primary, fontSize: 13.5, fontWeight: '900', textAlign: 'right' }}>🏪 من {offerShops[offer.order.id]}</Text> : <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>🛒 من أقرب محل</Text>}<Text style={s.driverOfferRequest}>{offer.order.request_text}</Text><OrderImageGallery orderId={offer.order.id} defaultOpen hideWhenEmpty/><View style={s.driverOfferDestination}><View style={s.driverOfferSectionTitle}><SymbolView name={{ios:'mappin.and.ellipse',android:'location_on',web:'location_on'}} tintColor={c.primary} size={17}/><Text style={s.dropoffTitle}>مكان التوصيل</Text></View>{offer.order.address?<>{offer.order.address.label ? <Text style={[s.dropoffText, { color: c.text, fontSize: 14.5, fontWeight: '900' }]}>{offer.order.address.label}</Text> : null}{offer.order.address.street || offer.order.address.building ? <Text style={s.dropoffText}>{[offer.order.address.street, offer.order.address.building ? 'بناء ' + offer.order.address.building : ''].filter(Boolean).join('، ')}</Text> : null}<Text style={s.dropoffText}>{offer.order.address.neighborhood}، {offer.order.address.city}{offer.order.address.landmark?' · '+offer.order.address.landmark:''}</Text></>:<Text style={s.dropoffText}>عم نحمل عنوان التوصيل…</Text>}</View><OfferDistanceHint orderId={offer.order.id}/><OfferCountdown expiresAt={offer.expires_at}/><View style={s.offerActions}><Pressable disabled={busy || !profile.is_online || !online || operationsAreStale || !offer.order.address} onPress={() => void accept(offer.id)} style={[s.acceptOffer,(busy || !online || operationsAreStale || !offer.order.address)&&s.disabled]} accessibilityRole="button"><Text style={s.acceptOfferText}>{pendingAction===`accept-${offer.id}`?'لحظة…':'قبول العرض'}</Text></Pressable><Pressable disabled={busy || !online || operationsAreStale} onPress={() => void decline(offer.id)} style={[s.declineOffer,(busy || !online || operationsAreStale)&&s.disabled]} accessibilityRole="button"><Text style={s.declineOfferText}>رفض</Text></Pressable></View></View>) : <View style={s.noOffers}><View style={s.emptyIconWrap}><SymbolView name={{ios:'sparkles',android:'new_releases',web:'new_releases'}} tintColor={c.primary} size={26}/></View><Text style={s.noOffersTitle}>ما في عروض حالياً</Text><Text style={s.noOffersCopy}>لما يوصلك عرض جديد بيظهر هون. فيك تحدّث القائمة بأي وقت.</Text></View>}
+    {offers.length ? offers.map((offer) => <View key={offer.id} style={s.driverIncomingCard}><View style={s.driverIncomingTop}><View style={s.driverFeeHighlight}><Text style={s.driverFeeLabel}>أجرة التوصيل</Text><Text style={s.driverFeeValue}>{numberFormatter.format(offer.order.delivery_fee_minor)} ل.س</Text></View></View>{offerShops[offer.order.id] ? <Text style={{ color: c.primary, fontSize: 13.5, fontWeight: '900', textAlign: 'right' }}>🏪 من {offerShops[offer.order.id]}</Text> : <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>🛒 من أقرب محل</Text>}<Text style={s.driverOfferRequest}>{offer.order.request_text}</Text><OrderImageGallery orderId={offer.order.id} defaultOpen hideWhenEmpty/><View style={s.driverOfferDestination}><View style={s.driverOfferSectionTitle}><SymbolView name={{ios:'mappin.and.ellipse',android:'location_on',web:'location_on'}} tintColor={c.primary} size={17}/><Text style={s.dropoffTitle}>مكان التوصيل</Text></View>{offer.order.address?<>{offer.order.address.label ? <Text style={[s.dropoffText, { color: c.text, fontSize: 14.5, fontWeight: '900' }]}>{offer.order.address.label}</Text> : null}{offer.order.address.street || offer.order.address.building ? <Text style={s.dropoffText}>{[offer.order.address.street, offer.order.address.building ? 'بناء ' + offer.order.address.building : ''].filter(Boolean).join('، ')}</Text> : null}<Text style={s.dropoffText}>{offer.order.address.neighborhood}، {offer.order.address.city}{offer.order.address.landmark?' · '+offer.order.address.landmark:''}</Text></>:<Text style={s.dropoffText}>عم نحمل عنوان التوصيل…</Text>}</View><OfferCountdown expiresAt={offer.expires_at}/><View style={s.offerActions}><Pressable disabled={busy || !profile.is_online || !online || operationsAreStale || !offer.order.address} onPress={() => void accept(offer.id)} style={[s.acceptOffer,(busy || !online || operationsAreStale || !offer.order.address)&&s.disabled]} accessibilityRole="button"><Text style={s.acceptOfferText}>{pendingAction===`accept-${offer.id}`?'لحظة…':'قبول العرض'}</Text></Pressable><Pressable disabled={busy || !online || operationsAreStale} onPress={() => void decline(offer.id)} style={[s.declineOffer,(busy || !online || operationsAreStale)&&s.disabled]} accessibilityRole="button"><Text style={s.declineOfferText}>رفض</Text></Pressable></View></View>) : <View style={s.noOffers}><View style={s.emptyIconWrap}><SymbolView name={{ios:'sparkles',android:'new_releases',web:'new_releases'}} tintColor={c.primary} size={26}/></View><Text style={s.noOffersTitle}>ما في عروض حالياً</Text><Text style={s.noOffersCopy}>لما يوصلك عرض جديد بيظهر هون. فيك تحدّث القائمة بأي وقت.</Text></View>}
     </View><View style={orderSection === 'active' ? undefined : s.hidden}>{!!activeOrders.length && <>{activeOrders.map(renderActiveOrder)}</>}
     {!activeOrders.length && <View style={s.noOffers}><View style={s.emptyIconWrap}><SymbolView name={{ios:'shippingbox.fill',android:'local_shipping',web:'local_shipping'}} tintColor={c.primary} size={26}/></View><Text style={s.noOffersTitle}>ما عندك طلبات نشطة</Text><Text style={s.noOffersCopy}>بعد قبول عرض، تفاصيله وخطوات التوصيل بتظهر هون.</Text></View>}</View><View style={orderSection === 'history' ? undefined : s.hidden}>{renderHistory()}</View></>}
     </></StaggeredSections>}
@@ -2075,132 +2061,6 @@ function CustomerDriverRow({ orderId, status }: { orderId: string; status: strin
     {contact.phone && !['delivered', 'settled'].includes(status) ? <View style={{ flex: 1 }} /> : null}
     {contact.phone && !['delivered', 'settled'].includes(status) ? <Pressable onPress={() => void Linking.openURL(`tel:${contact.phone}`)} accessibilityRole="button" accessibilityLabel="اتصال بالسائق" style={{ minHeight: 40, borderRadius: 12, backgroundColor: '#B7FF30', paddingHorizontal: 13, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#0B1411', fontSize: 13, fontWeight: '900' }}>📞 اتصال</Text></Pressable> : null}
   </View>;
-}
-
-// Driver: where the shop and the customer are, a Google Maps button for each, and (while the order is active) the phone
-// position goes to the server so the customer can follow. Everything here is optional: no pins or no map just means less.
-function DriverRouteCard({ orderId, status }: { orderId: string; status: string }) {
-  const { colors: c } = useMobileTheme();
-  const colors = mapColorsOf(c);
-  const trackable = isTrackableStatus(status);
-  const [places, setPlaces] = useState<{ store: LatLng | null; home: LatLng | null; meters: number | null; road: boolean } | null>(null);
-  useEffect(() => {
-    if (!supabase) return;
-    let active = true;
-    void supabase.from('orders').select('pickup_latitude,pickup_longitude,dropoff_latitude,dropoff_longitude,delivery_distance_m,delivery_distance_source').eq('id', orderId).maybeSingle().then(({ data, error }) => {
-      if (!active || error || !data) return;
-      setPlaces({ store: toLatLng(data.pickup_latitude, data.pickup_longitude), home: toLatLng(data.dropoff_latitude, data.dropoff_longitude), meters: typeof data.delivery_distance_m === 'number' ? data.delivery_distance_m : null, road: data.delivery_distance_source === 'road' });
-    });
-    return () => { active = false; };
-  }, [orderId]);
-  useDriverLocationReporter(orderId, trackable);
-  if (!places || (!places.store && !places.home)) return null;
-  const meters = places.meters ?? (places.store && places.home ? distanceMeters(places.store, places.home) : null);
-  const toShop = places.store && ['accepted', 'assigned', 'shopping'].includes(status);
-  return <View style={{ gap: 9 }}>
-    {meters !== null ? <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>📍 من المحل لبيت الزبون حوالي {formatDistance(meters)}{places.meters !== null ? (places.road ? ' بالطريق' : ' (تقريبية)') : ' بخط مستقيم'}</Text> : null}
-    <OrderMap store={places.store} home={places.home} colors={colors} height={190} />
-    <View style={{ flexDirection: 'row-reverse', gap: 8 }}>
-      {toShop && places.store ? <View style={{ flex: 1 }}><MapsButton point={places.store} title="طريق المحل" colors={colors} /></View> : null}
-      {places.home ? <View style={{ flex: 1 }}><MapsButton point={places.home} title="طريق بيت الزبون" colors={colors} /></View> : null}
-    </View>
-  </View>;
-}
-
-// On an offer the driver sees roughly how far the trip is (only when both pins are known).
-function OfferDistanceHint({ orderId }: { orderId: string }) {
-  const { colors: c } = useMobileTheme();
-  const [meters, setMeters] = useState<number | null>(null);
-  useEffect(() => {
-    if (!supabase) return;
-    let active = true;
-    void supabase.from('orders').select('delivery_distance_m').eq('id', orderId).maybeSingle().then(({ data, error }) => {
-      if (active && !error && typeof data?.delivery_distance_m === 'number') setMeters(data.delivery_distance_m);
-    });
-    return () => { active = false; };
-  }, [orderId]);
-  if (meters === null) return null;
-  return <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>📍 من المحل لبيت الزبون حوالي {formatDistance(meters)}</Text>;
-}
-
-// Admin: how far the trip is and whether the system already priced it (store orders under 5 km are priced and sent to
-// the drivers automatically; farther ones wait here for a manual price).
-function AdminDistanceLine({ orderId, status, textColor }: { orderId: string; status: string; textColor: string }) {
-  const [info, setInfo] = useState<{ meters: number | null; auto: boolean; road: boolean } | null>(null);
-  useEffect(() => {
-    if (!supabase) return;
-    let active = true;
-    void supabase.from('orders').select('delivery_distance_m,delivery_pricing_mode,delivery_distance_source').eq('id', orderId).maybeSingle().then(({ data, error }) => {
-      if (active && !error && data) setInfo({ meters: typeof data.delivery_distance_m === 'number' ? data.delivery_distance_m : null, auto: data.delivery_pricing_mode === 'auto_distance', road: data.delivery_distance_source === 'road' });
-    });
-    return () => { active = false; };
-  }, [orderId, status]);
-  if (!info || info.meters === null) return null;
-  const needsPrice = !info.auto && ['requested'].includes(status);
-  return <Text style={{ color: needsPrice ? '#F0CC83' : textColor, fontSize: 13, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>
-    {info.auto ? `🤖 سُعّر تلقائياً حسب المسافة (${formatDistance(info.meters)} ${info.road ? 'بالطريق' : 'تقريبية'}) · بدون أي إجراء منك` : needsPrice ? `⚠️ المسافة ${formatDistance(info.meters)} ${info.road ? 'بالطريق' : 'تقريبية'} · ${autoDeliveryFee(info.meters) === null ? 'أكثر من 5 كم، حدد الأجرة وأرسله للسائقين' : 'حدد الأجرة'}` : `📍 المسافة ${formatDistance(info.meters)} ${info.road ? 'بالطريق' : 'تقريبية'}`}
-  </Text>;
-}
-
-// Before sending a store order the customer sees the delivery fee the system will charge, from the distance between the
-// shop pin and the home pin. Without a home pin the fee is set by the administrators after the order is sent.
-function StoreFeeEstimate({ storeId, addressId, onPinAddress }: { storeId: string; addressId: string; onPinAddress: () => void }) {
-  const { colors: c } = useMobileTheme();
-  const [pins, setPins] = useState<{ key: string; store: LatLng | null; home: LatLng | null; meters: number | null; road: boolean } | null>(null);
-  const key = `${storeId}:${addressId}`;
-  useEffect(() => {
-    if (!supabase || !addressId) return;
-    let active = true;
-    void Promise.all([
-      supabase.from('stores').select('latitude,longitude').eq('id', storeId).maybeSingle(),
-      supabase.from('addresses').select('latitude,longitude').eq('id', addressId).maybeSingle(),
-    ]).then(async ([store, home]) => {
-      const from = store.error ? null : toLatLng(store.data?.latitude, store.data?.longitude);
-      const to = home.error ? null : toLatLng(home.data?.latitude, home.data?.longitude);
-      // The road distance comes from the server (OpenRouteService); if it cannot answer, a rough estimate is shown instead.
-      let meters: number | null = null; let road = false;
-      if (from && to) {
-        const answer = await supabase!.functions.invoke('price-store-order', { body: { store_id: storeId, address_id: addressId } }).then((result) => result, () => null);
-        const data = answer && !answer.error ? answer.data as { meters?: number | null; source?: string | null } | null : null;
-        if (typeof data?.meters === 'number') { meters = data.meters; road = data.source === 'road'; }
-        else { meters = Math.ceil(distanceMeters(from, to) * 1.3); }
-      }
-      if (active) setPins({ key, store: from, home: to, meters, road });
-    });
-    return () => { active = false; };
-  }, [storeId, addressId, key]);
-  if (!addressId || !pins || pins.key !== key || !pins.store) return null;
-  const meters = pins.home ? pins.meters : null;
-  const fee = meters === null ? null : autoDeliveryFee(meters);
-  const box = { direction: 'rtl' as const, marginTop: 10, padding: 11, borderRadius: 14, borderWidth: 1, borderColor: c.border, backgroundColor: c.raised, gap: 4 };
-  if (meters === null) return <Pressable onPress={onPinAddress} accessibilityRole="button" style={box}>
-    <Text style={{ color: c.text, fontSize: 13, fontWeight: '900', textAlign: 'right' }}>📍 حدد موقع بيتك على الخريطة</Text>
-    <Text style={{ color: c.muted, fontSize: 12, lineHeight: 19, textAlign: 'right' }}>بيعرّفنا المسافة وبتعرف أجرة التوصيل فوراً، وبيوصل طلبك للسائقين أسرع. اضغط لتعديل عنوانك.</Text>
-  </Pressable>;
-  return <View style={box}>
-    <Text style={{ color: c.text, fontSize: 13, fontWeight: '900', textAlign: 'right' }}>{fee !== null ? `🛵 أجرة التوصيل ${numberFormatter.format(fee)} ل.س` : '🛵 أجرة التوصيل بتتحدد بعد إرسال الطلب'}</Text>
-    <Text style={{ color: c.muted, fontSize: 12, lineHeight: 19, textAlign: 'right' }}>{fee !== null ? `المسافة من المحل لبيتك حوالي ${formatDistance(meters)}${pins.road ? ' بالطريق' : ' (تقريبية)'}. بتنرسل الطلب للسائقين فوراً.` : `المسافة من المحل لبيتك حوالي ${formatDistance(meters)}${pins.road ? ' بالطريق' : ' (تقريبية)'}. الإدارة رح تحدد الأجرة وتبعت الطلب للسائقين.`}</Text>
-  </View>;
-}
-
-// The customer follows the driver on a small map while the order is active. The text card works without the map (weak
-// connection, older app build); a driver whose app does not report a position simply shows nothing here.
-function CustomerTrackingCard({ orderId, status }: { orderId: string; status: string }) {
-  const { colors: c } = useMobileTheme();
-  const trackable = isTrackableStatus(status);
-  const [places, setPlaces] = useState<{ store: LatLng | null; home: LatLng | null } | null>(null);
-  useEffect(() => {
-    if (!supabase || !trackable) return;
-    let active = true;
-    void supabase.from('orders').select('pickup_latitude,pickup_longitude,dropoff_latitude,dropoff_longitude').eq('id', orderId).maybeSingle().then(({ data, error }) => {
-      if (!active || error || !data) return;
-      setPlaces({ store: toLatLng(data.pickup_latitude, data.pickup_longitude), home: toLatLng(data.dropoff_latitude, data.dropoff_longitude) });
-    });
-    return () => { active = false; };
-  }, [orderId, trackable]);
-  const fix = useDriverLocation(orderId, trackable);
-  if (!trackable || !fix) return null;
-  return <DriverTracker driverName={null} fix={fix} store={places?.store ?? null} home={places?.home ?? null} colors={mapColorsOf(c)} showStore={!['purchased', 'delivering'].includes(status)} />;
 }
 
 type DriverCancelledOrder = { id: string; request_text: string; delivery_fee_minor: number; created_at: string; cancelled_at: string | null };
@@ -3069,7 +2929,6 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       if (Date.now() - lastUnansweredOrderCheck.current >= 60_000) {
         lastUnansweredOrderCheck.current = Date.now();
         void supabase.rpc('flag_unanswered_orders').then(() => undefined, () => undefined);
-        void supabase.rpc('price_pending_store_orders').then(() => undefined, () => undefined);
         void supabase.rpc('nag_unanswered_store_orders').then(() => undefined, () => undefined);
       }
       const [orderResult, driverResult, disputeResult, nameMap] = await Promise.all([
@@ -3365,7 +3224,6 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
             <Text style={{ color: sheetStore.status === 'rejected' ? '#FF8A8A' : color.text, fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>🏪 {sheetStore.name} · {sheetStore.status === 'rejected' ? 'رفض الطلب' : sheetStore.status === 'preparing' ? 'عم يجهّزه' : sheetStore.status === 'ready' ? 'الطلب جاهز' : sheetStore.status === 'picked' ? 'السائق استلم الطلب' : sheet.driver_id ? 'بانتظار رد المحل' : 'ما انبعت للمحل: بانتظار سائق'}</Text>
               </> : <Text style={{ color: color.text, fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>🏪 {storeNames[sheetStoreId] ?? 'المحل'}</Text>}
               {storeAreas[sheetStoreId] ? <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>📍 {storeAreas[sheetStoreId]}</Text> : null}
-              <AdminDistanceLine orderId={sheet.id} status={sheet.status} textColor={color.text} />
             {sheet && storeOrders[sheet.id] && storePhones[storeOrders[sheet.id].storeId] ? <Pressable onPress={() => callStore(sheet)} accessibilityRole="button" accessibilityLabel="اتصل بالمحل" style={{ minHeight: 46, borderRadius: 14, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', marginTop: 2, alignSelf: 'stretch' }}><Text style={{ color: color.background, fontSize: 14.5, fontWeight: '900' }}>اتصل بالمحل</Text></Pressable> : null}
               {sheetStore && sheetStore.orderId === sheet.id ? <>
             {sheetStore.status === 'rejected' ? <Text selectable style={{ color: color.text, fontSize: 14, lineHeight: 22, textAlign: 'right', writingDirection: 'rtl' }}>السبب: {sheetStore.reason ?? 'ما انكتب سبب'}</Text> : null}
@@ -3762,7 +3620,6 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [addressSummary, setAddressSummary] = useState('ما تحدد لسه');
   const [addressId, setAddressId] = useState('');
   const addressIdRef = useRef('');
-  const [addressPinned, setAddressPinned] = useState<boolean | null>(null);
   const [selectedAddress, setSelectedAddress] = useState<Pick<Address, 'id'|'label'|'street'|'city'|'neighborhood'|'contact_phone'|'building'|'landmark'> | null>(null);
   const [profileName, setProfileName] = useState('');
   const [profileNameDraft, setProfileNameDraft] = useState('');
@@ -3905,7 +3762,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (!draftReady || tab !== 'home' || !supabase || !online) return;
     if (!addressesDirty.current && Date.now() - addressesFetchedAt.current < 60 * 1000) return;
     let active = true;
-    void supabase.from('addresses').select('id,label,city,neighborhood,is_default,street,contact_phone,building,landmark,latitude,longitude').eq('user_id', userId).order('is_default', { ascending: false }).order('updated_at', { ascending: false })
+    void supabase.from('addresses').select('id,label,city,neighborhood,is_default,street,contact_phone,building,landmark').eq('user_id', userId).order('is_default', { ascending: false }).order('updated_at', { ascending: false })
       .then(({ data, error }) => {
         if (!active) return;
         setAddressesDone(true);
@@ -3917,7 +3774,6 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         const nextAddressId = address?.id ?? '';
         if (currentAddressId && currentAddressId !== nextAddressId) requestKey.current = newRequestKey();
         if (currentAddressId !== nextAddressId) { addressIdRef.current = nextAddressId; setAddressId(nextAddressId); }
-        setAddressPinned(address ? toLatLng(address.latitude, address.longitude) !== null : null);
         setSelectedAddress((current) => current?.id === address?.id ? current : address ?? null);
         const nextSummary = address ? `${address.label} · ${address.neighborhood}` : 'ما تحدد لسه';
         setAddressSummary((current) => current === nextSummary ? current : nextSummary);
@@ -4111,13 +3967,6 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       setPendingOrderId(orderId);
       await saveCustomerOrderDraft(userId, { storeOrder: storeOrder ?? undefined, schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: orderId, images: orderImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
     }
-    // A store order is priced by the server from the road distance; asking twice is harmless. If this call is lost, the
-    // database prices the order from an estimate within a minute.
-    if (storeOrder && orderId) {
-      const pricedOrderId = orderId;
-      void supabase.functions.invoke('price-store-order', { body: { order_id: pricedOrderId } }).then((result) => result, () => ({ error: true }))
-        .then((result) => { if (result && 'error' in result && result.error) setTimeout(() => { void supabase?.rpc('price_pending_store_orders').then(() => undefined, () => undefined); }, 50000); });
-    }
     let existingImageNames = new Set<string>();
     // Only a resumed order can already have uploaded photos; a brand-new one skips this round trip.
     const resumingOrder = !!pendingOrderId;
@@ -4254,17 +4103,11 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         {activeCustomerOrders.length === 1 ? <View style={{ flexDirection: 'row-reverse', gap: 4 }}>{trackSteps.map((label, index) => { const current = trackIndex(activeCustomerOrders[0].status); return <View key={label} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: index <= current && current >= 0 ? '#B7FF30' : c.border, opacity: index === current ? 0.65 : 1 }} />; })}</View>
           : activeCustomerOrders.slice(0, 2).map((order) => <View key={order.id} style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', gap: 8 }}><Text numberOfLines={1} style={{ flex: 1, color: c.muted, fontSize: 12.5, textAlign: 'right' }}>{splitPickup(order.request_text).body}</Text><Text style={{ color: c.text, fontSize: 12.5, fontWeight: '800' }}>{bannerLabels[order.status] ?? orderStatus[order.status] ?? order.status}</Text></View>)}
       </Pressable>}
-      {selectedAddress && addressPinned === false ? <Pressable onPress={() => navigate('addresses')} accessibilityRole="button" accessibilityLabel="حدد موقع بيتك على الخريطة" style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10, padding: 11, borderRadius: 14, borderWidth: 1, borderColor: c.border, backgroundColor: c.raised }}>
-        <Text style={{ fontSize: 22 }}>📍</Text>
-        <View style={{ flex: 1 }}><Text style={{ color: c.text, fontSize: 13.5, fontWeight: '900', textAlign: 'right' }}>حدد موقع بيتك على الخريطة</Text><Text style={{ color: c.muted, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>مرة وحدة بس، وبتعرف أجرة التوصيل فوراً وبيوصل طلبك أسرع.</Text></View>
-        <Text style={{ color: c.primary, fontSize: 18, fontWeight: '900' }}>‹</Text>
-      </Pressable> : null}
       {selectedAddress && <Pressable style={s.address} onPress={() => navigate('addresses')} accessibilityRole="button" accessibilityLabel={`تغيير عنوان التوصيل: ${addressSummary}`} accessibilityHint="يفتح تفاصيل العنوان لتعديله"><View style={s.pin}><SymbolView name={{ios:'house.fill',android:'home',web:'home'}} tintColor={theme === 'light' ? '#385616' : c.primary} size={17}/></View><View style={s.addressCopy}><Text style={s.addressEyebrow}>عنوان التوصيل الحالي</Text><Text style={s.addressName} numberOfLines={1}>{addressSummary}</Text></View><View style={s.addressChangeButton}><SymbolView name={{ios:'pencil',android:'edit',web:'edit'}} tintColor="#0B1411" size={14}/><Text numberOfLines={1} style={s.addressChange}>تغيير</Text></View></Pressable>}
       <View style={[s.heroImageWrap, sending && { opacity: 0.45 }]}><Image source={require('../../assets/images/labbayk-hero.jpg')} style={s.heroImage} contentFit="cover" contentPosition={{ top: '12%' }} accessibilityLabel="لَبّيك لتلبية احتياجاتك اليومية. كل شي ناقصك، بطلب واحد. اطلب منتجاتك الآن واستلمها بسرعة وأمان."/></View>
       <StoreCirclesRow stores={storesData.stores} loading={storesData.loading} theme={theme} onOpenStore={(id) => { setOpenStoreId(id); navigate('stores'); }} onSeeAll={() => { setOpenStoreId(null); navigate('stores'); }} />
       <View pointerEvents={sending ? 'none' : 'auto'} style={[s.formCard, sending && { opacity: 0.45 }]}><View style={s.formHeader}><View style={{ width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(183,255,48,0.1)', borderWidth: 1, borderColor: 'rgba(183,255,48,0.28)' }}><SymbolView name={{ ios: 'bag', android: 'shopping_bag', web: 'shopping_bag' }} tintColor="#B7FF30" size={15}/></View><View style={s.formHeaderCopy}><Text style={s.formTitle}>شو بدك نجيبلك؟</Text></View></View>{draftSaveError ? <Text style={s.formMessage}>تعذّر حفظ المسودة على هذا الجهاز.</Text> : null}
         {storeOrder ? <View accessibilityRole="summary" style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(183,255,48,0.35)', backgroundColor: 'rgba(183,255,48,0.1)' }}>{(() => { const orderStore = storesData.stores?.find((candidate) => candidate.id === storeOrder.storeId); return orderStore ? <StoreLogoBadge store={orderStore} theme={theme} /> : <Text style={{ fontSize: 22 }}>🛍️</Text>; })()}<View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: c.text, fontSize: 13, fontWeight: '900' }}>طلب من {storeOrder.store}</Text><Text numberOfLines={2} style={{ color: c.muted, fontSize: 11.5, lineHeight: 18 }}>{storeOrder.summary}</Text></View><Pressable onPress={() => dropStoreOrder()} hitSlop={6} accessibilityRole="button" accessibilityLabel="إلغاء الطلب من المحل" style={{ width: 32, height: 32, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(11,20,17,0.8)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' }}><Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>✕</Text></Pressable></View> : null}
-        {storeOrder && addressId ? <StoreFeeEstimate storeId={storeOrder.storeId} addressId={addressId} onPinAddress={() => navigate('addresses')} /> : null}
         <View style={s.formSection}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}><Text style={s.label}>تفاصيل الطلب</Text></View><TextInput editable={draftReady && !pendingOrderId} value={request} onChangeText={changeRequestText} maxLength={4000} multiline textAlignVertical="top" placeholder="مثال: ربطة خبز، كيلو بندورة، وعلبة حليب." placeholderTextColor="#809087" onFocus={() => setFocusedField('request')} onBlur={() => setFocusedField((current) => current === 'request' ? null : current)} style={[s.input,s.orderRequestInput,fieldBorder(request.trim().length > 0)]} accessibilityLabel="اكتب تفاصيل طلبك" /></View>
         {offerEnabled && <View style={{ marginTop: 14, marginBottom: 8, gap: 5 }}>
           {(() => { const bestTier = bestLoyaltyTier(loyaltyBalance); const canUse = bestTier > 0; const on = loyaltyPointsSelected > 0 && canUse; const locked = sending || !!pendingOrderId; return <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, borderColor: on ? c.primary : c.border, backgroundColor: c.raised }}>
@@ -4354,7 +4197,6 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
             <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{waitedLong(order) ? 'مرّ وقت وما لقينا سائق متاح. فيك تنتظر شوي أو تلغي الطلب، وفريقنا عم يتابعه.' : 'فيك تنتظر أو تلغي الطلب بأي وقت. رح يوصلك إشعار أول ما يقبله سائق.'}</Text>
           </View>}
           {hasDriver && !ordersAreStale && <CustomerDriverRow orderId={order.id} status={order.status} />}
-          {hasDriver && !ordersAreStale && <CustomerTrackingCard orderId={order.id} status={order.status} />}
           {done && !ordersAreStale ? <View style={{ backgroundColor: c.raised, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 4 }}>
             {([['رقم الطلب', `#${order.id.slice(0, 6)}`, false], ['وقت التوصيل', order.delivered_at ? `${notificationTimeFormatter.format(new Date(order.delivered_at))}${(order.delivered_at ? Math.max(1, Math.round((Date.parse(order.delivered_at) - Date.parse(order.created_at)) / 60000)) : null) ? ` · خلال ${(order.delivered_at ? Math.max(1, Math.round((Date.parse(order.delivered_at) - Date.parse(order.created_at)) / 60000)) : null)} دقيقة` : ''}` : '—', false], ['مبلغ المشتريات', numberFormatter.format(order.purchase_amount_minor ?? 0), false], ...(order.loyalty_discount_minor > 0 ? [['أجرة التوصيل قبل الخصم', numberFormatter.format(order.delivery_fee_minor), false] as const, ['خصم نقاط لَبّيك', '− ' + numberFormatter.format(order.loyalty_discount_minor), false] as const, ['أجرة التوصيل بعد الخصم', numberFormatter.format(order.delivery_fee_minor - order.loyalty_discount_minor), false] as const] : [['أجرة التوصيل', numberFormatter.format(order.delivery_fee_minor), false] as const]), ['المجموع', numberFormatter.format((order.purchase_amount_minor ?? 0) + order.delivery_fee_minor - order.loyalty_discount_minor) + ' ل.س', true], ...(order.loyalty_points_redeemed > 0 ? [['النقاط المستخدمة', numberFormatter.format(order.loyalty_points_redeemed), false] as const] : []), ] as const).map(([label, value, strong], index) => <View key={label} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderTopWidth: index ? 1 : 0, borderTopColor: c.border }}><Text style={{ color: strong ? c.text : c.muted, fontSize: 13, fontWeight: strong ? '900' : '500' }}>{label}</Text><Text style={{ color: c.text, fontSize: 13, fontWeight: strong ? '900' : '800' }}>{value}</Text></View>)}
           </View> : cancelled && !order.driver_id ? <Text style={{ color: c.muted, fontSize: 12.5, textAlign: 'right' }}>ما انحسبت عليك أي أجرة توصيل.</Text> :

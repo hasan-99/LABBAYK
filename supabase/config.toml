@@ -281,9 +281,6 @@ verify_jwt = true
 [functions.delete-account]
 verify_jwt = true
 
-[functions.price-store-order]
-verify_jwt = true
-
 [functions.push-notification]
 verify_jwt = false
 

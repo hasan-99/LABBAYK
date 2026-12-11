@@ -2,7 +2,7 @@
   "expo": {
     "name": "لَبّيك",
     "slug": "labbayk",
-    "version": "1.1.0",
+    "version": "1.0.3",
     "orientation": "portrait",
     "icon": "./assets/images/labbayk-app-icon.png",
     "scheme": "labbayk",
@@ -71,13 +71,6 @@
           "imageWidth": 190
         }
       ],
-      [
-        "expo-location",
-        {
-          "locationWhenInUsePermission": "لتحديد موقع بيتك أو محلك على الخريطة، ولمتابعة السائق أثناء توصيل الطلب."
-        }
-      ],
-      "@maplibre/maplibre-react-native",
       "expo-secure-store",
       "expo-font",
       "expo-status-bar",

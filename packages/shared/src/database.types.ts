@@ -745,13 +745,6 @@ export type Database = {
           store_reject_reason: string | null
           store_last_nag_at: string | null
           store_released_at: string | null
-          pickup_latitude: number | null
-          pickup_longitude: number | null
-          dropoff_latitude: number | null
-          dropoff_longitude: number | null
-          delivery_distance_m: number | null
-          delivery_pricing_mode: string | null
-          delivery_distance_source: string | null
           store_id: string | null
           store_status: string | null
           store_prep_minutes: number | null
@@ -806,13 +799,6 @@ export type Database = {
           store_reject_reason?: string | null
           store_last_nag_at?: string | null
           store_released_at?: string | null
-          pickup_latitude?: number | null
-          pickup_longitude?: number | null
-          dropoff_latitude?: number | null
-          dropoff_longitude?: number | null
-          delivery_distance_m?: number | null
-          delivery_pricing_mode?: string | null
-          delivery_distance_source?: string | null
           store_id?: string | null
           store_status?: string | null
           store_prep_minutes?: number | null
@@ -867,13 +853,6 @@ export type Database = {
           store_reject_reason?: string | null
           store_last_nag_at?: string | null
           store_released_at?: string | null
-          pickup_latitude?: number | null
-          pickup_longitude?: number | null
-          dropoff_latitude?: number | null
-          dropoff_longitude?: number | null
-          delivery_distance_m?: number | null
-          delivery_pricing_mode?: string | null
-          delivery_distance_source?: string | null
           store_id?: string | null
           store_status?: string | null
           store_prep_minutes?: number | null
@@ -1090,8 +1069,6 @@ export type Database = {
       stores: {
         Row: {
           paused_until: string | null
-          latitude: number | null
-          longitude: number | null
           area: string
           close_hour: number
           created_at: string
@@ -1110,8 +1087,6 @@ export type Database = {
         }
         Insert: {
           paused_until?: string | null
-          latitude?: number | null
-          longitude?: number | null
           area: string
           close_hour?: number
           created_at?: string
@@ -1130,8 +1105,6 @@ export type Database = {
         }
         Update: {
           paused_until?: string | null
-          latitude?: number | null
-          longitude?: number | null
           area?: string
           close_hour?: number
           created_at?: string
@@ -1239,10 +1212,6 @@ export type Database = {
       store_mark_order_picked: { Args: { p_order_id: string }; Returns: undefined }
       store_set_paused: { Args: { p_store_id: string; p_until: string | null }; Returns: undefined }
       store_set_owner_phone: { Args: { p_store_id: string; p_phone: string | null }; Returns: undefined }
-      price_pending_store_orders: { Args: Record<string, never>; Returns: number }
-      store_set_location: { Args: { p_store_id: string; p_latitude: number; p_longitude: number }; Returns: undefined }
-      driver_report_location: { Args: { p_order_id: string; p_latitude: number; p_longitude: number }; Returns: boolean }
-      order_driver_location: { Args: { p_order_id: string }; Returns: { latitude: number; longitude: number; updated_at: string }[] }
       store_update_details: { Args: { p_store_id: string; p_area: string; p_open_hour: number; p_close_hour: number }; Returns: undefined }
       store_set_item_available: { Args: { p_item_id: string; p_available: boolean }; Returns: undefined }
       server_now: { Args: Record<PropertyKey, never>; Returns: string }
