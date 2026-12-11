@@ -752,7 +752,7 @@ function StorePinCard({ p, storeId, canWrite, onSaved }: { p: Palette; storeId: 
   const save = async (point: LatLng) => {
     if (!supabase) return;
     const { error } = await supabase.rpc('store_set_location', { p_store_id: storeId, p_latitude: point.latitude, p_longitude: point.longitude });
-    if (error) { setMessage('ما انحفظ الموقع. تأكد من الاتصال وجرب مرة ثانية.'); return; }
+    if (error) { setMessage(error.message.includes('outside the delivery area') ? 'الدبوس برا منطقة التوصيل (دمشق وريفها). حركه لمكان محلك.' : 'ما انحفظ الموقع. تأكد من الاتصال وجرب مرة ثانية.'); return; }
     setPin(point); setOpen(false); setMessage('انحفظ موقع المحل ✅'); onSaved();
   };
   return <View style={{ backgroundColor: loaded && !pin ? p.goldBg : p.surface, borderRadius: 22, borderWidth: 1, borderColor: loaded && !pin ? p.goldFg : p.border, padding: 16, gap: 10 }}>

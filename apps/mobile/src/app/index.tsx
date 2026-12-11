@@ -398,7 +398,7 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved }: { userId: st
       else savedAddress = data;
     }
     setBusy(false);
-    if (saveError || !savedAddress) { setMessage(saveError.includes('Damascus and Rif Dimashq') ? 'التوصيل متاح حالياً بدمشق وريف دمشق فقط.' : 'ما انحفظ العنوان. تأكد من المعلومات والاتصال وجرب مرة ثانية.'); return; }
+    if (saveError || !savedAddress) { setMessage(saveError.includes('outside the delivery area') ? 'الدبوس برا منطقة التوصيل (دمشق وريفها). حدد موقع بيتك من جديد.' : saveError.includes('Damascus and Rif Dimashq') ? 'التوصيل متاح حالياً بدمشق وريف دمشق فقط.' : 'ما انحفظ العنوان. تأكد من المعلومات والاتصال وجرب مرة ثانية.'); return; }
     const addedAddress = !editingAddress;
     fillAddress(savedAddress);
     setAddresses((current) => [savedAddress!, ...current.filter((address) => address.id !== editingAddress?.id && address.id !== savedAddress!.id)]);
@@ -3762,6 +3762,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [addressSummary, setAddressSummary] = useState('ما تحدد لسه');
   const [addressId, setAddressId] = useState('');
   const addressIdRef = useRef('');
+  const [addressPinned, setAddressPinned] = useState<boolean | null>(null);
   const [selectedAddress, setSelectedAddress] = useState<Pick<Address, 'id'|'label'|'street'|'city'|'neighborhood'|'contact_phone'|'building'|'landmark'> | null>(null);
   const [profileName, setProfileName] = useState('');
   const [profileNameDraft, setProfileNameDraft] = useState('');
@@ -3904,7 +3905,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (!draftReady || tab !== 'home' || !supabase || !online) return;
     if (!addressesDirty.current && Date.now() - addressesFetchedAt.current < 60 * 1000) return;
     let active = true;
-    void supabase.from('addresses').select('id,label,city,neighborhood,is_default,street,contact_phone,building,landmark').eq('user_id', userId).order('is_default', { ascending: false }).order('updated_at', { ascending: false })
+    void supabase.from('addresses').select('id,label,city,neighborhood,is_default,street,contact_phone,building,landmark,latitude,longitude').eq('user_id', userId).order('is_default', { ascending: false }).order('updated_at', { ascending: false })
       .then(({ data, error }) => {
         if (!active) return;
         setAddressesDone(true);
@@ -3916,6 +3917,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         const nextAddressId = address?.id ?? '';
         if (currentAddressId && currentAddressId !== nextAddressId) requestKey.current = newRequestKey();
         if (currentAddressId !== nextAddressId) { addressIdRef.current = nextAddressId; setAddressId(nextAddressId); }
+        setAddressPinned(address ? toLatLng(address.latitude, address.longitude) !== null : null);
         setSelectedAddress((current) => current?.id === address?.id ? current : address ?? null);
         const nextSummary = address ? `${address.label} · ${address.neighborhood}` : 'ما تحدد لسه';
         setAddressSummary((current) => current === nextSummary ? current : nextSummary);
@@ -4252,6 +4254,11 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         {activeCustomerOrders.length === 1 ? <View style={{ flexDirection: 'row-reverse', gap: 4 }}>{trackSteps.map((label, index) => { const current = trackIndex(activeCustomerOrders[0].status); return <View key={label} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: index <= current && current >= 0 ? '#B7FF30' : c.border, opacity: index === current ? 0.65 : 1 }} />; })}</View>
           : activeCustomerOrders.slice(0, 2).map((order) => <View key={order.id} style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', gap: 8 }}><Text numberOfLines={1} style={{ flex: 1, color: c.muted, fontSize: 12.5, textAlign: 'right' }}>{splitPickup(order.request_text).body}</Text><Text style={{ color: c.text, fontSize: 12.5, fontWeight: '800' }}>{bannerLabels[order.status] ?? orderStatus[order.status] ?? order.status}</Text></View>)}
       </Pressable>}
+      {selectedAddress && addressPinned === false ? <Pressable onPress={() => navigate('addresses')} accessibilityRole="button" accessibilityLabel="حدد موقع بيتك على الخريطة" style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10, padding: 11, borderRadius: 14, borderWidth: 1, borderColor: c.border, backgroundColor: c.raised }}>
+        <Text style={{ fontSize: 22 }}>📍</Text>
+        <View style={{ flex: 1 }}><Text style={{ color: c.text, fontSize: 13.5, fontWeight: '900', textAlign: 'right' }}>حدد موقع بيتك على الخريطة</Text><Text style={{ color: c.muted, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>مرة وحدة بس، وبتعرف أجرة التوصيل فوراً وبيوصل طلبك أسرع.</Text></View>
+        <Text style={{ color: c.primary, fontSize: 18, fontWeight: '900' }}>‹</Text>
+      </Pressable> : null}
       {selectedAddress && <Pressable style={s.address} onPress={() => navigate('addresses')} accessibilityRole="button" accessibilityLabel={`تغيير عنوان التوصيل: ${addressSummary}`} accessibilityHint="يفتح تفاصيل العنوان لتعديله"><View style={s.pin}><SymbolView name={{ios:'house.fill',android:'home',web:'home'}} tintColor={theme === 'light' ? '#385616' : c.primary} size={17}/></View><View style={s.addressCopy}><Text style={s.addressEyebrow}>عنوان التوصيل الحالي</Text><Text style={s.addressName} numberOfLines={1}>{addressSummary}</Text></View><View style={s.addressChangeButton}><SymbolView name={{ios:'pencil',android:'edit',web:'edit'}} tintColor="#0B1411" size={14}/><Text numberOfLines={1} style={s.addressChange}>تغيير</Text></View></Pressable>}
       <View style={[s.heroImageWrap, sending && { opacity: 0.45 }]}><Image source={require('../../assets/images/labbayk-hero.jpg')} style={s.heroImage} contentFit="cover" contentPosition={{ top: '12%' }} accessibilityLabel="لَبّيك لتلبية احتياجاتك اليومية. كل شي ناقصك، بطلب واحد. اطلب منتجاتك الآن واستلمها بسرعة وأمان."/></View>
       <StoreCirclesRow stores={storesData.stores} loading={storesData.loading} theme={theme} onOpenStore={(id) => { setOpenStoreId(id); navigate('stores'); }} onSeeAll={() => { setOpenStoreId(null); navigate('stores'); }} />

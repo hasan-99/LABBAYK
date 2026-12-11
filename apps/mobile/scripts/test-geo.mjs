@@ -36,4 +36,11 @@ assert.ok(m.etaMinutes(300) >= 1);
 assert.equal(m.etaMinutes(9000), 30);
 assert.match(m.mapsDirectionsUrl(shop), /destination=33\.5,36\.28/);
 
+// Delivery area: Damascus and Rif Dimashq only.
+assert.equal(m.inServiceArea({ latitude: 33.5138, longitude: 36.2765 }), true);   // Damascus
+assert.equal(m.inServiceArea({ latitude: 33.6, longitude: 36.9 }), true);         // Rif Dimashq, east
+assert.equal(m.inServiceArea({ latitude: 36.2, longitude: 37.13 }), false);       // Aleppo
+assert.equal(m.inServiceArea({ latitude: 0, longitude: 0 }), false);              // the classic empty pin
+assert.equal(m.inServiceArea({ latitude: 33.5, longitude: 10 }), false);
+
 console.log('geo tests passed');

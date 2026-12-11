@@ -55,3 +55,11 @@ export function autoDeliveryFee(meters: number): number | null {
   if (meters <= FAR_LIMIT_M) return MID_FEE;
   return null;
 }
+
+// Delivery works in Damascus and Rif Dimashq only. A pin outside this box is refused (the database enforces the same box),
+// which catches the obvious mistakes: a pin dropped in another city, at (0,0) or in the sea.
+export const SERVICE_AREA = { minLat: 32.9, maxLat: 34.2, minLon: 35.7, maxLon: 37.4 } as const;
+export function inServiceArea(point: LatLng): boolean {
+  return point.latitude >= SERVICE_AREA.minLat && point.latitude <= SERVICE_AREA.maxLat
+    && point.longitude >= SERVICE_AREA.minLon && point.longitude <= SERVICE_AREA.maxLon;
+}

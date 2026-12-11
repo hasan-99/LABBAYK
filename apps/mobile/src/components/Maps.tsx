@@ -1,7 +1,7 @@
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Image, Linking, Modal, Platform, Pressable, View } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
-import { DAMASCUS, distanceMeters, etaMinutes, formatDistance, mapsDirectionsUrl, mapsUrl, type LatLng } from '@/lib/geo';
+import { DAMASCUS, distanceMeters, inServiceArea, etaMinutes, formatDistance, mapsDirectionsUrl, mapsUrl, type LatLng } from '@/lib/geo';
 import { supabase } from '@/lib/supabase';
 
 // Free maps: MapLibre draws OpenStreetMap-based vector tiles from OpenFreeMap (no key, no per-view cost; vector tiles are
@@ -107,6 +107,8 @@ function PinPickerBody({ kind, title, hint, initial, colors, onClose, onConfirm 
   };
   const confirm = async () => {
     if (saving) return;
+    if (!inServiceArea(centerRef.current)) { setNote('هالمكان برا منطقة التوصيل (دمشق وريفها). حرّك الخريطة لمكان بيتك الصحيح.'); return; }
+    setNote('');
     setSaving(true);
     try { await onConfirm(centerRef.current); } finally { setSaving(false); }
   };
