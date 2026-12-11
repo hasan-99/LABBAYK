@@ -89,6 +89,8 @@ function PinPickerBody({ kind, title, hint, initial, colors, onClose, onConfirm 
   const [locating, setLocating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState('');
+  const [mapReady, setMapReady] = useState(false);
+  const [mapFailed, setMapFailed] = useState(false);
 
   useEffect(() => {
     // Without a saved pin, start where the phone is (if it lets us) rather than at the city centre.
@@ -143,7 +145,10 @@ function PinPickerBody({ kind, title, hint, initial, colors, onClose, onConfirm 
                 touchPitch={false}
                 compass={false}
                 logo={false}
+                androidView="texture"
                 attributionPosition={{ bottom: 8, left: 8 }}
+                onDidFinishLoadingMap={() => { setMapReady(true); setMapFailed(false); }}
+                onDidFailLoadingMap={() => setMapFailed(true)}
                 onRegionDidChange={(event) => {
                   const [longitude, latitude] = event.nativeEvent.center;
                   centerRef.current = { latitude, longitude };
@@ -151,6 +156,13 @@ function PinPickerBody({ kind, title, hint, initial, colors, onClose, onConfirm 
               >
                 <ml.Camera ref={cameraRef} initialViewState={{ center: lngLat(start ?? DAMASCUS), zoom: start ? 16.5 : 12 }} minZoom={9} maxZoom={19} />
               </ml.Map>
+              {!mapReady || mapFailed ? (
+                <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+                  <View style={{ backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 14, paddingVertical: 10, maxWidth: 300 }}>
+                    <Text style={{ color: colors.text, fontSize: 13, fontWeight: '800', textAlign: 'center', lineHeight: 20 }}>{mapFailed ? 'ما قدرنا نحمّل الخريطة (النت ضعيف؟). فيك تضغط «موقعي الحالي» وتثبّت موقعك بدونها.' : 'عم نحمّل الخريطة…'}</Text>
+                  </View>
+                </View>
+              ) : null}
               {/* the fixed pin: its tip sits on the map centre */}
               <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center' }}>
                 <View style={{ marginBottom: 46 }}><Pin kind={kind} size={46} /></View>
@@ -195,7 +207,7 @@ export function OrderMap({ store, home, driver, colors, height = 210 }: { store?
   return (
     <MapBoundary fallback={null}>
       <View style={{ height, borderRadius: 18, overflow: 'hidden', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
-        <ml.Map style={{ flex: 1 }} mapStyle={MAP_STYLE} touchRotate={false} touchPitch={false} compass={false} logo={false} attributionPosition={{ bottom: 4, left: 4 }}>
+        <ml.Map style={{ flex: 1 }} mapStyle={MAP_STYLE} touchRotate={false} touchPitch={false} compass={false} logo={false} androidView="texture" attributionPosition={{ bottom: 4, left: 4 }}>
           <ml.Camera ref={cameraRef} initialViewState={{ center: lngLat(first), zoom: 14 }} />
           {store ? <ml.Marker id="store" lngLat={lngLat(store)} anchor="bottom"><Pin kind="store" /></ml.Marker> : null}
           {home ? <ml.Marker id="home" lngLat={lngLat(home)} anchor="bottom"><Pin kind="home" /></ml.Marker> : null}
