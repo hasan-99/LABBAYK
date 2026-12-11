@@ -49,15 +49,18 @@ class MapBoundary extends Component<{ fallback: ReactNode; children: ReactNode }
 }
 
 /** The phone's current position, or null when permission is refused / the module is not in this build. */
-export async function currentPosition(): Promise<LatLng | null> {
+export async function currentPosition(precise = false): Promise<LatLng | null> {
   const Location = locationModule();
   if (!Location) return null;
   try {
     const permission = await Location.requestForegroundPermissionsAsync();
     if (permission.status !== 'granted') return null;
-    const last = await Location.getLastKnownPositionAsync({ maxAge: 60000 });
-    if (last) return { latitude: last.coords.latitude, longitude: last.coords.longitude };
-    const fresh = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+    // The first position (to start the map somewhere sensible) can be a recent rough one; the «موقعي الحالي» button asks the GPS properly.
+    if (!precise) {
+      const last = await Location.getLastKnownPositionAsync({ maxAge: 60000 });
+      if (last) return { latitude: last.coords.latitude, longitude: last.coords.longitude };
+    }
+    const fresh = await Location.getCurrentPositionAsync({ accuracy: precise ? Location.Accuracy.High : Location.Accuracy.Balanced });
     return { latitude: fresh.coords.latitude, longitude: fresh.coords.longitude };
   } catch { return null; }
 }
@@ -104,7 +107,7 @@ function PinPickerBody({ kind, title, hint, initial, colors, onClose, onConfirm 
 
   const locateMe = async () => {
     setLocating(true); setNote('');
-    const point = await currentPosition();
+    const point = await currentPosition(true);
     setLocating(false);
     if (!point) { setNote('ما قدرنا نحدد موقعك. فعّل الموقع للتطبيق أو حرّك الخريطة بإيدك.'); return; }
     centerRef.current = point;
@@ -180,7 +183,7 @@ function PinPickerBody({ kind, title, hint, initial, colors, onClose, onConfirm 
           ) : fallback}
         </MapBoundary>
         <View style={{ padding: 16, paddingBottom: Math.max(insets.bottom, Platform.OS === 'android' ? 28 : 20) + 14, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border, gap: 10 }}>
-          {note ? <Text style={{ color: colors.muted, fontSize: 12.5, fontWeight: '700', textAlign: 'right' }}>{note}</Text> : null}
+          <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '700', textAlign: 'right', lineHeight: 19 }}>{note || 'إذا ما ظهر بيتك على الخريطة، وقّف ببيتك واضغط «موقعي الحالي».'}</Text>
           <Pressable onPress={() => void confirm()} disabled={!ml || saving} accessibilityRole="button"
             style={{ minHeight: 52, borderRadius: 16, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', opacity: !ml || saving ? 0.5 : 1 }}>
             {saving ? <ActivityIndicator color={colors.onAccent} /> : <Text style={{ color: colors.onAccent, fontSize: 16, fontWeight: '900' }}>تثبيت الموقع هون</Text>}
