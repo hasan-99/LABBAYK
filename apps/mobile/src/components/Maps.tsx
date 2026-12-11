@@ -1,5 +1,6 @@
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Image, Linking, Modal, Platform, Pressable, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText as Text } from '@/components/AppText';
 import { DAMASCUS, distanceMeters, inServiceArea, etaMinutes, formatDistance, mapsDirectionsUrl, mapsUrl, type LatLng } from '@/lib/geo';
 import { supabase } from '@/lib/supabase';
@@ -83,6 +84,8 @@ export function PinPicker(props: PinPickerProps) {
 
 function PinPickerBody({ kind, title, hint, initial, colors, onClose, onConfirm }: PinPickerProps) {
   const ml = mapLibre();
+  // The screen is drawn edge to edge: keep the header below the status bar and the confirm button above the system buttons.
+  const insets = useSafeAreaInsets();
   const cameraRef = useRef<import('@maplibre/maplibre-react-native').CameraRef>(null);
   const centerRef = useRef<LatLng>(initial ?? DAMASCUS);
   const [start, setStart] = useState<LatLng | null>(initial);
@@ -125,7 +128,7 @@ function PinPickerBody({ kind, title, hint, initial, colors, onClose, onConfirm 
   return (
     <>
       <View style={{ flex: 1, backgroundColor: colors.bg }}>
-        <View style={{ paddingTop: Platform.OS === 'android' ? 44 : 58, paddingHorizontal: 16, paddingBottom: 12, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border, flexDirection: 'row-reverse', alignItems: 'center', gap: 12 }}>
+        <View style={{ paddingTop: Math.max(insets.top, Platform.OS === 'android' ? 30 : 44) + 12, paddingHorizontal: 16, paddingBottom: 12, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border, flexDirection: 'row-reverse', alignItems: 'center', gap: 12 }}>
           <View style={{ flex: 1 }}>
             <Text style={{ color: colors.text, fontSize: 17, fontWeight: '900', textAlign: 'right' }}>{title}</Text>
             <Text style={{ color: colors.muted, fontSize: 12.5, fontWeight: '700', textAlign: 'right', marginTop: 2 }}>{hint}</Text>
@@ -176,7 +179,7 @@ function PinPickerBody({ kind, title, hint, initial, colors, onClose, onConfirm 
             </View>
           ) : fallback}
         </MapBoundary>
-        <View style={{ padding: 16, paddingBottom: Platform.OS === 'android' ? 22 : 34, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border, gap: 10 }}>
+        <View style={{ padding: 16, paddingBottom: Math.max(insets.bottom, Platform.OS === 'android' ? 28 : 20) + 14, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border, gap: 10 }}>
           {note ? <Text style={{ color: colors.muted, fontSize: 12.5, fontWeight: '700', textAlign: 'right' }}>{note}</Text> : null}
           <Pressable onPress={() => void confirm()} disabled={!ml || saving} accessibilityRole="button"
             style={{ minHeight: 52, borderRadius: 16, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', opacity: !ml || saving ? 0.5 : 1 }}>
