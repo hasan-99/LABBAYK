@@ -14,6 +14,8 @@ import { storeItemImageUrl, storeLogoUrl } from '@/lib/stores-data';
 import { shrinkPhoto, type ShrunkPhoto } from '@/lib/image-compress';
 import { launchPhotoPicker } from '@/lib/photo-picker';
 import { useSupportContact, whatsappUrl } from '@/lib/support-contact';
+import { PinPicker } from '@/components/Maps';
+import { toLatLng, type LatLng } from '@/lib/geo';
 import { agoLabel, formatHour, groupItems, hoursLabel, isFixedMenuStore, isPaused, isSoldOut, kindLabel, ownerOrderGroup, parseAmount, pauseEndLabel, pauseUntil, type StoreItem, type StoreKind } from '@/lib/stores';
 
 // The restaurant-owner app: three tabs (الطلبات / القائمة / المحل). The owner answers new orders with a
@@ -730,6 +732,38 @@ function OwnerItemSheet({ p, busy, fixedPriceRequired, initial, categories, onSa
 }
 
 // ---------------------------------------------------------------- the store
+// The shop is pinned once. Every order from this shop reuses the pin: it sets the delivery fee for the customer and shows
+// the driver where to go.
+function StorePinCard({ p, storeId, canWrite, onSaved }: { p: Palette; storeId: string; canWrite: boolean; onSaved: () => void }) {
+  const [pin, setPin] = useState<LatLng | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [message, setMessage] = useState('');
+  useEffect(() => {
+    if (!supabase) return;
+    let active = true;
+    void supabase.from('stores').select('latitude,longitude').eq('id', storeId).maybeSingle().then(({ data, error }) => {
+      if (!active) return;
+      setPin(!error && data ? toLatLng(data.latitude, data.longitude) : null);
+      setLoaded(true);
+    });
+    return () => { active = false; };
+  }, [storeId]);
+  const save = async (point: LatLng) => {
+    if (!supabase) return;
+    const { error } = await supabase.rpc('store_set_location', { p_store_id: storeId, p_latitude: point.latitude, p_longitude: point.longitude });
+    if (error) { setMessage('ما انحفظ الموقع. تأكد من الاتصال وجرب مرة ثانية.'); return; }
+    setPin(point); setOpen(false); setMessage('انحفظ موقع المحل ✅'); onSaved();
+  };
+  return <View style={{ backgroundColor: loaded && !pin ? p.goldBg : p.surface, borderRadius: 22, borderWidth: 1, borderColor: loaded && !pin ? p.goldFg : p.border, padding: 16, gap: 10 }}>
+    <Text style={{ color: loaded && !pin ? p.goldFg : p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{pin ? '🗺️ موقع المحل على الخريطة' : '📍 حدد موقع المحل على الخريطة'}</Text>
+    <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{pin ? 'محفوظ. كل طلب بيستخدم هالموقع لحساب سعر التوصيل وتوصيل السائق لعندك.' : 'مرة وحدة بس. بدونه الإدارة لازم تسعّر كل طلب بإيدها وبيتأخر وصول الطلب للسائقين.'}</Text>
+    {message ? <Text style={{ color: p.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>{message}</Text> : null}
+    <Btn p={p} tone={pin ? 'quiet' : undefined} label={pin ? 'تغيير موقع المحل' : 'حدد موقع المحل'} disabled={!canWrite || !loaded} onPress={() => setOpen(true)} />
+    <PinPicker visible={open} kind="store" title="وين محلك؟" hint="حرّك الخريطة حتى يصير الدبوس عند باب المحل بالضبط." initial={pin} colors={{ bg: p.bg, surface: p.surface, text: p.text, muted: p.muted, border: p.border, accent: p.accent, onAccent: p.onAccent }} onClose={() => setOpen(false)} onConfirm={save} />
+  </View>;
+}
+
 function StoreTab({ p, store, now, busy, canWrite, paused, ownerName, email, profileComplete, phone, profileLoaded, onSaveDetails, onSaveStoreDetails, onPause, onResume, onSignOut, onRedeemStoreInvite }: { p: Palette; store: OStore; now: Date; busy: string | null; canWrite: boolean; paused: boolean; ownerName: string; email: string; profileComplete: boolean; phone: string; profileLoaded: boolean; onSaveDetails: (name: string, phone: string) => PromiseLike<boolean>; onSaveStoreDetails: (area: string, openHour: number, closeHour: number) => PromiseLike<boolean>; onPause: (kind: 'hour' | 'tomorrow') => void; onResume: () => void; onSignOut: () => void; onRedeemStoreInvite: (code: string) => Promise<boolean> }) {
   const [editingDetails, setEditingDetails] = useState(false);
   const [nameText, setNameText] = useState(ownerName);
@@ -764,6 +798,7 @@ function StoreTab({ p, store, now, busy, canWrite, paused, ownerName, email, pro
         <View style={{ flex: 1 }}><Text style={{ color: p.muted, fontSize: 11.5, textAlign: 'right' }}>{title}</Text><Text style={{ color: p.text, fontSize: 14, fontWeight: '800', textAlign: 'right' }}>{text}</Text></View>
       </View>)}
     </View>
+    <StorePinCard p={p} storeId={store.id} canWrite={canWrite} onSaved={() => undefined} />
     {showInviteForm ? <View style={{ backgroundColor: p.surface, borderRadius: 20, borderWidth: 1, borderColor: p.border, padding: 14, gap: 10 }}>
       <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <Pressable onPress={() => { setShowInviteForm(false); setInviteCode(''); }} accessibilityRole="button" accessibilityLabel="إغلاق ربط محل آخر" style={{ width: 36, height: 36, borderRadius: 12, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.muted, fontSize: 20, fontWeight: '900' }}>×</Text></Pressable>
