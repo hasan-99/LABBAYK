@@ -37,7 +37,7 @@
 | Push token, platform and notification subscription keys | Deliver order notifications | Supabase token tables; Expo push service; APNs/FCM | Token unregister exists on sign-out; deletion request cleanup is manual until a backend flow is built. |
 | Offline order draft/history/driver cache | Resume order work and offline UX | Device AsyncStorage; web IndexedDB | Sign-out cleanup exists for listed cache keys; no account deletion flow to guarantee a complete device cleanup. Android backup is now disabled in Expo config. |
 | Theme preference | Persist light/dark preference | Device AsyncStorage | Non-sensitive; no deletion treatment documented. |
-| Advertising ID, precise location, contacts, health, microphone, camera capture | None found in inspected source/config | No recipient identified | Not collected by the inspected feature code. Verify final merged manifests and SDKs. |
+| Advertising ID, contacts, health, microphone, camera capture | None found in inspected source/config (NOTE: from app 1.1.0 precise location IS used: user-chosen map pins and, for drivers, live position during an active order; update Play Data safety) | No recipient identified | Not collected by the inspected feature code. Verify final merged manifests and SDKs. |
 
 ## Follow-up: public legal/support pages
 
