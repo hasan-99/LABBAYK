@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Keyboard, KeyboardAvoidingView, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Keyboard, KeyboardAvoidingView, NativeScrollEvent, NativeSyntheticEvent, Platform, SafeAreaView, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable } from '@/components/PressableFeedback';
+import { isNetworkError } from '@/lib/postgrest-errors';
 import type { ScrollViewInstance, TextInputInstance } from 'react-native';
 import { Image } from 'expo-image';
 import * as Linking from 'expo-linking';
@@ -80,6 +82,7 @@ export function AuthScreen({ inviteToken, theme }: { inviteToken?: string; theme
   const [showPassword, setShowPassword] = useState(false);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
+  const [resending, setResending] = useState(false);
   const showToast = useAppToast();
   const normalized = email.trim().toLowerCase();
 
@@ -95,7 +98,8 @@ export function AuthScreen({ inviteToken, theme }: { inviteToken?: string; theme
     try {
       if (mode === 'login') {
         const { error } = await supabase.auth.signInWithPassword({ email: normalized, password });
-        if (error) { showMessage('البريد أو كلمة السر غير صحيحة. إذا ما عندك حساب، أنشئ حساب جديد.', 'error'); return; }
+        // A weak connection is not a wrong password: say which one it was.
+        if (error) { showMessage(isNetworkError(error) ? 'تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.' : 'البريد أو كلمة السر غير صحيحة. إذا ما عندك حساب، أنشئ حساب جديد.', 'error'); return; }
         return;
       }
       if (mode === 'signup') {
@@ -107,7 +111,7 @@ export function AuthScreen({ inviteToken, theme }: { inviteToken?: string; theme
         const { data, error } = await supabase.auth.signUp({ email: normalized, password, options: { emailRedirectTo, data: { display_name: fullName.trim().slice(0, 120) } } });
         if (error) {
           const alreadyRegistered = /already registered|already been registered|user exists/i.test(error.message);
-          showMessage(alreadyRegistered ? 'إيميلك مسجل من قبل. سجّل دخولك.' : 'ما قدرنا ننشئ الحساب. تأكد من البريد وجرب مرة ثانية.', 'error'); return;
+          showMessage(alreadyRegistered ? 'إيميلك مسجل من قبل. سجّل دخولك.' : isNetworkError(error) ? 'تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.' : 'ما قدرنا ننشئ الحساب. تأكد من البريد وجرب مرة ثانية.', 'error'); return;
         }
         if (data.user && data.user.identities?.length === 0) { showMessage('إيميلك مسجل من قبل. سجّل دخولك.', 'error'); return; }
         if (data.session) { showMessage('تم إنشاء الحساب ودخولك بنجاح.', 'success'); return; }
@@ -116,12 +120,12 @@ export function AuthScreen({ inviteToken, theme }: { inviteToken?: string; theme
       if (mode === 'code' || mode === 'recovery-code') {
         if (!code.trim()) { showMessage('أدخل الرمز اللي وصلك على الإيميل.', 'error'); return; }
         const { error } = await supabase.auth.verifyOtp({ email: normalized, token: code.trim(), type: mode === 'code' ? 'signup' : 'recovery' });
-        if (error) { showMessage('الرمز غير صحيح أو انتهت صلاحيته. جرّب مرة ثانية.', 'error'); return; }
+        if (error) { showMessage(isNetworkError(error) ? 'تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.' : 'الرمز غير صحيح أو انتهت صلاحيته. جرّب مرة ثانية.', 'error'); return; }
         showMessage(mode === 'recovery-code' ? 'تم تأكيد الرمز. اختر كلمة سر جديدة.' : 'تم تأكيد بريدك وإنشاء الحساب.', 'success'); return;
       }
       const baseUrl = Platform.OS === 'web' && typeof window !== 'undefined' ? new URL('/', window.location.origin).toString() : Linking.createURL('/');
       const { error } = await supabase.auth.resetPasswordForEmail(normalized, { redirectTo: baseUrl });
-      if (error) { showMessage('ما قدرنا نبعت رمز استعادة كلمة السر. تحقق من البريد وجرب مرة ثانية.', 'error'); return; }
+      if (error) { showMessage(isNetworkError(error) ? 'تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.' : 'ما قدرنا نبعت رمز استعادة كلمة السر. تحقق من البريد وجرب مرة ثانية.', 'error'); return; }
       setMode('recovery-code'); showMessage(`إذا كان البريد مسجلاً، رح يصلك رمز تغيير كلمة السر إلى ${normalized}.`, 'success');
     } catch {
       showMessage('تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.', 'error');
@@ -130,23 +134,23 @@ export function AuthScreen({ inviteToken, theme }: { inviteToken?: string; theme
 
   const resendCode = async () => {
     if (!supabase || !normalized || busy) return;
-    setBusy(true);
+    setBusy(true); setResending(true);
     try {
       const { error } = await supabase.auth.resend({ type: 'signup', email: normalized });
       showMessage(error ? 'ما قدرنا نعيد إرسال الرمز. انتظر شوي وجرب مرة ثانية.' : `أعدنا إرسال رمز التأكيد إلى ${normalized}.`, error ? 'error' : 'success');
     } catch { showMessage('تعذر الاتصال. حاول إعادة إرسال الرمز بعد شوي.', 'error'); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setResending(false); }
   };
 
   const resendRecoveryCode = async () => {
     if (!supabase || !normalized || busy) return;
     const baseUrl = Platform.OS === 'web' && typeof window !== 'undefined' ? new URL('/', window.location.origin).toString() : Linking.createURL('/');
-    setBusy(true);
+    setBusy(true); setResending(true);
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(normalized, { redirectTo: baseUrl });
       showMessage(error ? 'ما قدرنا نعيد إرسال رمز التغيير. انتظر شوي وجرب مرة ثانية.' : `أعدنا إرسال رمز تغيير كلمة السر إلى ${normalized}.`, error ? 'error' : 'success');
     } catch { showMessage('تعذر الاتصال. حاول إعادة إرسال الرمز بعد شوي.', 'error'); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setResending(false); }
   };
 
   const title = mode === 'login' ? 'أهلاً فيك' : mode === 'signup' ? 'حساب جديد' : mode === 'code' ? 'تأكيد البريد' : mode === 'recovery-code' ? 'رمز تغيير كلمة السر' : 'نسيت كلمة السر؟';
@@ -157,11 +161,11 @@ export function AuthScreen({ inviteToken, theme }: { inviteToken?: string; theme
     {mode !== 'code' && <><Text style={s.label}>البريد الإلكتروني</Text><TextInput ref={emailRef} onFocus={() => onInputFocus(emailRef.current)} value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete={mode === 'login' ? 'username' : 'email'} textContentType={mode === 'login' ? 'username' : 'emailAddress'} importantForAutofill="yes" placeholder="أدخل بريدك الإلكتروني" placeholderTextColor="#839188" style={[s.input, { textAlign: email ? 'left' : 'right', writingDirection: email ? 'ltr' : 'rtl' }]} accessibilityLabel="البريد الإلكتروني"/></>}
     {(mode === 'login' || mode === 'signup') && <><Text style={s.label}>كلمة السر</Text><View style={[s.passwordInputWrap,s.passwordInputFrame]}><TextInput ref={passwordRef} onFocus={() => onInputFocus(passwordRef.current)} onSubmitEditing={() => void submit()} returnKeyType="go" value={password} onChangeText={setPassword} secureTextEntry={!showPassword} autoCapitalize="none" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} textContentType={mode === 'signup' ? 'newPassword' : 'password'} importantForAutofill="yes" placeholder="8 أحرف على الأقل" placeholderTextColor="#839188" style={[s.input,s.passwordInput,{height:50,borderWidth:0,backgroundColor:'transparent',paddingLeft:52}]} accessibilityLabel="كلمة السر"/><Pressable accessibilityRole="button" accessibilityLabel={showPassword ? 'إخفاء كلمة السر' : 'إظهار كلمة السر'} accessibilityState={{ selected: showPassword }} onPress={() => setShowPassword((visible) => !visible)} style={[s.passwordEye,{position:'absolute',left:6,top:6,width:40,marginLeft:0,zIndex:1}]}><View style={s.eyeShape}><View style={s.eyePupil}/>{showPassword ? <View style={s.eyeSlash}/> : null}</View></Pressable></View></>}
     {(mode === 'code' || mode === 'recovery-code') && <><Text style={s.label}>{mode === 'code' ? 'رمز التأكيد' : 'رمز تغيير كلمة السر'}</Text><TextInput ref={codeRef} onFocus={() => onInputFocus(codeRef.current)} value={code} onChangeText={(value) => setCode(value.replace(/\D/g, '').slice(0, 8))} keyboardType="number-pad" textAlign="center" maxLength={8} placeholder="12345678" placeholderTextColor="#839188" style={[s.input,{writingDirection:'ltr'}]} accessibilityLabel={mode === 'code' ? 'رمز تأكيد البريد' : 'رمز تغيير كلمة السر'} accessibilityHint="أدخل الرمز المكوّن من 8 أرقام الذي وصلك بالبريد"/></>}
-    <Pressable disabled={busy} onPress={() => void submit()} style={[s.button,busy&&s.disabled]} accessibilityRole="button">{busy?<ActivityIndicator color="#0B1411"/>:<Text style={s.buttonText}>{mode === 'login' ? 'تسجيل الدخول' : mode === 'signup' ? 'إنشاء الحساب' : mode === 'recovery-code' || mode === 'code' ? 'تأكيد الرمز' : 'إرسال رمز التغيير'}{mode !== 'login' && <> <Text style={s.arrow}>←</Text></>}</Text>}</Pressable>
+    <Pressable disabled={busy} onPress={() => void submit()} style={[s.button,busy&&s.disabled]} accessibilityRole="button" accessibilityState={{ busy: busy && !resending }}>{busy && !resending?<ActivityIndicator color="#0B1411"/>:<Text style={s.buttonText}>{mode === 'login' ? 'تسجيل الدخول' : mode === 'signup' ? 'إنشاء الحساب' : mode === 'recovery-code' || mode === 'code' ? 'تأكيد الرمز' : 'إرسال رمز التغيير'}{mode !== 'login' && <> <Text style={s.arrow}>←</Text></>}</Text>}</Pressable>
     {mode === 'login' && <Pressable accessibilityRole="button" onPress={() => { setMode('signup'); }} style={s.back}><Text style={s.backText}>إنشاء حساب جديد</Text></Pressable>}
     {mode === 'login' && <Pressable accessibilityRole="button" onPress={() => { setMode('reset'); }} style={s.back}><Text style={s.backText}>نسيت كلمة السر؟</Text></Pressable>}
-    {mode === 'code' && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void resendCode()} style={s.back}><Text style={s.backText}>إعادة إرسال الرمز</Text></Pressable>}
-    {mode === 'recovery-code' && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void resendRecoveryCode()} style={s.back}><Text style={s.backText}>إعادة إرسال رمز التغيير</Text></Pressable>}
+    {mode === 'code' && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void resendCode()} style={s.back}><Text style={s.backText}>{resending ? 'عم نعيد إرسال الرمز…' : 'إعادة إرسال الرمز'}</Text></Pressable>}
+    {mode === 'recovery-code' && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void resendRecoveryCode()} style={s.back}><Text style={s.backText}>{resending ? 'عم نعيد إرسال الرمز…' : 'إعادة إرسال رمز التغيير'}</Text></Pressable>}
     {(mode === 'signup' || mode === 'reset' || mode === 'code' || mode === 'recovery-code') && <Pressable accessibilityRole="button" onPress={() => { setMode('login'); }} style={s.back}><Text style={s.backText}>رجوع لتسجيل الدخول</Text></Pressable>}
     </View>
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 4, marginTop: 14 }}>

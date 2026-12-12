@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, View } from 'react-native';
+import { Modal, View } from 'react-native';
+import { Pressable } from '@/components/PressableFeedback';
 import { AppText as Text } from '@/components/AppText';
 
 // One confirmation dialog in LABBAYK's own look, used instead of the system Alert (which is grey and ignores the app's design).

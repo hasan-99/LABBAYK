@@ -2,7 +2,8 @@ import { Children, Component, Fragment, createContext, isValidElement, useCallba
 import { confirmDialog } from '@/components/ConfirmDialog';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import type { Metadata } from 'expo-router/server';
-import { AccessibilityInfo, ActivityIndicator, Animated, AppState, BackHandler, Easing, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Switch, TextInput, View, useWindowDimensions, type ScrollViewProps } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, AppState, BackHandler, Easing, KeyboardAvoidingView, Linking, Modal, Platform, RefreshControl, ScrollView, Share, StyleSheet, Switch, TextInput, View, useWindowDimensions, type ScrollViewProps } from 'react-native';
+import { Pressable } from '@/components/PressableFeedback';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import * as Notifications from 'expo-notifications';
 import { useNetworkState } from 'expo-network';
@@ -19,7 +20,7 @@ import { readStoredSession, recheckBackend, supabase, supabaseConfigured } from 
 import { getBackendHealth, subscribeBackendHealth, type BackendHealth } from '@/lib/network-health';
 import { clearCustomerOrderDraft, clearCustomerOrdersSnapshot, loadCustomerOrderDraft, loadCustomerOrdersSnapshot, saveCustomerOrderDraft, saveCustomerOrdersSnapshot, type CustomerOrderImageDraft, type CustomerOrderSnapshot } from '@/lib/customer-order-draft';
 import { clearDriverOrdersSnapshot, loadDriverOrdersSnapshot, saveDriverOrdersSnapshot } from '@/lib/driver-orders-cache';
-import { checkPushStatus, ensureAndroidAlertChannels, enablePushNotifications, hasRegisteredPushToken, peekPushFailureStage, peekPushStatus, subscribePushStatus, unregisterPushNotifications, type PushFailureStage, type PushRegistrationResult } from '@/lib/push-notifications';
+import { checkPushStatus, ensureAndroidAlertChannels, enablePushNotifications, hasRegisteredPushToken, peekPushFailureStage, peekPushStatus, refreshPushRegistrationIfDue, subscribePushStatus, unregisterPushNotifications, type PushFailureStage, type PushRegistrationResult } from '@/lib/push-notifications';
 import { AuthScreen, PasswordRecoveryScreen } from '@/components/AuthScreen';
 import { LegalLinksSection } from '@/components/LegalLinksSection';
 import { SUPPORT_EMAIL } from '@/lib/legal-contact';
@@ -29,6 +30,7 @@ import { shrinkPhoto } from '@/lib/image-compress';
 import { launchPhotoPicker } from '@/lib/photo-picker';
 import { PhotoPickerHost } from '@/components/PhotoPickerHost';
 import { cacheKey, clearUserCache, createRefreshScheduler, isFresh, readMemory, readPersisted, writeMemory, writePersisted } from '@/lib/data-cache';
+import { isNetworkError, isSchemaError } from '@/lib/postgrest-errors';
 import { AppText as Text } from '@/components/AppText';
 import { DeliveryArrivalCard, DeliveryCountdownCard, DeliveryCountdownChip } from '@/components/DeliveryCountdown';
 import { hasCountdown } from '@/lib/delivery-countdown';
@@ -203,6 +205,7 @@ type DriverOfferCard = { id: string; expires_at: string; order: Pick<Database['p
 type DriverActiveOrder = Pick<Database['public']['Tables']['orders']['Row'], 'id'|'status'|'accepted_at'|'request_text'|'delivery_fee_minor'|'purchase_amount_minor'|'purchase_approved_at'|'created_at'|'address_id'> & { loyalty_discount_minor?: number; is_urgent?: boolean; address: Pick<Address, 'id'|'label'|'street'|'city'|'neighborhood'|'contact_phone'|'building'|'landmark'> | null };
 const newRequestKey = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => { const value = Math.random() * 16 | 0; return (char === 'x' ? value : (value & 3 | 8)).toString(16); });
 type OrderImage = CustomerOrderImageDraft & { uri: string };
+type SavedAddress = Pick<Address, 'id'|'label'|'street'|'city'|'neighborhood'|'contact_phone'|'building'|'landmark'>;
 type ProfileAvatarDraft = { uri: string; mimeType: string; extension: string };
 const orderStatus: Record<string, string> = { requested:'بانتظار تحديد أجرة التوصيل', quoted:'بانتظار سائق متاح', searching:'عم نفتش على سائق', accepted:'قبل السائق الطلب', assigned:'تم تعيين سائق', shopping:'عم نجهز طلبك', awaiting_approval:'عم نجهز طلبك', purchased:'تم الشراء', delivering:'بالطريق لعندك', delivered:'تم التوصيل', settled:'تمت التسوية', disputed:'قيد مراجعة الدعم', cancelled:'ملغي' };
 
@@ -316,21 +319,26 @@ function StaggeredSections({ children, transitionKey, animateSingle = false, ins
   return <>{sections.map((section, index) => <EntranceSection key={`${transitionKey}-${index}`} transitionKey={transitionKey} delay={Math.min(index * 30, 90)}>{section}</EntranceSection>)}</>;
 }
 
-function AddressBook({ userId, onBack, backLabel, onAddressSaved }: { userId: string; onBack: () => void; backLabel: string; onAddressSaved: (address: Address) => void }) {
+function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress = null }: { userId: string; onBack: () => void; backLabel: string; onAddressSaved: (address: Address) => void; initialAddress?: SavedAddress | null }) {
   const { colors: c, styles: s } = useMobileTheme();
   const online = useInternetAvailable();
   const [addresses, setAddresses] = useState<Address[]>([]);
-  const [manualCity, setManualCity] = useState('');
-  const [manualNeighborhood, setManualNeighborhood] = useState('');
-  const [label, setLabel] = useState('');
-  const [landmark, setLandmark] = useState('');
-  const [contactPhone, setContactPhone] = useState('');
+  const [manualCity, setManualCity] = useState(initialAddress?.city ?? '');
+  const [manualNeighborhood, setManualNeighborhood] = useState(initialAddress?.neighborhood ?? '');
+  const [label, setLabel] = useState(initialAddress?.label ?? '');
+  const [landmark, setLandmark] = useState(initialAddress?.landmark ?? '');
+  const [contactPhone, setContactPhone] = useState(initialAddress?.contact_phone ?? '');
   const [editingAddress, setEditingAddress] = useState<Address | null>(null);
   const editingAddressRef = useRef<Address | null>(null);
   const [busy, setBusy] = useState(false);
   const [addressLoadingState, setAddressLoadingState] = useState(true);
-  const addressLoading = online && addressLoadingState;
+  // With the address already known on this device the form opens filled in at once (no skeleton);
+  // saving waits for the full row from the server so no field is overwritten with a blank.
+  const [provisional, setProvisional] = useState(!!initialAddress);
+  const provisionalRef = useRef(!!initialAddress);
+  const addressLoading = online && addressLoadingState && !provisional;
   const [, setMessage] = useToastMessage();
+  const fieldsDirty = useRef(false);
 
   const fillAddress = useCallback((address: Address) => {
     editingAddressRef.current = address;
@@ -338,21 +346,33 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved }: { userId: st
     setManualCity(address.city); setManualNeighborhood(address.neighborhood); setLabel(address.label);
     setLandmark(address.landmark ?? ''); setContactPhone(address.contact_phone);
   }, []);
+  const typed = (setter: (value: string) => void) => (value: string) => { fieldsDirty.current = true; setter(value); };
 
   const refresh = useCallback(async () => {
     if (!supabase || !online) return;
-    const { data: addressRows, error: addressError } = await supabase.from('addresses').select('*').eq('user_id', userId).order('is_default', { ascending: false }).order('updated_at', { ascending: false });
+    const { data: addressRows, error: addressError } = await supabase.from('addresses').select('id,user_id,zone_id,label,governorate,city,neighborhood,street,building,floor,landmark,notes,contact_phone,is_default,latitude,longitude,created_at,updated_at').eq('user_id', userId).order('is_default', { ascending: false }).order('updated_at', { ascending: false }).limit(20);
     setAddressLoadingState(false);
-    if (addressError) { setMessage('ما قدرنا نحمّل عنوانك. أعد فتح الصفحة وجرب مرة ثانية.'); return; }
-    const rows = addressRows ?? [];
+    if (addressError) { setMessage(provisionalRef.current ? 'ما قدرنا نحدّث عنوانك من السيرفر. الحفظ بيرجع يشتغل لما يتحسن الاتصال.' : 'ما قدرنا نحمّل عنوانك. أعد فتح الصفحة وجرب مرة ثانية.'); return; }
+    const rows: Address[] = addressRows ?? [];
     setAddresses(rows);
+    if (provisionalRef.current) {
+      provisionalRef.current = false; setProvisional(false);
+      const full = rows.find((row) => row.id === initialAddress?.id) ?? rows[0];
+      if (full) {
+        // Keep what the person already typed; only the row being edited comes from the server.
+        if (fieldsDirty.current) { editingAddressRef.current = full; setEditingAddress(full); }
+        else fillAddress(full);
+      }
+      return;
+    }
     if (!editingAddressRef.current && rows.length) fillAddress(rows[0]);
-  }, [online, userId, fillAddress, setMessage]);
+  }, [online, userId, fillAddress, setMessage, initialAddress?.id]);
   // Refresh synchronizes this form with Supabase; updates follow the completed request.
   useEffect(() => { void refresh(); }, [refresh]);
 
   const save = async () => {
     if (!supabase || !online) { setMessage('حفظ العنوان يحتاج اتصالاً بالإنترنت.'); return; }
+    if (provisionalRef.current) { setMessage('عم نحمّل عنوانك من السيرفر. جرّب الحفظ بعد لحظة.'); void refresh(); return; }
     const governorateValue = 'ريف دمشق';
     const cityValue = manualCity.trim();
     const neighborhoodValue = manualNeighborhood.trim();
@@ -408,16 +428,16 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved }: { userId: st
   </View>;
 
   return <View style={s.addressPage}>
-    <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:8}}><Text style={[s.pageTitle,{flex:1}]}>{editingAddress ? 'تعديل العنوان' : 'إضافة عنوان التوصيل'}</Text><Pressable onPress={onBack} style={[s.backNavigation,{alignSelf:'auto',marginBottom:0,marginLeft:12}]} accessibilityRole="button" accessibilityLabel={backLabel}><Text style={s.backNavigationText}>رجوع</Text></Pressable></View>
+    <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:8}}><Text style={[s.pageTitle,{flex:1}]}>{editingAddress || provisional ? 'تعديل العنوان' : 'إضافة عنوان التوصيل'}</Text><Pressable onPress={onBack} style={[s.backNavigation,{alignSelf:'auto',marginBottom:0,marginLeft:12}]} accessibilityRole="button" accessibilityLabel={backLabel}><Text style={s.backNavigationText}>رجوع</Text></Pressable></View>
     <Text style={s.pageDescription}>عنوان واحد لكل طلباتك. رقم التواصل إلزامي حتى يقدر السائق يتصل فيك.</Text>
     <View style={s.profileCard}>
       <Text style={s.label}>المحافظة</Text><View style={s.zoneList}><View style={[s.zoneOption,s.zoneSelected]}><Text style={[s.zoneName,s.zoneNameSelected]}>ريف دمشق</Text></View></View>
-      <Text style={s.label}>المدينة أو البلدة</Text><TextInput value={manualCity} onChangeText={setManualCity} maxLength={100} placeholder="مثلاً: دمشق، كناكر، جرمانا" placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="المدينة أو البلدة"/>
-      <Text style={s.label}>الحارة</Text><TextInput value={manualNeighborhood} onChangeText={setManualNeighborhood} maxLength={100} placeholder="مثلاً: الحارة الغربية" placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="الحارة"/>
-      <Text style={s.label}>اسم العنوان</Text><TextInput value={label} onChangeText={setLabel} maxLength={60} placeholder="بيت أبو مالك الجاهوش، الشغل..." placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="اسم العنوان"/>
-      <Text style={s.label}>مكان معروف قريب <Text style={s.optional}>اختياري</Text></Text><TextInput value={landmark} onChangeText={setLandmark} maxLength={160} placeholder="مقابل الجامع، جنب الصيدلية..." placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="مكان معروف قريب"/>
-      <Text style={s.label}>رقم اتصال أو واتساب <Text style={{ color: c.danger, fontSize: 12 }}>إلزامي</Text></Text><TextInput value={contactPhone} onChangeText={setContactPhone} maxLength={24} keyboardType="phone-pad" placeholder="09xx xxx xxx" placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'ltr'}]} accessibilityLabel="رقم اتصال أو واتساب"/>
-      <Pressable disabled={busy || addressLoading} onPress={() => void save()} style={[s.saveAddress,(busy || addressLoading)&&s.disabled]} accessibilityRole="button"><Text style={s.saveAddressText}>{addressLoading?'عم نحمّل عنوانك…':busy?'عم نحفظ…':editingAddress?'حفظ التعديلات':'حفظ العنوان'}</Text></Pressable>
+      <Text style={s.label}>المدينة أو البلدة</Text><TextInput value={manualCity} onChangeText={typed(setManualCity)} maxLength={100} placeholder="مثلاً: دمشق، كناكر، جرمانا" placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="المدينة أو البلدة"/>
+      <Text style={s.label}>الحارة</Text><TextInput value={manualNeighborhood} onChangeText={typed(setManualNeighborhood)} maxLength={100} placeholder="مثلاً: الحارة الغربية" placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="الحارة"/>
+      <Text style={s.label}>اسم العنوان</Text><TextInput value={label} onChangeText={typed(setLabel)} maxLength={60} placeholder="بيت أبو مالك الجاهوش، الشغل..." placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="اسم العنوان"/>
+      <Text style={s.label}>مكان معروف قريب <Text style={s.optional}>اختياري</Text></Text><TextInput value={landmark} onChangeText={typed(setLandmark)} maxLength={160} placeholder="مقابل الجامع، جنب الصيدلية..." placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="مكان معروف قريب"/>
+      <Text style={s.label}>رقم اتصال أو واتساب <Text style={{ color: c.danger, fontSize: 12 }}>إلزامي</Text></Text><TextInput value={contactPhone} onChangeText={typed(setContactPhone)} maxLength={24} keyboardType="phone-pad" placeholder="09xx xxx xxx" placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'ltr'}]} accessibilityLabel="رقم اتصال أو واتساب"/>
+      <Pressable disabled={busy || addressLoading} onPress={() => void save()} style={[s.saveAddress,(busy || addressLoading)&&s.disabled]} accessibilityRole="button"><Text style={s.saveAddressText}>{addressLoading?'عم نحمّل عنوانك…':busy?'عم نحفظ…':editingAddress || provisional?'حفظ التعديلات':'حفظ العنوان'}</Text></Pressable>
     </View>
   </View>;
 }
@@ -522,10 +542,11 @@ function NotificationInbox({ userId, refreshKey = 0, onOpenOrder, standalone = f
         if(lastResponse)handleResponse(lastResponse)
         subscription=Notifications.addNotificationResponseReceivedListener(handleResponse)
       }).catch(()=>undefined)
-    void hasRegisteredPushToken(userId).then(registered=>{
-      if(registered&&Platform.OS!=='web')void enablePushNotifications(userId,false)
-    })
-    return()=>subscription?.remove()
+    // Refresh the push token quietly a little after start-up, and at most once a day.
+    const pushTimer=setTimeout(()=>{void hasRegisteredPushToken(userId).then(registered=>{
+      if(registered&&Platform.OS!=='web')void refreshPushRegistrationIfDue(userId)
+    })},10000)
+    return()=>{clearTimeout(pushTimer);subscription?.remove()}
   },[userId])
   const networkResolved=typeof network.isConnected==='boolean';
   const loading=loadingState&&(online||!networkResolved);
@@ -537,7 +558,7 @@ function NotificationInbox({ userId, refreshKey = 0, onOpenOrder, standalone = f
       supabase.from('notifications').select('id',{count:'exact',head:true}).is('read_at',null),
     ])
     if(error)setMessage('ما قدرنا نحمّل التنبيهات.')
-    else {setItems(data??[]);setHasMore((data??[]).length===pageSize);setMessage('');void AsyncStorage.setItem(`labbayk-notifications-${userId}-${standalone?'page':'card'}`,JSON.stringify({items:data??[],unread:countError?null:unread??0})).catch(()=>{})}
+    else {setItems(data??[]);setHasMore((data??[]).length===pageSize);setMessage('');void AsyncStorage.setItem(`labbayk-notifications-${userId}`,JSON.stringify({items:data??[],unread:countError?null:unread??0})).catch(()=>{})}
     if(!countError)setUnreadCount(unread??0)
     setLoadingState(false)
   },[online,setMessage,standalone,userId]);
@@ -558,7 +579,7 @@ function NotificationInbox({ userId, refreshKey = 0, onOpenOrder, standalone = f
   // Show the last known list instantly, then refresh quietly in the background.
   useEffect(() => {
     let active = true;
-    void AsyncStorage.getItem(`labbayk-notifications-${userId}-${standalone?'page':'card'}`).then((raw) => {
+    void AsyncStorage.getItem(`labbayk-notifications-${userId}`).then((raw) => {
       if (!active || !raw) return;
       try {
         const cached = JSON.parse(raw) as { items?: Notification[]; unread?: number | null };
@@ -2041,17 +2062,27 @@ function CollapsibleOrderText({ body }: { body: string }) {
     </View> : null}
   </View>;
 }
-function CustomerDriverRow({ orderId, status }: { orderId: string; status: string }) {
+function CustomerDriverRow({ orderId, status, userId }: { orderId: string; status: string; userId: string }) {
   const { colors: c } = useMobileTheme();
   const online = useInternetAvailable();
   const [contact, setContact] = useState<{ display_name: string; phone: string | null } | null>(() => driverContactCache.get(orderId) ?? null);
   const [settled, setSettled] = useState(() => driverContactCache.has(orderId));
+  // Also kept on the device (per account, cleared at sign-out) so the driver can be called with no connection.
+  useEffect(() => {
+    if (driverContactCache.has(orderId)) return;
+    let active = true;
+    void readPersisted<{ display_name: string; phone: string | null }>(cacheKey(userId, `driver-contact:${orderId}`), 14 * 24 * 60 * 60 * 1000).then((saved) => {
+      if (!active || !saved || driverContactCache.has(orderId)) return;
+      driverContactCache.set(orderId, saved.value); setContact(saved.value); setSettled(true);
+    });
+    return () => { active = false; };
+  }, [orderId, userId]);
   useEffect(() => {
     if (!supabase || !online || driverContactCache.has(orderId)) return;
     let active = true;
-    void supabase.rpc('get_order_driver_contact', { p_order_id: orderId }).then(({ data, error }) => { if (!error && data?.[0]) { driverContactCache.set(orderId, data[0]); if (active) setContact(data[0]); } if (active) setSettled(true); });
+    void supabase.rpc('get_order_driver_contact', { p_order_id: orderId }).then(({ data, error }) => { if (!error && data?.[0]) { driverContactCache.set(orderId, data[0]); writePersisted(cacheKey(userId, `driver-contact:${orderId}`), data[0]); if (active) setContact(data[0]); } if (active) setSettled(true); });
     return () => { active = false; };
-  }, [online, orderId]);
+  }, [online, orderId, userId]);
   // Keep the row's space while the driver's details load so the card does not jump.
   if (!contact && !settled && online) return <SkeletonBlock width="100%" height={58} style={{ borderRadius: 16, alignSelf: 'stretch' }} />;
   if (!contact) return null;
@@ -3620,13 +3651,15 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [addressSummary, setAddressSummary] = useState('ما تحدد لسه');
   const [addressId, setAddressId] = useState('');
   const addressIdRef = useRef('');
-  const [selectedAddress, setSelectedAddress] = useState<Pick<Address, 'id'|'label'|'street'|'city'|'neighborhood'|'contact_phone'|'building'|'landmark'> | null>(null);
+  const [selectedAddress, setSelectedAddress] = useState<SavedAddress | null>(null);
+  const [addressKnown, setAddressKnown] = useState(false);
   const [profileName, setProfileName] = useState('');
   const [profileNameDraft, setProfileNameDraft] = useState('');
   const [profileAvatarPath, setProfileAvatarPath] = useState<string | null>(null);
   const [profileAvatarUrl, setProfileAvatarUrl] = useState<string | null>(null);
   const [profileAvatarDraft, setProfileAvatarDraft] = useState<ProfileAvatarDraft | null>(null);
   const [profileBusy, setProfileBusy] = useState(false);
+  const [avatarPreparing, setAvatarPreparing] = useState(false);
   const [, setProfileMessage] = useToastMessage();
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   // What the partner store says about each order that was placed with one (a separate query: older databases lack the columns).
@@ -3642,6 +3675,12 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [, setRequestMessage] = useToastMessage();
   const [orderImages, setOrderImages] = useState<OrderImage[]>([]);
   const [pendingOrderId, setPendingOrderId] = useState('');
+  // Set when a send went out but no answer came back (weak connection): the order may already exist,
+  // so the form stays exactly as sent and the next tap repeats the same request (the server returns
+  // the existing order instead of creating a second one).
+  const [awaitingConfirm, setAwaitingConfirm] = useState(false);
+  const [uploadStep, setUploadStep] = useState<{ index: number; total: number } | null>(null);
+  const [preparingPhotos, setPreparingPhotos] = useState(false);
   const [draftLoadedFor, setDraftLoadedFor] = useState('');
   const draftReady = draftLoadedFor === userId;
   const [draftSaveError, setDraftSaveError] = useState(false);
@@ -3654,6 +3693,29 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const openStoreObj = storesData.stores?.find((store) => store.id === openStoreId) ?? null;
   const linesForOpenStore: StoreLine[] = storeCart.storeId === openStoreId ? storeCart.lines : [];
   const lineSeq = useRef(0);
+  // The basket survives closing the app (or the system killing it on a low-memory phone) for two days.
+  const cartRestored = useRef(false);
+  useEffect(() => {
+    let active = true;
+    cartRestored.current = false;
+    void readPersisted<{ storeId: string | null; lines: StoreLine[] }>(cacheKey(userId, 'store-cart'), 2 * 24 * 60 * 60 * 1000).then((saved) => {
+      if (!active) return;
+      const value = saved?.value;
+      if (value && typeof value.storeId === 'string' && Array.isArray(value.lines) && value.lines.length) {
+        const lines = value.lines.filter((line) => line && typeof line.id === 'string' && typeof line.qty === 'number' && typeof line.value === 'number');
+        // New lines must not reuse a restored line's id.
+        lineSeq.current = Math.max(lineSeq.current, ...lines.map((line) => Number(/(\d+)$/.exec(line.id)?.[1] ?? 0)));
+        if (lines.length) setStoreCart((current) => current.lines.length ? current : { storeId: value.storeId, lines });
+      }
+      cartRestored.current = true;
+    });
+    return () => { active = false; };
+  }, [userId]);
+  useEffect(() => {
+    if (!cartRestored.current) return;
+    const timer = setTimeout(() => writePersisted(cacheKey(userId, 'store-cart'), storeCart), 600);
+    return () => clearTimeout(timer);
+  }, [storeCart, userId]);
   // Set when the basket sends the person back to the order form, so the page lands on the send button.
   const scrollToSendRef = useRef(false);
   const updateStoreLines = (store: Store, update: (base: StoreLine[]) => StoreLine[] | null) => {
@@ -3729,7 +3791,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   useEffect(() => {
     let active = true;
     draftDirty.current = false;
-    void loadCustomerOrderDraft(userId).then((draft) => {
+    void Promise.all([loadCustomerOrderDraft(userId), readPersisted<SavedAddress | null>(cacheKey(userId, 'customer-address'), 60 * 24 * 60 * 60 * 1000)]).then(([draft, savedAddress]) => {
       if (!active) return;
       if (draft && !draftDirty.current) {
         setRequest(draft.request);
@@ -3740,6 +3802,12 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         setPendingOrderId(draft.pendingOrderId ?? '');
         setOrderImages((draft.images ?? []).map((image) => ({ ...image, uri: '' })));
         setStoreOrder(draft.storeOrder ?? null);
+      }
+      // The last delivery address shows at once; the server copy replaces it when it answers.
+      const known = savedAddress?.value;
+      if (known && (!addressIdRef.current || addressIdRef.current === known.id)) {
+        addressIdRef.current = known.id; setAddressId(known.id); setSelectedAddress(known);
+        setAddressSummary(`${known.label} · ${known.neighborhood}`); setAddressKnown(true);
       }
       setDraftLoadedFor(userId);
     });
@@ -3762,7 +3830,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (!draftReady || tab !== 'home' || !supabase || !online) return;
     if (!addressesDirty.current && Date.now() - addressesFetchedAt.current < 60 * 1000) return;
     let active = true;
-    void supabase.from('addresses').select('id,label,city,neighborhood,is_default,street,contact_phone,building,landmark').eq('user_id', userId).order('is_default', { ascending: false }).order('updated_at', { ascending: false })
+    void supabase.from('addresses').select('id,label,city,neighborhood,is_default,street,contact_phone,building,landmark').eq('user_id', userId).order('is_default', { ascending: false }).order('updated_at', { ascending: false }).limit(20)
       .then(({ data, error }) => {
         if (!active) return;
         setAddressesDone(true);
@@ -3774,7 +3842,9 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         const nextAddressId = address?.id ?? '';
         if (currentAddressId && currentAddressId !== nextAddressId) requestKey.current = newRequestKey();
         if (currentAddressId !== nextAddressId) { addressIdRef.current = nextAddressId; setAddressId(nextAddressId); }
-        setSelectedAddress((current) => current?.id === address?.id ? current : address ?? null);
+        const nextSelected = address ? { id: address.id, label: address.label, street: address.street, city: address.city, neighborhood: address.neighborhood, contact_phone: address.contact_phone, building: address.building, landmark: address.landmark } : null;
+        setSelectedAddress(nextSelected);
+        writePersisted(cacheKey(userId, 'customer-address'), nextSelected);
         const nextSummary = address ? `${address.label} · ${address.neighborhood}` : 'ما تحدد لسه';
         setAddressSummary((current) => current === nextSummary ? current : nextSummary);
       });
@@ -3783,10 +3853,20 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   useEffect(() => {
     if (!supabase) return;
     let active = true;
-    void supabase.from('profiles').select('display_name,avatar_path').eq('id', userId).maybeSingle().then(async ({ data }) => {
-      if (!active) return;
+    let serverAnswered = false;
+    // Name and photo from the last visit first, so the header is not blank on a slow connection.
+    void readPersisted<{ name: string; avatarPath: string | null }>(cacheKey(userId, 'customer-profile'), 60 * 24 * 60 * 60 * 1000).then(async (saved) => {
+      if (!active || serverAnswered || !saved) return;
+      setProfileName(saved.value.name); setProfileNameDraft((current) => current || saved.value.name); setProfileAvatarPath(saved.value.avatarPath);
+      if (saved.value.avatarPath) { const url = await signedImageUrl('profile-avatars', saved.value.avatarPath); if (active && !serverAnswered && url) setProfileAvatarUrl(url); }
+    });
+    void supabase.from('profiles').select('display_name,avatar_path').eq('id', userId).maybeSingle().then(async ({ data, error }) => {
+      // A failed read keeps what is on screen instead of blanking the name and photo.
+      if (!active || error) return;
+      serverAnswered = true;
       const name = data?.display_name ?? '';
       const avatarPath = data?.avatar_path ?? null;
+      writePersisted(cacheKey(userId, 'customer-profile'), { name, avatarPath });
       setProfileName(name); setProfileNameDraft(name); setProfileAvatarPath(avatarPath);
       if (!avatarPath) { setProfileAvatarUrl(null); return; }
       const signedAvatar = await signedImageUrl('profile-avatars', avatarPath);
@@ -3800,7 +3880,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (result.canceled || !result.assets[0]) return;
     const picked = result.assets[0];
     // A profile photo is shown at most ~120 px wide: 512 px keeps it sharp at a fraction of the size.
-    const shrunk = await shrinkPhoto(picked, 512, 0.8);
+    setAvatarPreparing(true);
+    const shrunk = await shrinkPhoto(picked, 512, 0.8).finally(() => setAvatarPreparing(false));
     const asset = shrunk ? { ...picked, uri: shrunk.uri, mimeType: shrunk.mimeType, fileSize: undefined } : picked;
     if (asset.fileSize && asset.fileSize > 5 * 1024 * 1024) { setProfileMessage('حجم الصورة أكبر من 5 ميغابايت. اختار صورة أصغر.'); return; }
     const mimeType = asset.mimeType?.toLowerCase() ?? 'image/jpeg';
@@ -3833,6 +3914,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     const previousAvatarPath = profileAvatarPath;
     const localAvatarUri = profileAvatarDraft?.uri ?? null;
     setProfileName(data.display_name); setProfileNameDraft(data.display_name); setProfileAvatarPath(data.avatar_path); setProfileAvatarDraft(null);
+    writePersisted(cacheKey(userId, 'customer-profile'), { name: data.display_name, avatarPath: data.avatar_path });
     // Saved: return at once showing the photo already on the device; signing its link and deleting
     // the old file continue in the background instead of holding the screen.
     if (uploadedAvatarPath && localAvatarUri) setProfileAvatarUrl(localAvatarUri);
@@ -3849,22 +3931,44 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     void saveCustomerOrdersSnapshot(userId, rows).then((snapshot) => { if (snapshot) setOrdersSyncedAt(snapshot.syncedAt); }).catch(() => {});
   }, [userId]);
   const lastFlagCheck = useRef(0);
-  const fetchCustomerOrders = useCallback(async () => {
+  const loyaltyFetchedAt = useRef(0);
+  // Last known points and offer switch, so the profile and the order form show them at once and offline.
+  useEffect(() => {
+    let active = true;
+    void Promise.all([readPersisted<{ balance: number; lifetime: number }>(cacheKey(userId, 'customer-loyalty'), 30 * 24 * 60 * 60 * 1000), readPersisted<boolean>(cacheKey(userId, 'customer-offer'), 30 * 24 * 60 * 60 * 1000)]).then(([loyalty, offer]) => {
+      if (!active) return;
+      if (loyalty && loyaltyFetchedAt.current === 0) { setLoyaltyBalance(loyalty.value.balance); setLifetimePointsEarned(loyalty.value.lifetime); }
+      if (offer && loyaltyFetchedAt.current === 0) { setOfferEnabled(offer.value); }
+    });
+    return () => { active = false; };
+  }, [userId]);
+  const fetchCustomerOrders = useCallback(async (forceLoyalty = false) => {
     if (!supabase || !online) return null;
     // A customer with an order that has waited 15+ minutes also triggers the server-side check (fallback when
     // pg_cron isn't available); at most once a minute.
-    const { data, error } = await supabase.from('orders').select('id,is_urgent,status,accepted_at,request_text,delivery_fee_minor,delivery_quote_set_at,delivery_quote_approved_at,purchase_amount_minor,purchase_approved_at,created_at,driver_id,delivered_at,delivery_proof_path,loyalty_points_redeemed,loyalty_discount_minor').order('created_at', { ascending: false }).limit(30);
-    const loyalty = await supabase.from('customer_loyalty_accounts').select('points_balance,lifetime_points_earned').eq('customer_id',userId).maybeSingle();
-    if (!loyalty.error) { if (loyalty.data) { setLoyaltyBalance(loyalty.data.points_balance); setLifetimePointsEarned(loyalty.data.lifetime_points_earned); } setLoyaltyLoaded(true); }
-    const offer = await supabase.from('app_offers').select('loyalty_enabled').eq('id',1).maybeSingle();
-    if (!offer.error && offer.data) { setOfferEnabled(offer.data.loyalty_enabled); setOfferLoaded(true); }
+    // Orders, points and the offer switch go out together (one round trip instead of three in a row).
+    // Points and the offer switch change rarely: re-read at most every 5 minutes, or when asked (force).
+    const wantLoyalty = forceLoyalty || Date.now() - loyaltyFetchedAt.current > 5 * 60 * 1000;
+    const [{ data, error }, loyalty, offer] = await Promise.all([
+      supabase.from('orders').select('id,is_urgent,status,accepted_at,request_text,delivery_fee_minor,delivery_quote_set_at,delivery_quote_approved_at,purchase_amount_minor,purchase_approved_at,created_at,driver_id,delivered_at,delivery_proof_path,loyalty_points_redeemed,loyalty_discount_minor').order('created_at', { ascending: false }).limit(30),
+      wantLoyalty ? supabase.from('customer_loyalty_accounts').select('points_balance,lifetime_points_earned').eq('customer_id',userId).maybeSingle() : Promise.resolve(null),
+      wantLoyalty ? supabase.from('app_offers').select('loyalty_enabled').eq('id',1).maybeSingle() : Promise.resolve(null),
+    ]);
+    if (loyalty && offer && !loyalty.error && !offer.error) loyaltyFetchedAt.current = Date.now();
+    if (loyalty && !loyalty.error) {
+      const balance = loyalty.data?.points_balance ?? 0; const lifetime = loyalty.data?.lifetime_points_earned ?? 0;
+      if (loyalty.data) { setLoyaltyBalance(balance); setLifetimePointsEarned(lifetime); }
+      setLoyaltyLoaded(true);
+      writePersisted(cacheKey(userId, 'customer-loyalty'), { balance, lifetime });
+    }
+    if (offer && !offer.error && offer.data) { setOfferEnabled(offer.data.loyalty_enabled); setOfferLoaded(true); writePersisted(cacheKey(userId, 'customer-offer'), offer.data.loyalty_enabled); }
     if (error) return null;
     const rows = data ?? [];
     void (async () => {
       const base = () => supabase!.from('orders');
       let result: { data: { id: string; store_id: string | null; store_status: string | null; store_prep_minutes: number | null; store_price_minor?: number | null; store_reject_reason?: string | null }[] | null; error: unknown } = await base().select('id,store_id,store_status,store_prep_minutes,store_price_minor,store_reject_reason').not('store_id', 'is', null).order('created_at', { ascending: false }).limit(30);
       // Before the follow-up migration is applied the newer columns are missing: ask for the older ones.
-      if (result.error) result = await base().select('id,store_id,store_status,store_prep_minutes').not('store_id', 'is', null).order('created_at', { ascending: false }).limit(30);
+      if (result.error && isSchemaError(result.error as { code?: string; message?: string })) result = await base().select('id,store_id,store_status,store_prep_minutes').not('store_id', 'is', null).order('created_at', { ascending: false }).limit(30);
       if (result.error || !result.data) return;
       setStoreInfo(Object.fromEntries(result.data.map((row) => [row.id, { storeId: row.store_id ?? '', status: row.store_status, prep: row.store_prep_minutes, price: row.store_price_minor ?? null, reason: row.store_reject_reason ?? null }])));
     })();
@@ -3873,6 +3977,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     return rows;
   }, [online, userId]);
   const ordersFetchedAt = useRef(0);
+  const hasLiveOrderRef = useRef(false);
   const refreshOrdersRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     let active = true;
@@ -3880,7 +3985,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     let hasServerOrders = false;
     let cached: CustomerOrderSnapshot | null = null;
     const applyCached = (snapshot: CustomerOrderSnapshot) => {
-      setOrders(snapshot.orders.map((order) => ({ ...order, request_text: '' })));
+      setOrders(snapshot.orders.map((order) => ({ ...order, request_text: order.request_text ?? '' })));
       setOrdersSyncedAt(snapshot.syncedAt);
       ordersLoaded.current = true;
       setOrdersLoading(false);
@@ -3890,10 +3995,10 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       if (!active) return;
       cached = snapshot;
       if (!snapshot) { if (!online) { setOrdersAreStale(true); ordersLoaded.current = true; setOrdersLoading(false); } return; }
-      // Online: wait for the server answer instead of painting the cached list first, which made
-      // the page flash twice (cached rows with empty titles, then the real ones).
-      if (hasServerOrders || online) return;
-      setOrdersAreStale(true);
+      if (hasServerOrders) return;
+      // Online: show the saved list (with its text) at once and replace it when the server answers,
+      // instead of a skeleton for as long as a slow connection takes. Offline it is marked as old.
+      if (!online) setOrdersAreStale(true);
       applyCached(snapshot);
     });
     const refresh = async () => {
@@ -3909,18 +4014,33 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       refreshTimer = setTimeout(() => { refreshTimer = null; void refresh(); }, 400);
     };
     refreshOrdersRef.current = scheduleRefresh;
+    // Orders are not in the realtime publication (only order_events are), so the customer's own
+    // notification inserts are what actually announce a status change; the orders listener is kept
+    // for databases that still publish the table.
+    let dropped = false;
     const channel = supabase.channel(`customer-orders-${userId}`)
-      // Only this customer's orders (every order event in the system used to trigger a reload).
       .on('postgres_changes', { event: '*', schema: 'public', table: 'orders', filter: `customer_id=eq.${userId}` }, scheduleRefresh)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `recipient_id=eq.${userId}` }, scheduleRefresh)
-      .subscribe();
-    const appStateSubscription = AppState.addEventListener('change', (state) => { if (state === 'active') scheduleRefresh(); });
-    return () => { active = false; refreshOrdersRef.current = null; appStateSubscription.remove(); if (refreshTimer) clearTimeout(refreshTimer); void supabase?.removeChannel(channel); };
+      .subscribe((status) => {
+        // Events sent while the connection was down are lost: re-read once it is back.
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') dropped = true;
+        else if (status === 'SUBSCRIBED' && dropped) { dropped = false; scheduleRefresh(); }
+      });
+    // Back in the app: re-read only when the list is older than 30 seconds.
+    const appStateSubscription = AppState.addEventListener('change', (state) => { if (state === 'active' && Date.now() - ordersFetchedAt.current > 30 * 1000) scheduleRefresh(); });
+    // A safety net while an order is on its way: a missed realtime event is caught within 90 seconds.
+    const livePoll = setInterval(() => {
+      if (AppState.currentState !== 'active' || !hasLiveOrderRef.current) return;
+      if (Date.now() - ordersFetchedAt.current > 85 * 1000) scheduleRefresh();
+    }, 90 * 1000);
+    return () => { active = false; refreshOrdersRef.current = null; clearInterval(livePoll); appStateSubscription.remove(); if (refreshTimer) clearTimeout(refreshTimer); void supabase?.removeChannel(channel); };
   }, [online, userId, fetchCustomerOrders, applyCustomerOrders]);
   // Changing tabs no longer reloads orders and re-opens the realtime connection; realtime keeps
   // the list current, and a tab switch only refreshes data older than 30 s.
   useEffect(() => { if ((tab === 'home' || tab === 'orders') && ordersFetchedAt.current && Date.now() - ordersFetchedAt.current > 30 * 1000) refreshOrdersRef.current?.(); }, [tab]);
   const activeCustomerOrders = orders.filter((order) => customerGroup(order.status) === 'live');
+  const hasLiveOrder = activeCustomerOrders.length > 0;
+  useEffect(() => { hasLiveOrderRef.current = hasLiveOrder; }, [hasLiveOrder]);
   const completedCustomerOrders = orders.filter((order) => customerGroup(order.status) === 'done').length;
   // One accepted order: the home screen shows the delivery countdown. Several orders (or none accepted yet): the plain banner.
   const countdownOrder = activeCustomerOrders.length === 1 && hasCountdown(activeCustomerOrders[0].status, activeCustomerOrders[0].accepted_at) ? activeCustomerOrders[0] : null;
@@ -3948,9 +4068,22 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       if (error || !data) {
         setSending(false);
         const reason = error?.message ?? '';
+        if (error && isNetworkError(error)) {
+          setAwaitingConfirm(true);
+          setRequestMessage('الاتصال ضعيف وما وصلنا رد. اضغط «أعد الإرسال»؛ إذا كان طلبك وصل ما رح يتكرر.');
+          return;
+        }
+        setAwaitingConfirm(false);
+        if (reason.includes('Idempotency key reused')) {
+          // A previous send with this key did create an order (its answer was lost), then the text changed.
+          attemptedKey.current = null; requestKey.current = newRequestKey();
+          refreshOrdersRef.current?.();
+          setRequestMessage('طلبك السابق وصلنا فعلاً قبل ما يرجع الرد. شوفه بـ«طلباتي» قبل ما ترسل مرة ثانية.');
+          return;
+        }
         const loyaltyRejected = reason.includes('loyalty offer is not active') || reason.includes('Not enough loyalty points');
         // These two are raised before anything is saved, so a fresh attempt with another tier is safe.
-        if (loyaltyRejected) { attemptedKey.current = null; setLoyaltyPointsSelected(0); void fetchCustomerOrders(); }
+        if (loyaltyRejected) { attemptedKey.current = null; setLoyaltyPointsSelected(0); void fetchCustomerOrders(true); }
         const storeRejected = reason.includes('Store is not accepting orders') || reason.includes('Store is closed') || reason.includes('Store is not available');
         if (storeRejected) { attemptedKey.current = null; void storesData.refresh(true); }
         setRequestMessage(reason.includes('Store is not accepting orders') ? 'المحل وقّف استقبال الطلبات مؤقتاً. جرّب بعد شوي أو اطلب من محل غيره.'
@@ -3964,6 +4097,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         return;
       }
       orderId = data;
+      setAwaitingConfirm(false);
       setPendingOrderId(orderId);
       await saveCustomerOrderDraft(userId, { storeOrder: storeOrder ?? undefined, schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: orderId, images: orderImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
     }
@@ -3979,8 +4113,12 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       }
       existingImageNames = new Set((files ?? []).map((file) => file.name));
     }
+    const toUpload = orderImages.filter((image) => !image.uploaded).length;
+    let uploadIndex = 0;
     for (const image of orderImages) {
       if (image.uploaded) continue;
+      uploadIndex += 1;
+      setUploadStep({ index: uploadIndex, total: toUpload });
       try {
         const imageName = `${image.id}.${image.extension}`;
         if (existingImageNames.has(imageName)) {
@@ -3991,7 +4129,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           continue;
         }
         const body = await fetch(image.uri).then((response) => response.arrayBuffer());
-        if (body.byteLength > 5 * 1024 * 1024) { setSending(false); setRequestMessage('حجم الصورة أكبر من 5 ميغابايت. استبدلها بصورة أصغر قبل المتابعة.'); return; }
+        if (body.byteLength > 5 * 1024 * 1024) { setSending(false); setUploadStep(null); setRequestMessage('حجم الصورة أكبر من 5 ميغابايت. استبدلها بصورة أصغر قبل المتابعة.'); return; }
         const { error } = await supabase.storage.from('order-images').upload(`${orderId}/${imageName}`, body, { contentType: image.mimeType, cacheControl: '3600', upsert: false });
         if (error) throw error;
         existingImageNames.add(imageName);
@@ -4000,26 +4138,28 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         setOrderImages(updatedImages);
         await saveCustomerOrderDraft(userId, { storeOrder: storeOrder ?? undefined, schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: orderId, images: updatedImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
       } catch {
-        setSending(false);
+        setSending(false); setUploadStep(null);
         setRequestMessage('وصل طلبك، بس ما قدرنا نرفع كل الصور. اضغط إرسال الطلب مرة ثانية لنكمل الرفع بدون إنشاء طلب جديد.');
         return;
       }
     }
-    setSending(false);
+    setSending(false); setUploadStep(null);
     await clearCustomerOrderDraft(userId);
     forgetOrderImages('order-images', orderId);
     refreshOrdersRef.current?.();
     requestKey.current = newRequestKey(); setRequest(''); setLoyaltyPointsSelected(0); setStoreOrder(null); setOrderImages([]); setPendingOrderId(''); setRequestMessage('وصلنا طلبك! الإدارة رح تحدد أجرة التوصيل وتتابع إسناده لسائق.'); navigate('orders');
   };
   const pickOrderImages = async () => {
-    if (sending) return;
+    if (sending || preparingPhotos || awaitingConfirm) return;
     const result = await launchPhotoPicker({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 3 - orderImages.length, quality: 0.65, exif: false });
     if (!result) return;
     if (result.canceled) return;
+    // ~1280 px is plenty to read a label or a shelf, and about a third lighter to send than 1600 px.
+    setPreparingPhotos(true);
     const assets = await Promise.all(result.assets.map(async (picked) => {
-      const shrunk = await shrinkPhoto(picked, 1600, 0.7);
+      const shrunk = await shrinkPhoto(picked, 1280, 0.6);
       return shrunk ? { ...picked, uri: shrunk.uri, mimeType: shrunk.mimeType, fileSize: undefined } : picked;
-    }));
+    })).finally(() => setPreparingPhotos(false));
     const accepted = assets.flatMap((asset) => {
       const mimeType = asset.mimeType?.toLowerCase() ?? 'image/jpeg';
       const extension = ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif' } as Record<string, string>)[mimeType];
@@ -4034,12 +4174,24 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     setRequestMessage('انحذفت الصورة من الطلب.');
   };
   const [cancelTarget, setCancelTarget] = useState<{ id: string; label: string } | null>(null);
+  const [cancelError, setCancelError] = useState('');
   const cancelOrder = async (orderId: string, reason: string) => {
     if (!supabase) return;
-    setOrderActionBusy(orderId); setOrderActionMessage('');
+    setOrderActionBusy(orderId); setOrderActionMessage(''); setCancelError('');
     const { error } = await supabase.rpc('cancel_customer_order', { p_order_id: orderId, p_reason: reason });
-    setOrderActionBusy(''); setCancelTarget(null);
-    if (error) { setOrderActionMessage('ما قدرنا نلغي الطلب بهالمرحلة. تواصل مع الدعم إذا بلش الشراء.'); return; }
+    setOrderActionBusy('');
+    if (error && isNetworkError(error)) {
+      // No answer: keep the sheet open with the reason so one more tap retries.
+      setCancelError('الاتصال ضعيف وما وصلنا رد. اضغط تأكيد الإلغاء مرة ثانية؛ السبب اللي كتبته محفوظ.');
+      return;
+    }
+    setCancelTarget(null);
+    if (error) {
+      setOrderActionMessage('ما قدرنا نلغي الطلب بهالمرحلة. تواصل مع الدعم إذا بلش الشراء.');
+      // A retry after a lost answer can land here although the first try worked: show the real state.
+      void fetchCustomerOrders().then((rows) => { if (rows) applyCustomerOrders(rows); });
+      return;
+    }
     // Mark it cancelled right away; the list is re-read in the background.
     setOrders((current) => current.map((order) => order.id === orderId ? { ...order, status: 'cancelled' } : order));
     setOrderActionMessage(orders.find((order) => order.id === orderId)?.loyalty_points_redeemed ? 'انلغى الطلب قبل إتمام الشراء، ورجعت نقاطك.' : 'انلغى الطلب قبل إتمام الشراء.');
@@ -4084,14 +4236,14 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const filteredOrders = displayedOrders.filter((order) => orderFilter === 'all' || customerGroup(order.status) === orderFilter);
   // The home page opens only once its first data (draft, delivery address, orders) is in, so it paints
   // once instead of loading in pieces. It never returns to the skeleton after that.
-  const homeReady = !homeSettled && ((draftReady && (addressesDone || !online) && !ordersLoading) || homeTimedOut);
+  const homeReady = !homeSettled && ((draftReady && (addressesDone || addressKnown || !online) && !ordersLoading) || homeTimedOut);
   if (homeReady) setHomeSettled(true);
   return <SafeAreaView style={s.safe}>
     <View accessibilityRole="main" style={{flex:1}}>
       <View style={s.header}><View style={s.brand}><View style={s.brandMark}><Image source={require('../../assets/images/labbayk-delivery-logo.png')} style={s.brandLogo} contentFit="contain" accessibilityLabel="شعار لَبّيك"/></View><View><Text style={s.brandName}>لَبّيك</Text><Text style={s.brandTag}>اطلب، والباقي علينا.</Text></View></View><View style={s.headerActions}><Pressable onPress={() => navigate('notifications')} accessibilityRole="button" accessibilityLabel={notificationCount > 0 ? `التنبيهات، ${notificationCount} غير مقروء` : 'التنبيهات'} style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center', marginLeft: 6 }}><SymbolView name={{ ios: notificationCount > 0 ? 'bell.badge.fill' : 'bell.fill', android: notificationCount > 0 ? 'notifications_active' : 'notifications', web: notificationCount > 0 ? 'notifications_active' : 'notifications' }} tintColor={notificationCount > 0 ? c.primary : c.text} size={21} />{notificationCount > 0 ? <View style={[s.navigationNotificationBadge, { top: -4, right: undefined, left: -4, backgroundColor: '#FF4D4D', borderColor: c.background }]}><Text style={[s.navigationNotificationBadgeText, { color: '#FFFFFF' }]}>{notificationCount > 99 ? '99+' : notificationCount}</Text></View> : null}</Pressable><Pressable onPress={() => navigate('profile')} style={s.accountAvatar} accessibilityRole="button" accessibilityLabel="فتح حسابي">{profileAvatarUrl ? <Image source={avatarSource(profileAvatarUrl, profileAvatarPath)} cachePolicy="memory-disk" style={s.avatarImage} contentFit="cover" accessibilityLabel="صورة الحساب"/> : <Text style={s.accountAvatarText}>{accountInitial}</Text>}</Pressable></View></View>
       <KeyboardScroll ref={bodyScrollRef} style={s.bodyScroll} contentContainerStyle={s.content} refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={() => void pullRefresh()} tintColor={c.primary} colors={[c.primary]} progressBackgroundColor={c.surface} />}>
       <StaggeredSections instant transitionKey={`${tab}-${tab === 'orders' && ordersLoading ? 'loading' : 'ready'}`}>
-      {tab === 'stores' ? <EntranceSection transitionKey={tab}><StoresFlow stores={storesData.stores} loading={storesData.loading} failed={storesData.failed} online={online} theme={theme} openStoreId={openStoreId} onOpenStore={setOpenStoreId} lines={linesForOpenStore} onAddLine={addStoreLine} onAddCustomLine={addCustomStoreLine} onRefresh={() => void storesData.refresh(true)} onAnywhere={() => navigate('home')} scrollRef={bodyScrollRef} /></EntranceSection> : tab === 'offers' ? <EntranceSection transitionKey={tab}><OffersScreen balance={loyaltyBalance} lifetime={lifetimePointsEarned} enabled={offerEnabled} onBack={goBack} /></EntranceSection> : tab === 'addresses' ? <EntranceSection transitionKey={tab}><AddressBook userId={userId} onBack={goBack} backLabel={`العودة إلى ${tabHistory[tabHistory.length - 1] === 'profile' ? 'حسابي' : 'الرئيسية'}`} onAddressSaved={(address) => { addressIdRef.current = address.id; setAddressId(address.id); setAddressSummary(`${address.label} · ${address.neighborhood}`); setSelectedAddress(address); }} /></EntranceSection> : tab === 'home' && !homeSettled ? <CustomerHomeSkeleton /> : tab === 'home' ? <>
+      {tab === 'stores' ? <EntranceSection transitionKey={tab}><StoresFlow stores={storesData.stores} loading={storesData.loading} failed={storesData.failed} online={online} theme={theme} openStoreId={openStoreId} onOpenStore={setOpenStoreId} lines={linesForOpenStore} onAddLine={addStoreLine} onAddCustomLine={addCustomStoreLine} onRefresh={() => void storesData.refresh(true)} onAnywhere={() => navigate('home')} scrollRef={bodyScrollRef} /></EntranceSection> : tab === 'offers' ? <EntranceSection transitionKey={tab}><OffersScreen balance={loyaltyBalance} lifetime={lifetimePointsEarned} enabled={offerEnabled} onBack={goBack} /></EntranceSection> : tab === 'addresses' ? <EntranceSection transitionKey={tab}><AddressBook userId={userId} onBack={goBack} backLabel={`العودة إلى ${tabHistory[tabHistory.length - 1] === 'profile' ? 'حسابي' : 'الرئيسية'}`} initialAddress={selectedAddress} onAddressSaved={(address) => { const saved: SavedAddress = { id: address.id, label: address.label, street: address.street, city: address.city, neighborhood: address.neighborhood, contact_phone: address.contact_phone, building: address.building, landmark: address.landmark }; addressIdRef.current = address.id; setAddressId(address.id); setAddressSummary(`${address.label} · ${address.neighborhood}`); setSelectedAddress(saved); writePersisted(cacheKey(userId, 'customer-address'), saved); }} /></EntranceSection> : tab === 'home' && !homeSettled ? <CustomerHomeSkeleton /> : tab === 'home' ? <>
       {tab === 'home' && showArrival && arrivalOrder && <DeliveryArrivalCard deliveredAt={arrivalOrder.delivered_at} online={online} onPress={() => { setSeenArrivals((ids) => [...ids, arrivalOrder.id]); setNotificationOrderId(arrivalOrder.id); navigate('orders'); }} />}
       {tab === 'home' && countdownOrder && <DeliveryCountdownCard acceptedAt={countdownOrder.accepted_at} status={countdownOrder.status} online={online} onPress={() => { setOrderFilter('live'); navigate('orders'); }} />}
       {tab === 'home' && !countdownOrder && activeCustomerOrders.length > 0 && <Pressable onPress={() => { setOrderFilter('live'); navigate('orders'); }} accessibilityRole="button" accessibilityLabel={activeCustomerOrders.length === 1 ? `${bannerLabels[activeCustomerOrders[0].status] ?? 'طلبك جارٍ'}. تتبّع الطلب` : `لديك ${activeCustomerOrders.length} طلبات جارية. عرض`} style={{ backgroundColor: c.surface, borderColor: '#3F6A2E', borderWidth: 1, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 10, gap: 8, marginBottom: 10 }}>
@@ -4107,10 +4259,10 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       <View style={[s.heroImageWrap, sending && { opacity: 0.45 }]}><Image source={require('../../assets/images/labbayk-hero.jpg')} style={s.heroImage} contentFit="cover" contentPosition={{ top: '12%' }} accessibilityLabel="لَبّيك لتلبية احتياجاتك اليومية. كل شي ناقصك، بطلب واحد. اطلب منتجاتك الآن واستلمها بسرعة وأمان."/></View>
       <StoreCirclesRow stores={storesData.stores} loading={storesData.loading} theme={theme} onOpenStore={(id) => { setOpenStoreId(id); navigate('stores'); }} onSeeAll={() => { setOpenStoreId(null); navigate('stores'); }} />
       <View pointerEvents={sending ? 'none' : 'auto'} style={[s.formCard, sending && { opacity: 0.45 }]}><View style={s.formHeader}><View style={{ width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(183,255,48,0.1)', borderWidth: 1, borderColor: 'rgba(183,255,48,0.28)' }}><SymbolView name={{ ios: 'bag', android: 'shopping_bag', web: 'shopping_bag' }} tintColor="#B7FF30" size={15}/></View><View style={s.formHeaderCopy}><Text style={s.formTitle}>شو بدك نجيبلك؟</Text></View></View>{draftSaveError ? <Text style={s.formMessage}>تعذّر حفظ المسودة على هذا الجهاز.</Text> : null}
-        {storeOrder ? <View accessibilityRole="summary" style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(183,255,48,0.35)', backgroundColor: 'rgba(183,255,48,0.1)' }}>{(() => { const orderStore = storesData.stores?.find((candidate) => candidate.id === storeOrder.storeId); return orderStore ? <StoreLogoBadge store={orderStore} theme={theme} /> : <Text style={{ fontSize: 22 }}>🛍️</Text>; })()}<View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: c.text, fontSize: 13, fontWeight: '900' }}>طلب من {storeOrder.store}</Text><Text numberOfLines={2} style={{ color: c.muted, fontSize: 11.5, lineHeight: 18 }}>{storeOrder.summary}</Text></View><Pressable onPress={() => dropStoreOrder()} hitSlop={6} accessibilityRole="button" accessibilityLabel="إلغاء الطلب من المحل" style={{ width: 32, height: 32, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(11,20,17,0.8)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' }}><Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>✕</Text></Pressable></View> : null}
-        <View style={s.formSection}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}><Text style={s.label}>تفاصيل الطلب</Text></View><TextInput editable={draftReady && !pendingOrderId} value={request} onChangeText={changeRequestText} maxLength={4000} multiline textAlignVertical="top" placeholder="مثال: ربطة خبز، كيلو بندورة، وعلبة حليب." placeholderTextColor="#809087" onFocus={() => setFocusedField('request')} onBlur={() => setFocusedField((current) => current === 'request' ? null : current)} style={[s.input,s.orderRequestInput,fieldBorder(request.trim().length > 0)]} accessibilityLabel="اكتب تفاصيل طلبك" /></View>
+        {storeOrder ? <View accessibilityRole="summary" style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(183,255,48,0.35)', backgroundColor: 'rgba(183,255,48,0.1)' }}>{(() => { const orderStore = storesData.stores?.find((candidate) => candidate.id === storeOrder.storeId); return orderStore ? <StoreLogoBadge store={orderStore} theme={theme} /> : <Text style={{ fontSize: 22 }}>🛍️</Text>; })()}<View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: c.text, fontSize: 13, fontWeight: '900' }}>طلب من {storeOrder.store}</Text><Text numberOfLines={2} style={{ color: c.muted, fontSize: 11.5, lineHeight: 18 }}>{storeOrder.summary}</Text></View><Pressable disabled={sending || !!pendingOrderId || awaitingConfirm} onPress={() => dropStoreOrder()} hitSlop={6} accessibilityRole="button" accessibilityLabel="إلغاء الطلب من المحل" style={{ width: 32, height: 32, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(11,20,17,0.8)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' }}><Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>✕</Text></Pressable></View> : null}
+        <View style={s.formSection}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}><Text style={s.label}>تفاصيل الطلب</Text></View><TextInput editable={draftReady && !pendingOrderId && !awaitingConfirm} value={request} onChangeText={changeRequestText} maxLength={4000} multiline textAlignVertical="top" placeholder="مثال: ربطة خبز، كيلو بندورة، وعلبة حليب." placeholderTextColor="#809087" onFocus={() => setFocusedField('request')} onBlur={() => setFocusedField((current) => current === 'request' ? null : current)} style={[s.input,s.orderRequestInput,fieldBorder(request.trim().length > 0)]} accessibilityLabel="اكتب تفاصيل طلبك" /></View>
         {offerEnabled && <View style={{ marginTop: 14, marginBottom: 8, gap: 5 }}>
-          {(() => { const bestTier = bestLoyaltyTier(loyaltyBalance); const canUse = bestTier > 0; const on = loyaltyPointsSelected > 0 && canUse; const locked = sending || !!pendingOrderId; return <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, borderColor: on ? c.primary : c.border, backgroundColor: c.raised }}>
+          {(() => { const bestTier = bestLoyaltyTier(loyaltyBalance); const canUse = bestTier > 0; const on = loyaltyPointsSelected > 0 && canUse; const locked = sending || !!pendingOrderId || awaitingConfirm; return <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, borderColor: on ? c.primary : c.border, backgroundColor: c.raised }}>
             <View accessibilityLabel={`رصيدك ${loyaltyBalance} نقطة`} style={{ minWidth: 48, height: 36, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 3, paddingHorizontal: 8, borderRadius: 11, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border }}><SymbolView name={{ ios: 'star.fill', android: 'stars', web: 'stars' }} tintColor={c.primary} size={12} /><Text style={{ color: c.primary, fontSize: 13, fontWeight: '900' }}>{numberFormatter.format(loyaltyBalance)}</Text></View>
             <View style={{ flex: 1 }}><Text style={{ color: c.text, fontSize: 13.5, fontWeight: '900', textAlign: 'right' }}>استخدم نقاطي</Text><Text style={{ color: c.muted, fontSize: 11.5, textAlign: 'right' }}>{canUse ? `خصم ${bestTier === 5 ? 40 : bestTier === 4 ? 30 : 20}% من أجرة التوصيل` : 'لازم 3 نقاط على الأقل'}</Text></View>
             <Switch value={on} disabled={!canUse || locked} onValueChange={(value) => setLoyaltyPointsSelected(value ? bestTier : 0)} accessibilityLabel="استخدام نقاط لَبّيك لخصم أجرة التوصيل" trackColor={{ false: c.border, true: c.primary }} thumbColor="#FFFFFF" />
@@ -4122,15 +4274,16 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
             {orderImages.map((image, index) => <View key={image.id} style={{ width: 62, height: 62, borderRadius: 14, borderWidth: 1, borderColor: '#405449', backgroundColor: '#15231a', padding: 3 }}>
               {image.uri ? <Image source={{ uri: image.uri }} cachePolicy="none" style={{ width: '100%', height: '100%', borderRadius: 11 }} contentFit="cover" accessibilityLabel={`صورة ${index + 1} من الطلب`}/> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: c.muted, fontSize: 10, textAlign: 'center' }}>{image.uploaded ? 'مرفقة' : 'أعد الاختيار'}</Text></View>}
               {image.uploaded ? <View style={{ position: 'absolute', bottom: 5, right: 5, width: 16, height: 16, borderRadius: 8, backgroundColor: '#52D5A0', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#06210F', fontSize: 10, fontWeight: '900' }}>✓</Text></View> : null}
-              {!(sending || !!pendingOrderId) ? <Pressable onPress={() => removeOrderImage(image.id)} style={{ position: 'absolute', top: 4, left: 4, width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(11,20,17,0.8)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' }} hitSlop={6} accessibilityRole="button" accessibilityLabel={`حذف الصورة ${index + 1}`}><Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>✕</Text></Pressable> : null}
+              {!(sending || !!pendingOrderId || awaitingConfirm) ? <Pressable onPress={() => removeOrderImage(image.id)} style={{ position: 'absolute', top: 4, left: 4, width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(11,20,17,0.8)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' }} hitSlop={6} accessibilityRole="button" accessibilityLabel={`حذف الصورة ${index + 1}`}><Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>✕</Text></Pressable> : null}
             </View>)}
-            {orderImages.length > 0 && orderImages.length < 3 ? <Pressable onPress={() => void pickOrderImages()} disabled={sending} style={{ width: 62, height: 62, borderRadius: 14, borderWidth: 1.5, borderStyle: 'dashed', borderColor: '#5F7A3E', alignItems: 'center', justifyContent: 'center' }} accessibilityRole="button" accessibilityLabel="إضافة صورة"><Text style={{ color: '#B7FF30', fontSize: 26, fontWeight: '400' }}>＋</Text></Pressable> : null}
+            {preparingPhotos ? <View accessibilityRole="progressbar" accessibilityLabel="عم نجهّز الصور" style={{ width: 62, height: 62, borderRadius: 14, borderWidth: 1, borderColor: '#405449', alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color="#B7FF30" /></View> : null}
+            {!preparingPhotos && orderImages.length > 0 && orderImages.length < 3 ? <Pressable onPress={() => void pickOrderImages()} disabled={sending || awaitingConfirm} style={{ width: 62, height: 62, borderRadius: 14, borderWidth: 1.5, borderStyle: 'dashed', borderColor: '#5F7A3E', alignItems: 'center', justifyContent: 'center' }} accessibilityRole="button" accessibilityLabel="إضافة صورة"><Text style={{ color: '#B7FF30', fontSize: 26, fontWeight: '400' }}>＋</Text></Pressable> : null}
           </View>
-          {orderImages.length === 0 && <Pressable onPress={() => void pickOrderImages()} disabled={sending} style={{ minHeight: 52, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: '#5F7A3E', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12 }} accessibilityRole="button" accessibilityLabel="إضافة صورة"><View style={s.addImageIcon}><Text style={s.attachmentIcon}>＋</Text></View><Text style={s.addImageTitle}>إضافة صورة</Text></Pressable>}
+          {!preparingPhotos && orderImages.length === 0 && <Pressable onPress={() => void pickOrderImages()} disabled={sending || awaitingConfirm} style={{ minHeight: 52, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: '#5F7A3E', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12 }} accessibilityRole="button" accessibilityLabel="إضافة صورة"><View style={s.addImageIcon}><Text style={s.attachmentIcon}>＋</Text></View><Text style={s.addImageTitle}>إضافة صورة</Text></Pressable>}
         </View>
       </View>
       <View style={[s.note, sending && { opacity: 0.45 }]}><Text style={s.noteIcon}>ⓘ</Text><Text style={s.noteText}>بعد إرسال الطلب، الإدارة بتحدد أجرة التوصيل وبتعيّن سائق أو بتبعته للسائقين المتاحين. الدفع كاش عند الاستلام.</Text></View>
-      <Pressable disabled={sending || !draftReady || !online} onPress={() => { if (!hasAddress) { navigate('addresses'); return; } void submitOrder(); }} style={[s.submit, (sending || !draftReady || !online)&&s.disabled]} accessibilityRole="button">{sending ? <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 10 }}><Text style={s.submitText}>جاري إرسال طلبك</Text><ActivityIndicator color="#0B1411" /></View> : <Text style={s.submitText}>{!hasAddress?'إضافة عنوان تسليم':!online?'بانتظار الاتصال':pendingOrderId?'إكمال رفع الصور وإرسال الطلب':'إرسال الطلب'}</Text>}</Pressable>
+      <Pressable disabled={sending || preparingPhotos || !draftReady || !online} onPress={() => { if (!hasAddress) { navigate('addresses'); return; } void submitOrder(); }} style={[s.submit, (sending || preparingPhotos || !draftReady || !online)&&s.disabled]} accessibilityRole="button">{sending ? <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 10 }}><Text style={s.submitText}>{uploadStep ? `عم نرفع الصورة ${uploadStep.index} من ${uploadStep.total}` : 'جاري إرسال طلبك'}</Text><ActivityIndicator color="#0B1411" /></View> : <Text style={s.submitText}>{!hasAddress?'إضافة عنوان تسليم':!online?'بانتظار الاتصال':preparingPhotos?'عم نجهّز الصور…':pendingOrderId?'إكمال رفع الصور وإرسال الطلب':awaitingConfirm?'أعد الإرسال':'إرسال الطلب'}</Text>}</Pressable>
       </> : tab === 'orders' ? <View style={s.orderPage}><StaggeredSections transitionKey={`${tab}-orders`}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4, marginBottom: 2 }}>
           <View><Text style={s.accountPageTitle}>طلباتي</Text></View>
@@ -4144,8 +4297,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         {ordersAreStale && <View style={s.offlineOrders}>
           <Text style={s.offlineOrdersTitle}>{ordersSyncedAt ? 'بيانات محفوظة وقديمة للعرض فقط' : 'ما في نسخة محفوظة من طلباتك'}</Text>
           <Text style={s.offlineOrdersCopy}>{ordersSyncedAt ? 'آخر مزامنة ' + shortDateTimeFormatter.format(new Date(ordersSyncedAt)) + ' · الموافقات والإلغاء تحتاج اتصال.' : 'اتصل بالإنترنت حتى نحمّل أحدث حالة لطلباتك.'}</Text>
-          {online && <Pressable onPress={() => { void fetchCustomerOrders().then((rows) => rows && applyCustomerOrders(rows)); }} accessibilityRole="button" style={s.retryOrdersButton}>
-            <Text style={s.retryOrdersText}>تحديث الطلبات ↻</Text>
+          {online && <Pressable disabled={ordersRefreshing} onPress={() => { if (ordersRefreshing) return; setOrdersRefreshing(true); void fetchCustomerOrders().then((rows) => { if (rows) applyCustomerOrders(rows); else setOrderActionMessage('ما قدرنا نحدّث الطلبات. تأكد من الاتصال وجرّب مرة ثانية.'); }).finally(() => setOrdersRefreshing(false)); }} accessibilityRole="button" accessibilityState={{ busy: ordersRefreshing }} style={[s.retryOrdersButton, ordersRefreshing && { opacity: 0.6 }]}>
+            {ordersRefreshing ? <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8 }}><ActivityIndicator size="small" color={c.primary} /><Text style={s.retryOrdersText}>عم نحدّث…</Text></View> : <Text style={s.retryOrdersText}>تحديث الطلبات ↻</Text>}
           </Pressable>}
         </View>}
         {!ordersLoading && orders.length > 0 && filteredOrders.length === 0 && <View style={s.empty}>
@@ -4154,7 +4307,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           <Text style={s.emptyCopy}>اختَر فلتر ثاني أو اعرض كل طلباتك.</Text>
           <Pressable onPress={() => setOrderFilter('all')} style={s.profileAction} accessibilityRole="button"><Text style={s.profileActionText}>عرض كل الطلبات</Text></Pressable>
         </View>}
-        <CancelReasonSheet target={cancelTarget} busy={!!orderActionBusy} onClose={() => setCancelTarget(null)} onConfirm={(reason) => cancelTarget && void cancelOrder(cancelTarget.id, reason)} />
+        <CancelReasonSheet target={cancelTarget} busy={!!orderActionBusy} warning={cancelError || undefined} onClose={() => { setCancelTarget(null); setCancelError(''); }} onConfirm={(reason) => cancelTarget && void cancelOrder(cancelTarget.id, reason)} />
         {ordersLoading ? <OrdersSkeleton styles={s} /> : orders.length ? filteredOrders.slice(0, ordersVisible).map((order) => { const group = customerGroup(order.status); const done = group === 'done'; const cancelled = group === 'cancelled'; const hasDriver = !!order.driver_id && !cancelled && !['searching', 'requested', 'quoted'].includes(order.status);
           const finished = group !== 'live';
           const expanded = !finished || openFinished === order.id || order.id === notificationOrderId;
@@ -4196,7 +4349,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
             <Text style={{ color: waitedLong(order) ? '#F0CC83' : c.text, fontSize: 13.5, fontWeight: '900', textAlign: 'right' }}>{waitedLong(order) ? 'لسا ما لقينا سائق' : 'عم ندور على سائق لطلبك'}</Text>
             <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{waitedLong(order) ? 'مرّ وقت وما لقينا سائق متاح. فيك تنتظر شوي أو تلغي الطلب، وفريقنا عم يتابعه.' : 'فيك تنتظر أو تلغي الطلب بأي وقت. رح يوصلك إشعار أول ما يقبله سائق.'}</Text>
           </View>}
-          {hasDriver && !ordersAreStale && <CustomerDriverRow orderId={order.id} status={order.status} />}
+          {hasDriver && <CustomerDriverRow orderId={order.id} status={order.status} userId={userId} />}
           {done && !ordersAreStale ? <View style={{ backgroundColor: c.raised, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 4 }}>
             {([['رقم الطلب', `#${order.id.slice(0, 6)}`, false], ['وقت التوصيل', order.delivered_at ? `${notificationTimeFormatter.format(new Date(order.delivered_at))}${(order.delivered_at ? Math.max(1, Math.round((Date.parse(order.delivered_at) - Date.parse(order.created_at)) / 60000)) : null) ? ` · خلال ${(order.delivered_at ? Math.max(1, Math.round((Date.parse(order.delivered_at) - Date.parse(order.created_at)) / 60000)) : null)} دقيقة` : ''}` : '—', false], ['مبلغ المشتريات', numberFormatter.format(order.purchase_amount_minor ?? 0), false], ...(order.loyalty_discount_minor > 0 ? [['أجرة التوصيل قبل الخصم', numberFormatter.format(order.delivery_fee_minor), false] as const, ['خصم نقاط لَبّيك', '− ' + numberFormatter.format(order.loyalty_discount_minor), false] as const, ['أجرة التوصيل بعد الخصم', numberFormatter.format(order.delivery_fee_minor - order.loyalty_discount_minor), false] as const] : [['أجرة التوصيل', numberFormatter.format(order.delivery_fee_minor), false] as const]), ['المجموع', numberFormatter.format((order.purchase_amount_minor ?? 0) + order.delivery_fee_minor - order.loyalty_discount_minor) + ' ل.س', true], ...(order.loyalty_points_redeemed > 0 ? [['النقاط المستخدمة', numberFormatter.format(order.loyalty_points_redeemed), false] as const] : []), ] as const).map(([label, value, strong], index) => <View key={label} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderTopWidth: index ? 1 : 0, borderTopColor: c.border }}><Text style={{ color: strong ? c.text : c.muted, fontSize: 13, fontWeight: strong ? '900' : '500' }}>{label}</Text><Text style={{ color: c.text, fontSize: 13, fontWeight: strong ? '900' : '800' }}>{value}</Text></View>)}
           </View> : cancelled && !order.driver_id ? <Text style={{ color: c.muted, fontSize: 12.5, textAlign: 'right' }}>ما انحسبت عليك أي أجرة توصيل.</Text> :
@@ -4226,7 +4379,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           <View style={s.profileEditPhotoWrap}>
             {profileAvatarDraft ? <Image source={{ uri: profileAvatarDraft.uri }} cachePolicy="none" style={s.profileEditPhoto} contentFit="cover" accessibilityLabel="معاينة الصورة الجديدة"/> : profileAvatarUrl ? <Image source={avatarSource(profileAvatarUrl, profileAvatarPath)} cachePolicy="memory-disk" style={s.profileEditPhoto} contentFit="cover" accessibilityLabel="صورة الحساب"/> : <Text style={s.profileEditInitial}>{accountInitial}</Text>}
           </View>
-          <Pressable onPress={() => void pickProfileAvatar()} disabled={profileBusy} style={[s.profilePhotoButton, profileBusy && s.disabled]} accessibilityRole="button"><Text style={s.profilePhotoButtonText}>{profileAvatarDraft || profileAvatarPath ? 'تغيير الصورة' : 'اختيار صورة'}</Text></Pressable>
+          <Pressable onPress={() => void pickProfileAvatar()} disabled={profileBusy || avatarPreparing} style={[s.profilePhotoButton, (profileBusy || avatarPreparing) && s.disabled]} accessibilityRole="button"><Text style={s.profilePhotoButtonText}>{avatarPreparing ? 'عم نجهّز الصورة…' : profileAvatarDraft || profileAvatarPath ? 'تغيير الصورة' : 'اختيار صورة'}</Text></Pressable>
           {showDriverFlow&&<View style={s.accountRoleTag}><Text style={s.accountRoleTagText}>متقدم لمساحة السائق</Text></View>}
           <Text style={s.label}>البريد الإلكتروني</Text>
           <View style={s.readOnlyEmail}><Text selectable style={s.readOnlyEmailText}>{email}</Text><Text style={s.readOnlyEmailHint}>بريد تسجيل الدخول · غير قابل للتعديل</Text></View>
@@ -4609,7 +4762,11 @@ export default function HomeScreen() {
     };
     void loadAnnouncement();
     const channel = client.channel(`app-announcement-${userId}-${newRequestKey()}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `recipient_id=eq.${userId}` }, () => { void loadAnnouncement(); })
+      // Only an announcement insert re-reads; every order update used to trigger this query too.
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `recipient_id=eq.${userId}` }, (payload) => {
+        const row = (payload.new ?? {}) as { event_type?: string; title?: string };
+        if (row.event_type === undefined || (row.event_type === 'app_announcement' && row.title === offersPageAnnouncementTitle)) void loadAnnouncement();
+      })
       .subscribe();
     return () => { active = false; void client.removeChannel(channel); };
   }, [passwordRecovery, session?.user.id]);

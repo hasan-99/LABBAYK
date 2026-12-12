@@ -16,7 +16,9 @@ export type CustomerOrderDraft = {
   storeOrder?: CustomerOrderStoreDraft;
 };
 
-type OrderSummary = Pick<Database['public']['Tables']['orders']['Row'], 'id'|'status'|'delivery_fee_minor'|'delivery_quote_set_at'|'delivery_quote_approved_at'|'purchase_amount_minor'|'purchase_approved_at'|'created_at'|'accepted_at'|'delivery_proof_path'|'loyalty_points_redeemed'|'loyalty_discount_minor'>;
+type OrderSummary = Pick<Database['public']['Tables']['orders']['Row'], 'id'|'status'|'delivery_fee_minor'|'delivery_quote_set_at'|'delivery_quote_approved_at'|'purchase_amount_minor'|'purchase_approved_at'|'created_at'|'accepted_at'|'delivery_proof_path'|'loyalty_points_redeemed'|'loyalty_discount_minor'|'request_text'> & { driver_id?: string | null; delivered_at?: string | null };
+/** The customer's own order text is kept (shortened) so «طلباتي» is readable straight away and offline. */
+export const SNAPSHOT_TEXT_LIMIT = 300;
 export type CustomerOrderSnapshot = { schemaVersion: 1; orders: OrderSummary[]; syncedAt: string };
 
 const storageKey = (userId: string) => `labbayk:customer-order-draft:${userId}`;
@@ -81,15 +83,17 @@ export const clearCustomerOrderDraft = (userId: string) => enqueue(async () => {
   await removeOfflineItem(storageKey(userId));
 });
 
-const activeOrderStatuses = new Set(['requested','quoted','searching','accepted','assigned','shopping','awaiting_approval','purchased','delivering','delivered','disputed']);
-const summaryFields: (keyof OrderSummary)[] = ['id','status','delivery_fee_minor','delivery_quote_set_at','delivery_quote_approved_at','purchase_amount_minor','purchase_approved_at','created_at','accepted_at','loyalty_points_redeemed','loyalty_discount_minor'];
+const activeOrderStatuses = new Set(['requested','quoted','searching','accepted','assigned','shopping','awaiting_approval','purchased','delivering','delivered','disputed','settled','cancelled']);
+const summaryFields: (keyof OrderSummary)[] = ['id','status','delivery_fee_minor','delivery_quote_set_at','delivery_quote_approved_at','purchase_amount_minor','purchase_approved_at','created_at','accepted_at','loyalty_points_redeemed','loyalty_discount_minor','delivery_proof_path','driver_id','delivered_at'];
+const shortText = (value: unknown) => typeof value === 'string' ? value.slice(0, SNAPSHOT_TEXT_LIMIT) : '';
+const optionalString = (value: unknown) => typeof value === 'string' ? value : null;
 
 export const saveCustomerOrdersSnapshot = (userId: string, orders: OrderSummary[]) => enqueue(async () => {
   const snapshot: CustomerOrderSnapshot = {
     schemaVersion: 1,
     syncedAt: new Date().toISOString(),
     orders: orders.filter((order) => activeOrderStatuses.has(order.status)).slice(0, 30).map((order) =>
-      Object.fromEntries(summaryFields.map((field) => [field, order[field]])) as OrderSummary),
+      ({ ...Object.fromEntries(summaryFields.map((field) => [field, order[field] ?? null])), request_text: shortText(order.request_text) }) as OrderSummary),
   };
   await setOfflineItem(snapshotKey(userId), JSON.stringify(snapshot));
   return snapshot;
@@ -114,7 +118,7 @@ export const loadCustomerOrdersSnapshot = (userId: string) => enqueue(async (): 
       && (order.delivery_quote_set_at === null || typeof order.delivery_quote_set_at === 'string')
       && (order.delivery_quote_approved_at === null || typeof order.delivery_quote_approved_at === 'string')
       && (order.purchase_approved_at === null || typeof order.purchase_approved_at === 'string'))
-      .map((order) => ({ ...order, loyalty_points_redeemed: Number(order.loyalty_points_redeemed ?? 0), loyalty_discount_minor: Number(order.loyalty_discount_minor ?? 0) }));
+      .map((order) => ({ ...order, request_text: shortText(order.request_text), driver_id: optionalString(order.driver_id), delivered_at: optionalString(order.delivered_at), loyalty_points_redeemed: Number(order.loyalty_points_redeemed ?? 0), loyalty_discount_minor: Number(order.loyalty_discount_minor ?? 0) }));
     const result: CustomerOrderSnapshot = { schemaVersion: 1, orders: orders.slice(0, 30), syncedAt: new Date(syncedAt).toISOString() };
     if (legacySnapshot) await setOfflineItem(snapshotKey(userId), JSON.stringify(result));
     return result;

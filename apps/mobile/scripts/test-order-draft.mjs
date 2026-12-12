@@ -33,4 +33,17 @@ assert.equal((await m.loadCustomerOrderDraft('u')).storeOrder, undefined, 'a mal
 await m.saveCustomerOrderDraft('u', { ...base, storeOrder: { ...store, block: 5 } });
 assert.equal((await m.loadCustomerOrderDraft('u')).storeOrder, undefined, 'a malformed block is ignored');
 
+// «طلباتي» snapshot: the text is kept (shortened), finished and cancelled orders stay, driver and delivery time survive.
+const ORDER = '11111111-2222-4333-8444-555555555555';
+const order = { id: ORDER, status: 'delivering', delivery_fee_minor: 5000, delivery_quote_set_at: null, delivery_quote_approved_at: null, purchase_amount_minor: null, purchase_approved_at: null, created_at: new Date().toISOString(), accepted_at: null, delivery_proof_path: null, loyalty_points_redeemed: 0, loyalty_discount_minor: 0, request_text: 'خ'.repeat(m.SNAPSHOT_TEXT_LIMIT + 50), driver_id: 'd1', delivered_at: null, secret_extra: 'x' };
+await m.saveCustomerOrdersSnapshot('u', [order, { ...order, id: ORDER.replace('1111', '2222'), status: 'cancelled', request_text: 'قصير' }, { ...order, id: ORDER.replace('1111', '3333'), status: 'not-a-status' }]);
+const snapshot = await m.loadCustomerOrdersSnapshot('u');
+assert.equal(snapshot.orders.length, 2, 'unknown statuses are dropped, cancelled ones kept');
+assert.equal(snapshot.orders[0].request_text.length, m.SNAPSHOT_TEXT_LIMIT, 'long order text is shortened');
+assert.equal(snapshot.orders[1].request_text, 'قصير');
+assert.equal(snapshot.orders[0].driver_id, 'd1', 'the driver survives so the call row can show offline');
+assert.equal(snapshot.orders[0].secret_extra, undefined, 'only the summary fields are stored');
+await m.clearCustomerOrdersSnapshot('u');
+assert.equal(await m.loadCustomerOrdersSnapshot('u'), null);
+
 console.log('order-draft: all checks passed');

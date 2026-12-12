@@ -3,13 +3,17 @@ import { AppState } from 'react-native';
 import { supabase } from '@/lib/supabase';
 import { cacheKey, isFresh, readMemory, readPersisted, writePersisted } from '@/lib/data-cache';
 import { mapStoreRows, type Store, type StoreRow } from '@/lib/stores';
+import { isSchemaError } from '@/lib/postgrest-errors';
 
 // One request returns every visible store with its items and active offers (RLS hides the rest).
 // The result is cached (memory + disk), so the home circles and the stores tab open instantly,
 // also on a weak connection, and refresh in the background at most every few minutes.
 const FRESH_MS = 2 * 60 * 1000;
-// «خلص لليوم» and «معلّق» change while the app is open: refresh every few minutes and when it comes to the foreground.
-const POLL_MS = 3 * 60 * 1000;
+// Changes reach the app through realtime; «خلص لليوم» / «معلّق» are timestamps checked on the phone.
+// This slow check only catches up if the realtime connection dropped without notice.
+const POLL_MS = 15 * 60 * 1000;
+// Several edits by a store owner in a row become one download for every customer.
+const REALTIME_DEBOUNCE_MS = 2000;
 const STALE_OK_MS = 24 * 60 * 60 * 1000;
 const COLUMNS = 'id,name,kind,area,open_hour,close_hour,tags,icon,tone,logo_path,paused_until,sort_order,created_at,store_items(id,category,name,unit,description,emoji,image_path,sort_order,sold_out_until,fixed_price_minor,created_at),store_offers(id,item_id,need,reward,emoji,ends_at,created_at)';
 
@@ -20,11 +24,11 @@ export async function fetchStores(): Promise<Store[]> {
   if (!supabase) throw new Error('not configured');
   const query = (columns: string) => supabase!.from('stores').select(columns).eq('visible', true).order('sort_order', { ascending: true }).order('created_at', { ascending: true });
   let { data, error } = await query(COLUMNS);
-  // Until the logo migration is applied the column does not exist: show the stores without logos.
-  // Older databases lack the newer columns: fall back step by step.
-  if (error) ({ data, error } = await query(COLUMNS.replace('image_path,', '').replace('paused_until,', '').replace('sold_out_until,', '')));
-  if (error) ({ data, error } = await query(COLUMNS.replace('image_path,', '').replace('paused_until,', '').replace('sold_out_until,', '').replace('logo_path,', '')));
-  if (error) ({ data, error } = await query(COLUMNS.replace('image_path,', '').replace('paused_until,', '').replace('sold_out_until,', '').replace('logo_path,', '').replace('fixed_price_minor,', '')));
+  // Older databases lack the newer columns: fall back step by step. Only for a missing column:
+  // a network failure or timeout is thrown straight away instead of repeating the slow request.
+  if (error && isSchemaError(error)) ({ data, error } = await query(COLUMNS.replace('image_path,', '').replace('paused_until,', '').replace('sold_out_until,', '')));
+  if (error && isSchemaError(error)) ({ data, error } = await query(COLUMNS.replace('image_path,', '').replace('paused_until,', '').replace('sold_out_until,', '').replace('logo_path,', '')));
+  if (error && isSchemaError(error)) ({ data, error } = await query(COLUMNS.replace('image_path,', '').replace('paused_until,', '').replace('sold_out_until,', '').replace('logo_path,', '').replace('fixed_price_minor,', '')));
   if (error) throw error;
   return mapStoreRows((data ?? []) as unknown as StoreRow[], storeLogoUrl, storeItemImageUrl);
 }
@@ -56,16 +60,22 @@ export function useStores(userId: string, enabled = true): StoresState {
     const db = supabase;
     const refreshSoon = () => {
       if (refreshTimer) clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => { refreshTimer = null; void refresh(true); }, 250);
+      refreshTimer = setTimeout(() => { refreshTimer = null; void refresh(true); }, REALTIME_DEBOUNCE_MS);
     };
+    let dropped = false;
     const channel = db.channel(`store-catalog:${userId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'stores' }, refreshSoon)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'store_items' }, refreshSoon)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'store_offers' }, refreshSoon)
-      .subscribe();
+      .subscribe((status) => {
+        // Back after a dropped connection: changes made meanwhile were missed, fetch once.
+        if (status === 'SUBSCRIBED') { if (dropped) { dropped = false; refreshSoon(); } }
+        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') dropped = true;
+      });
     void readPersisted<Store[]>(key, STALE_OK_MS).then((entry) => { if (active && entry) setStores((current) => current ?? entry.value); });
-    void refresh();
-    const timer = setInterval(() => { if (AppState.currentState === 'active') void refresh(true); }, POLL_MS);
+    // Started from a resolved promise, not synchronously inside the effect body.
+    void Promise.resolve().then(() => (active ? refresh() : undefined));
+    const timer = setInterval(() => { if (AppState.currentState === 'active' && !isFresh(key, POLL_MS)) void refresh(true); }, POLL_MS);
     const sub = AppState.addEventListener('change', (state) => { if (state === 'active') void refresh(); });
     return () => {
       active = false;

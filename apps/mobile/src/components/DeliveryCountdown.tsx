@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AccessibilityInfo, Animated, AppState, Easing, Pressable, View } from 'react-native';
+import { AccessibilityInfo, Animated, AppState, Easing, View } from 'react-native';
+import { Pressable } from '@/components/PressableFeedback';
 import { SvgXml } from 'react-native-svg';
 import { AppText as Text } from '@/components/AppText';
 import { supabase } from '@/lib/supabase';

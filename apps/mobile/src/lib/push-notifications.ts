@@ -239,6 +239,21 @@ function decodeBase64Url(value: string): ArrayBuffer {
   return bytes.buffer as ArrayBuffer;
 }
 
+const refreshedKey = (userId: string) => `labbayk-push-refreshed:${userId}`;
+/**
+ * Re-sends this device's push token at most once a day (it used to go out on every launch: one Expo
+ * request plus one Supabase call while the app was starting on a weak connection).
+ */
+export async function refreshPushRegistrationIfDue(userId: string, maxAgeMs = 24 * 60 * 60 * 1000): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    const last = Number(await AsyncStorage.getItem(refreshedKey(userId)));
+    if (Number.isFinite(last) && last > 0 && Date.now() - last < maxAgeMs) return;
+  } catch { /* storage unavailable: refresh as before */ }
+  const result = await enablePushNotifications(userId, false);
+  if (result.status === 'enabled') await AsyncStorage.setItem(refreshedKey(userId), String(Date.now())).catch(() => undefined);
+}
+
 /** Last known registration result per account, so several screens can show it without repeating the check. */
 export function peekPushStatus(userId: string): PushRegistrationResult['status'] | null {
   return statusCache.get(userId)?.status ?? null;
