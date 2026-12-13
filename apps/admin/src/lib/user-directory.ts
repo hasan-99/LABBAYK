@@ -7,7 +7,7 @@ export type UserCounts = { total: number; pendingDrivers: number; suspended: num
 
 // Error codes for a function or column the database does not have yet (migration not applied).
 const MISSING_CODES = new Set(['PGRST202', 'PGRST204', 'PGRST205', '42883', '42703', '42P01'])
-const isMissing = (error: { code?: string } | null) => !!error && MISSING_CODES.has(error.code ?? '')
+export const isMissing = (error: { code?: string } | null) => !!error && MISSING_CODES.has(error.code ?? '')
 
 let lookupFunctions: 'present' | 'missing' | null = null
 

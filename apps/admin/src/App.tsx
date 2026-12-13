@@ -16,7 +16,7 @@ import './toast.css'
 import './theme.css'
 import './skeleton.css'
 import { ToastProvider, useToastMessage } from './toast'
-import { loadUserCounts, lookUpAccounts, searchDirectory, type UserCounts } from './lib/user-directory'
+import { isMissing, loadUserCounts, lookUpAccounts, searchDirectory, type UserCounts } from './lib/user-directory'
 
 const nav = ['نظرة عامة', 'الطلبات', 'السائقون', 'المستخدمون', 'التسعير', 'العروض', 'التسويات', 'التنبيهات', 'الدعم والنزاعات', 'الإعدادات']
 const numberFormatter = new Intl.NumberFormat('en-US')
@@ -27,7 +27,8 @@ const headerDateFormatter = new Intl.DateTimeFormat('ar-SY', { weekday: 'long', 
 type Zone = Database['public']['Tables']['service_zones']['Row']
 type AdminOrder = Pick<Database['public']['Tables']['orders']['Row'], 'id'|'customer_id'|'address_id'|'request_text'|'status'|'delivery_fee_minor'|'loyalty_discount_minor'|'loyalty_discount_tier_points'|'delivery_quote_set_at'|'driver_id'|'purchase_amount_minor'|'created_at'|'shopping_admin_alerted_at'|'delivery_admin_alerted_at'>
 type AvailableDriver = Pick<Database['public']['Tables']['driver_profiles']['Row'], 'user_id'|'vehicle_description'>
-type DriverApplication = Pick<Database['public']['Tables']['driver_profiles']['Row'], 'user_id'|'review_status'|'vehicle_description'|'created_at'|'is_online'> & { email: string; display_name: string }
+type DriverApplication = Pick<Database['public']['Tables']['driver_profiles']['Row'], 'user_id'|'review_status'|'vehicle_description'|'created_at'|'is_online'> & Partial<Pick<Database['public']['Tables']['driver_profiles']['Row'], 'first_name'|'last_name'|'age'|'phone_e164'|'vehicle_type'>> & { email: string; display_name: string }
+const applicantVehicle: Record<string, string> = { none: 'ما عنده وسيلة توصيل', bicycle: 'بسكليت', motorcycle: 'موتور', car: 'سيارة' }
 type DriverInvite = Pick<Database['public']['Tables']['driver_invites']['Row'], 'id'|'expires_at'|'redeemed_at'|'revoked_at'|'created_at'>
 type PricingAudit = Pick<Database['public']['Tables']['admin_audit_log']['Row'], 'id'|'action'|'entity_type'|'entity_id'|'reason'|'before_data'|'after_data'|'created_at'>
 type AdminDirectoryUser = Database['public']['Functions']['admin_list_users']['Returns'][number]
@@ -292,10 +293,14 @@ function DriversPanel({ userId }: { userId: string }) {
   const refresh = useCallback(async () => {
     if (!supabase) return
     if (!hasLoaded.current) setLoading(true)
-    const [drivers, codes] = await Promise.all([
-      supabase.from('driver_profiles').select('user_id,review_status,vehicle_description,created_at,is_online').order('created_at', { ascending: false }),
+    const [fullDrivers, codes] = await Promise.all([
+      supabase.from('driver_profiles').select('user_id,review_status,vehicle_description,created_at,is_online,first_name,last_name,age,phone_e164,vehicle_type').order('created_at', { ascending: false }),
       supabase.from('driver_invites').select('id,expires_at,redeemed_at,revoked_at,created_at').order('created_at', { ascending: false }).limit(30),
     ])
+    // Older database without the application columns: load the basic list.
+    const drivers = isMissing(fullDrivers.error)
+      ? await supabase.from('driver_profiles').select('user_id,review_status,vehicle_description,created_at,is_online').order('created_at', { ascending: false })
+      : fullDrivers
     // Names and emails only for these drivers, not the whole user directory.
     const usersById = drivers.error ? null : await lookUpAccounts((drivers.data ?? []).map((driver) => driver.user_id))
     if (drivers.error || codes.error || !usersById) setMessage('ما قدرنا نحمّل بيانات السائقين والدعوات.')
@@ -386,9 +391,10 @@ function DriversPanel({ userId }: { userId: string }) {
       {loading ? <LoadingSkeleton rows={3}/> : pendingDrivers.length ? <div className="drivers-list">
         {pendingDrivers.map((driver) => <article className="driver-row driver-row-pending" key={driver.user_id}>
           <div className="driver-identity"><span className="driver-avatar" aria-hidden="true">س</span><div>
-            <strong>{driver.display_name.trim() || driver.email || 'سائق جديد'}</strong>
-            {driver.display_name.trim() && driver.email && <p dir="ltr">{driver.email}</p>}
-            <small>{driver.vehicle_description?.trim() || 'لم يضف نوع المركبة'} <span aria-hidden="true">·</span> تاريخ الطلب {dateLabel(driver.created_at)}</small>
+            <strong>{[driver.first_name, driver.last_name].filter(Boolean).join(' ') || driver.display_name.trim() || driver.email || 'سائق جديد'}</strong>
+            {driver.email && <p dir="ltr">{driver.email}</p>}
+            {(driver.age || driver.phone_e164) && <p>{driver.age ? `العمر ${driver.age} سنة` : ''}{driver.age && driver.phone_e164 ? ' · ' : ''}{driver.phone_e164 && <a href={`tel:${driver.phone_e164}`} dir="ltr">{driver.phone_e164}</a>}</p>}
+            <small>{(driver.vehicle_type && applicantVehicle[driver.vehicle_type]) || driver.vehicle_description?.trim() || 'لم يضف نوع المركبة'} <span aria-hidden="true">·</span> تاريخ الطلب {dateLabel(driver.created_at)}</small>
           </div></div>
           <span className="driver-status status-pending">بانتظار المراجعة</span>
           <div className="driver-actions">
@@ -396,7 +402,7 @@ function DriversPanel({ userId }: { userId: string }) {
             <button className="reject-button" onClick={() => void review(driver.user_id, false)}>رفض الطلب</button>
           </div>
         </article>)}
-      </div> : <div className="drivers-empty"><strong>ما في طلبات معلّقة</strong><p>أي سائق يسجّل من رابط الدعوة رح يظهر هون لتراجعه.</p></div>}
+      </div> : <div className="drivers-empty"><strong>ما في طلبات معلّقة</strong><p>أي زبون يقدّم من التطبيق، أو سائق يسجّل من رابط الدعوة، رح يظهر هون لتراجعه.</p></div>}
     </section>
 
     <section className="panel drivers-section" aria-labelledby="registered-drivers-title">

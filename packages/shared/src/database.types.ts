@@ -363,39 +363,48 @@ export type Database = {
           approved_at: string | null
           approved_by: string | null
           created_at: string
+          first_name: string | null
           is_online: boolean
+          last_name: string | null
           phone_e164: string | null
           review_status: Database["public"]["Enums"]["driver_review_status"]
           service_zone_id: string | null
           updated_at: string
           user_id: string
           vehicle_description: string | null
+          vehicle_type: string | null
         }
         Insert: {
           age?: number | null
           approved_at?: string | null
           approved_by?: string | null
           created_at?: string
+          first_name?: string | null
           is_online?: boolean
+          last_name?: string | null
           phone_e164?: string | null
           review_status?: Database["public"]["Enums"]["driver_review_status"]
           service_zone_id?: string | null
           updated_at?: string
           user_id: string
           vehicle_description?: string | null
+          vehicle_type?: string | null
         }
         Update: {
           age?: number | null
           approved_at?: string | null
           approved_by?: string | null
           created_at?: string
+          first_name?: string | null
           is_online?: boolean
+          last_name?: string | null
           phone_e164?: string | null
           review_status?: Database["public"]["Enums"]["driver_review_status"]
           service_zone_id?: string | null
           updated_at?: string
           user_id?: string
           vehicle_description?: string | null
+          vehicle_type?: string | null
         }
         Relationships: [
           {
@@ -1450,6 +1459,16 @@ export type Database = {
       set_commission_rate: {
         Args: { p_rate_basis_points: number; p_reason: string }
         Returns: number
+      }
+      submit_driver_application: {
+        Args: {
+          p_age: number
+          p_first_name: string
+          p_last_name: string
+          p_phone: string
+          p_vehicle_type?: string
+        }
+        Returns: Database["public"]["Enums"]["driver_review_status"]
       }
       submit_app_feedback: {
         Args: { p_client_key: string; p_category: string; p_message: string; p_app_version?: string; p_platform?: string }

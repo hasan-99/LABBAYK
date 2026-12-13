@@ -45,6 +45,7 @@ import { StoreOwnerWorkspace } from '@/components/StoreOwner';
 import { onRoleRefresh } from '@/lib/role-refresh';
 import { addCustomLine, addLine, buildOrderBlock, changeLineQty, earnedOffers, qtyByItem, setLineNote, stripOrderBlock, type Store, type StoreLine, type StoreMode } from '@/lib/stores';
 import { AppExtrasSection } from '@/components/AppExtrasSection';
+import { DriverJoinCard } from '@/components/DriverJoin';
 import { isOnboardingDone, markOnboardingDone } from '@/lib/app-growth-device';
 import { isNewAccount, type OnboardingRole } from '@/lib/app-growth';
 
@@ -1892,7 +1893,7 @@ function SignedInHome({ userId, email, accountCreatedAt, inviteToken, openOrderI
   if (roles.includes('super_admin')) return <AdminWorkspace userId={userId} email={email} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme}/>;
   if (isOwner && reviewStatus !== 'approved') return <StoreOwnerWorkspace userId={userId} email={email} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} />;
   const guide = guideRole ? <OnboardingFlow key={guideRole} role={guideRole} visible theme={theme} onDone={closeGuide} /> : null;
-  if (reviewStatus !== 'approved') return <><CustomerHome key={inviteToken ?? 'customer-home'} userId={userId} email={email} inviteToken={inviteToken} openOrderId={openOrderId} showDriverFlow={!!inviteToken || !!reviewStatus} driverStatus={reviewStatus} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme} onShowGuide={() => setGuideRole('customer')} onRegisterBackAction={onRegisterBackAction}/>{guide}</>;
+  if (reviewStatus !== 'approved') return <><CustomerHome key={inviteToken ?? 'customer-home'} userId={userId} email={email} inviteToken={inviteToken} openOrderId={openOrderId} showDriverFlow={!!inviteToken || !!reviewStatus} driverStatus={reviewStatus} onDriverApplied={() => { setReviewStatus((current) => current ?? 'pending'); setRoleTick((tick) => tick + 1); }} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme} onShowGuide={() => setGuideRole('customer')} onRegisterBackAction={onRegisterBackAction}/>{guide}</>;
   return <><DriverWorkspace userId={userId} email={email} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme} onShowGuide={() => setGuideRole('driver')}/>{guide}</>;
 }
 
@@ -2481,6 +2482,74 @@ function AdminEmpty({ title, hint }: { title: string; hint: string }) {
 type AdminDriverRow = Pick<Database['public']['Tables']['driver_profiles']['Row'], 'user_id' | 'review_status' | 'vehicle_description' | 'created_at' | 'is_online'>;
 type AdminInviteRow = { id: string; expires_at: string; redeemed_at: string | null; revoked_at: string | null; created_at: string };
 type AdminDriversData = { rows: AdminDriverRow[]; names: Record<string, string>; busyDrivers: Record<string, boolean>; avatarUrls?: Record<string, string>; avatarPaths?: Record<string, string> };
+type AdminApplicantDetails = { first_name?: string | null; last_name?: string | null; age: number | null; phone_e164: string | null; vehicle_type?: string | null; vehicle_description: string | null; created_at: string; review_status: string };
+const APPLICANT_VEHICLE: Record<string, string> = { none: 'ما عنده وسيلة توصيل', bicycle: 'بسكليت', motorcycle: 'موتور', car: 'سيارة' };
+// One applicant's details, opened from «طلبات الانضمام». Loaded on open only (the list stays light).
+function AdminApplicantSheet({ applicantId, name, avatar, working, online, onReview, onClose }: { applicantId: string; name: string; avatar: ReactNode; working: boolean; online: boolean; onReview: (approved: boolean) => Promise<boolean>; onClose: () => void }) {
+  const { colors: color } = useMobileTheme();
+  const insets = useSafeAreaInsets();
+  const [details, setDetails] = useState<AdminApplicantDetails | null>(null);
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!supabase) return;
+    const client = supabase;
+    let active = true;
+    void (async () => {
+      let result = await client.from('driver_profiles').select('first_name,last_name,age,phone_e164,vehicle_type,vehicle_description,created_at,review_status').eq('user_id', applicantId).maybeSingle();
+      // Older database without the application columns: show what it has.
+      if (result.error && isSchemaError(result.error)) result = await client.from('driver_profiles').select('age,phone_e164,vehicle_description,created_at,review_status').eq('user_id', applicantId).maybeSingle() as typeof result;
+      if (!active) return;
+      if (result.error || !result.data) { setState('error'); return; }
+      setDetails(result.data as AdminApplicantDetails); setState('ready');
+    })();
+    return () => { active = false; };
+  }, [applicantId, attempt]);
+  const fullName = [details?.first_name, details?.last_name].filter(Boolean).join(' ') || name;
+  const vehicle = details?.vehicle_type ? (details.vehicle_type === 'none' ? APPLICANT_VEHICLE.none : (APPLICANT_VEHICLE[details.vehicle_type] ?? details.vehicle_description ?? '—')) : (details?.vehicle_description || 'غير محدد');
+  const decide = async (approved: boolean) => { if (await onReview(approved)) onClose(); };
+  const row = (label: string, value: ReactNode, last = false) => <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 12, borderBottomWidth: last ? 0 : 1, borderBottomColor: color.border }}>
+    <Text style={{ color: color.muted, fontSize: 13, fontWeight: '700' }}>{label}</Text>
+    {typeof value === 'string' ? <Text style={{ flexShrink: 1, color: color.text, fontSize: 15, fontWeight: '800', textAlign: 'left', writingDirection: 'rtl' }}>{value}</Text> : value}
+  </View>;
+  const pending = details?.review_status === 'pending';
+  return <Modal visible transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => { if (!working) onClose(); }}>
+    <View style={{ flex: 1, justifyContent: 'flex-end' }}>
+      <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' }} onPress={() => { if (!working) onClose(); }} accessibilityRole="button" accessibilityLabel="إغلاق" />
+      <View style={{ width: '100%', maxWidth: 560, alignSelf: 'center', backgroundColor: color.surface, borderTopLeftRadius: 26, borderTopRightRadius: 26, borderTopWidth: 1, borderColor: color.border, padding: 16, paddingBottom: 24 + insets.bottom, gap: 12 }}>
+        <View style={{ alignSelf: 'center', width: 42, height: 4, borderRadius: 2, backgroundColor: color.border }} />
+        <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          {avatar}
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text numberOfLines={2} style={{ color: color.text, fontSize: 19, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{fullName}</Text>
+            <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl', marginTop: 2 }}>طلب انضمام كسائق{details ? ` · ${timeAgo(details.created_at)}` : ''}</Text>
+          </View>
+          <Pressable onPress={onClose} disabled={working} hitSlop={8} accessibilityRole="button" accessibilityLabel="إغلاق" style={{ width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: color.raised }}><Text style={{ color: color.muted, fontSize: 16, fontWeight: '900' }}>✕</Text></Pressable>
+        </View>
+        {state === 'loading' ? <View style={{ gap: 12, paddingVertical: 8 }} accessibilityRole="progressbar" accessibilityLabel="تحميل معلومات الطلب"><SkeletonBlock width="70%" height={14} /><SkeletonBlock width="55%" height={14} /><SkeletonBlock width="80%" height={14} /><SkeletonBlock width="45%" height={14} /></View>
+          : state === 'error' ? <View style={{ gap: 10, paddingVertical: 8 }}><Text style={{ color: color.muted, fontSize: 13.5, textAlign: 'right' }}>ما قدرنا نحمّل معلومات الطلب.</Text><Pressable onPress={() => { setState('loading'); setAttempt((n) => n + 1); }} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 13, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 14, fontWeight: '800' }}>جرّب مرة ثانية</Text></Pressable></View>
+          : details ? <>
+            <View style={{ borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, paddingHorizontal: 14 }}>
+              {details.first_name ? row('الاسم', details.first_name) : null}
+              {details.last_name ? row('الكنية', details.last_name) : null}
+              {row('العمر', details.age ? `${details.age} سنة` : 'غير محدد')}
+              {row('رقم التواصل', details.phone_e164 ? <Text selectable style={{ color: color.text, fontSize: 15, fontWeight: '800', writingDirection: 'ltr' }}>{ltrPhone(details.phone_e164)}</Text> : 'غير محدد')}
+              {row('وسيلة التوصيل', vehicle, true)}
+            </View>
+            {details.phone_e164 ? <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8 }}>
+              <Pressable onPress={() => void Linking.openURL(`tel:${details.phone_e164}`).catch(() => undefined)} accessibilityRole="link" style={{ flex: 1, minHeight: 44, borderRadius: 13, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>اتصال</Text></Pressable>
+              <Pressable onPress={() => void Linking.openURL(whatsappUrl(details.phone_e164!)).catch(() => undefined)} accessibilityRole="link" style={{ flex: 1, minHeight: 44, borderRadius: 13, backgroundColor: '#25D366', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#06210F', fontSize: 13.5, fontWeight: '900' }}>واتساب</Text></Pressable>
+            </View> : null}
+            {pending ? <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8, marginTop: 4 }}>
+              <Pressable disabled={working || !online} onPress={() => void decide(true)} accessibilityRole="button" accessibilityState={{ busy: working }} style={{ flex: 1, minHeight: 50, borderRadius: 15, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', opacity: working || !online ? 0.55 : 1 }}><Text style={{ color: color.background, fontSize: 15, fontWeight: '900' }}>{working ? 'لحظة…' : 'قبول'}</Text></Pressable>
+              <Pressable disabled={working || !online} onPress={() => void decide(false)} accessibilityRole="button" style={{ flex: 1, minHeight: 50, borderRadius: 15, borderWidth: 1, borderColor: adminTone.bad.fg, alignItems: 'center', justifyContent: 'center', opacity: working || !online ? 0.55 : 1 }}><Text style={{ color: adminTone.bad.fg, fontSize: 15, fontWeight: '900' }}>رفض</Text></Pressable>
+            </View> : <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right' }}>تمت مراجعة هذا الطلب.</Text>}
+          </> : null}
+      </View>
+    </View>
+  </Modal>;
+}
+
 function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: boolean; onBadge: AdminBadgeSetter }) {
   const { colors: color } = useMobileTheme();
   const online = useInternetAvailable();
@@ -2496,6 +2565,7 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
   const [refreshing, setRefreshing] = useState(false);
   const [working, setWorking] = useState('');
   const [segment, setSegment] = useState<'all' | 'on'>('all');
+  const [openApplicant, setOpenApplicant] = useState<string | null>(null);
   const channelKey = useRef(newRequestKey());
   const refresh = useCallback(async () => {
     if (!supabase) return;
@@ -2542,14 +2612,15 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
   const team = rows.filter((row) => row.review_status !== 'pending' && (segment === 'all' || (row.review_status === 'approved' && row.is_online)));
   const onlineCount = rows.filter((row) => row.review_status === 'approved' && row.is_online).length;
   const manualRefresh = async () => { if (!online && !(await recheckBackend())) { setMessage('التحديث يحتاج اتصالاً بالإنترنت.'); return; } setRefreshing(true); invalidateAdminNames(); await refreshNow(); setRefreshing(false); };
-  const review = async (id: string, approved: boolean) => {
-    if (!supabase) return;
-    if (!approved && !(await confirmAction('رفض طلب الانضمام؟', `رح يتم رفض طلب ${nameOf(id)}.`, 'رفض الطلب'))) return;
+  const review = async (id: string, approved: boolean): Promise<boolean> => {
+    if (!supabase) return false;
+    if (!approved && !(await confirmAction('رفض طلب الانضمام؟', `رح يتم رفض طلب ${nameOf(id)}.`, 'رفض الطلب'))) return false;
     setWorking(id);
     const { error } = await supabase.rpc('review_driver_application', { p_user_id: id, p_approved: approved });
     setWorking('');
-    if (error) { setMessage('ما قدرنا نحفظ قرار المراجعة.'); return; }
-    setMessage(approved ? 'تم اعتماد السائق.' : 'تم رفض الطلب.'); await refreshNow();
+    if (error) { setMessage('ما قدرنا نحفظ قرار المراجعة.'); return false; }
+    setMessage(approved ? 'تم قبول السائق.' : 'تم رفض الطلب.'); await refreshNow();
+    return true;
   };
   const statusOf = (row: AdminDriverRow): { label: string; tone: keyof typeof adminTone | 'mute' } => row.review_status === 'suspended' ? { label: 'موقوف مؤقتاً', tone: 'bad' } : row.review_status === 'rejected' ? { label: 'مرفوض', tone: 'mute' } : !row.is_online ? { label: 'غير متصل', tone: 'mute' } : busyDrivers[row.user_id] ? { label: 'عنده طلب', tone: 'warn' } : { label: 'متاح', tone: 'ok' };
   const avatar = (id: string) => <View style={{ width: 40, height: 40, borderRadius: 20, overflow: 'hidden', borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}>{avatarUrls[id] ? <Image source={avatarSource(avatarUrls[id], avatarPaths[id] ?? null)} cachePolicy="memory-disk" style={{ width: '100%', height: '100%' }} contentFit="cover" accessibilityLabel={`صورة ${nameOf(id)}`} /> : <Text style={{ color: color.primary, fontSize: 16, fontWeight: '900' }}>{nameOf(id).slice(0, 1)}</Text>}</View>;
@@ -2557,13 +2628,11 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
     {loading ? <ActivityIndicator color={color.primary} style={{ margin: 24 }} /> : <>
       {pending.length ? <>
         <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>طلبات الانضمام · {pending.length}</Text>
-        {pending.map((row) => <View key={row.user_id} style={{ backgroundColor: color.surface, borderColor: '#C98A2B', borderWidth: 1, borderRadius: 20, padding: 14, gap: 12 }}>
-          <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11 }}>{avatar(row.user_id)}<View style={{ flex: 1 }}><Text style={{ color: color.text, fontSize: 16, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{nameOf(row.user_id)}</Text><Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{row.vehicle_description || 'بدون وصف للمركبة'} · {timeAgo(row.created_at)}</Text></View></View>
-          <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8 }}>
-            <Pressable disabled={!!working || !online} onPress={() => void review(row.user_id, true)} accessibilityRole="button" style={{ flex: 1, minHeight: 44, borderRadius: 13, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', opacity: working || !online ? 0.55 : 1 }}><Text style={{ color: color.background, fontSize: 14, fontWeight: '900' }}>{working === row.user_id ? 'لحظة…' : 'اعتماد'}</Text></Pressable>
-            <Pressable disabled={!!working || !online} onPress={() => void review(row.user_id, false)} accessibilityRole="button" style={{ flex: 1, minHeight: 44, borderRadius: 13, borderWidth: 1, borderColor: adminTone.bad.fg, alignItems: 'center', justifyContent: 'center', opacity: working || !online ? 0.55 : 1 }}><Text style={{ color: adminTone.bad.fg, fontSize: 14, fontWeight: '900' }}>رفض</Text></Pressable>
-          </View>
-        </View>)}
+        {pending.map((row) => <Pressable key={row.user_id} onPress={() => setOpenApplicant(row.user_id)} accessibilityRole="button" accessibilityLabel={`طلب ${nameOf(row.user_id)}. شوف المعلومات`} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, backgroundColor: color.surface, borderColor: '#C98A2B', borderWidth: 1, borderRadius: 20, padding: 14 }}>
+          {avatar(row.user_id)}
+          <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 16, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{nameOf(row.user_id)}</Text><Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{row.vehicle_description || 'بدون وسيلة توصيل'} · قدّم {timeAgo(row.created_at)}</Text></View>
+          <Text style={{ color: '#F0CC83', fontSize: 12.5, fontWeight: '900' }}>شوف الطلب ‹</Text>
+        </Pressable>)}
       </> : null}
       <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>الفريق</Text>
       <AdminSegment items={[{ key: 'all', label: 'الكل' }, { key: 'on', label: 'متصل' }]} value={segment} onChange={setSegment} />
@@ -2571,6 +2640,7 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
         {team.map((row, index) => { const status = statusOf(row); return <View key={row.user_id} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, padding: 12, borderTopWidth: index ? 1 : 0, borderTopColor: color.border }}>{avatar(row.user_id)}<View style={{ flex: 1 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 15, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{nameOf(row.user_id)}</Text><Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{row.vehicle_description || 'بدون وصف للمركبة'}</Text></View><AdminPill label={status.label} tone={status.tone} /></View>; })}
       </View> : <AdminEmpty title="ما في سائقين هون" hint={segment === 'on' ? 'ما في سائق متصل حالياً.' : 'السائقين المسجلين بيظهروا هون.'} />}
     </>}
+    {openApplicant ? <AdminApplicantSheet key={openApplicant} applicantId={openApplicant} name={nameOf(openApplicant)} avatar={avatar(openApplicant)} working={working === openApplicant} online={online} onReview={(approved) => review(openApplicant, approved)} onClose={() => setOpenApplicant(null)} /> : null}
   </AdminTabShell>;
 }
 
@@ -3042,14 +3112,17 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
     const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') void loadFeedbackBadge(); });
     return () => { active = false; void client.removeChannel(channel); subscription.remove(); };
   }, [online, userId, setBadge]);
-  // Tapping a «ملاحظة جديدة» push opens «المزيد» and loads the list.
+  // Tapping a «ملاحظة جديدة» push opens «المزيد» and loads the list; a driver application opens «السائقون».
   useEffect(() => {
     if (Platform.OS === 'web') return;
     const handle = (response: NotificationResponse | null) => {
-      if (!response || response.notification.request.content.data?.eventType !== 'app_feedback') return;
+      const eventType = response?.notification.request.content.data?.eventType;
+      if (!response || (eventType !== 'app_feedback' && eventType !== 'driver_application')) return;
       const id = response.notification.request.identifier;
       if (handledFeedbackPushes.has(id)) return;
       handledFeedbackPushes.add(id);
+      // «طلب انضمام سائق جديد» opens the drivers tab, where the application waits at the top.
+      if (eventType === 'driver_application') { openTab('drivers'); return; }
       openTab('more');
       setFeedbackOpenSignal((n) => n + 1);
     };
@@ -3884,7 +3957,7 @@ function OffersScreen({ balance, enabled, onBack }: { balance: number; lifetime?
   </View>;
 }
 
-function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, showDriverFlow, driverStatus = null, theme, onToggleTheme, onShowGuide, onRegisterBackAction }: { onShowGuide?: () => void; driverStatus?: string | null; onSignOut: () => void; userId: string; email: string; inviteToken?: string; openOrderId?: string; showDriverFlow: boolean; theme: 'dark' | 'light'; onToggleTheme: () => void; onRegisterBackAction: (action: (() => boolean) | null) => void }) {
+function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, showDriverFlow, driverStatus = null, onDriverApplied, theme, onToggleTheme, onShowGuide, onRegisterBackAction }: { onShowGuide?: () => void; driverStatus?: string | null; onDriverApplied?: () => void; onSignOut: () => void; userId: string; email: string; inviteToken?: string; openOrderId?: string; showDriverFlow: boolean; theme: 'dark' | 'light'; onToggleTheme: () => void; onRegisterBackAction: (action: (() => boolean) | null) => void }) {
   const { colors: c, styles: s } = useMobileTheme();
   const online = useInternetAvailable();
   const [request, setRequest] = useState('');
@@ -4068,9 +4141,11 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (!supabase) return;
     let active = true;
     // The driver-application status is already known by SignedInHome; no extra request here.
-    if (active && driverStatus) setTab((current) => current === 'home' ? 'profile' : current);
+    // Only someone who opened an invite link lands on «حسابي»; a customer who applied from the app
+    // keeps opening on the home screen and sees the status card in «حسابي».
+    if (active && driverStatus && inviteToken) setTab((current) => current === 'home' ? 'profile' : current);
     return () => { active = false; };
-  }, [driverStatus]);
+  }, [driverStatus, inviteToken]);
   useEffect(() => {
     let active = true;
     draftDirty.current = false;
@@ -4746,13 +4821,13 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           {selectedAddress ? <View style={s.profileAddressSummary}><Text style={s.profileAddressName}>{selectedAddress.label}</Text><Text style={s.profileAddressLine}>{selectedAddress.neighborhood}، {selectedAddress.city}</Text><Text style={s.profileAddressLine}>{selectedAddress.street}{selectedAddress.building ? '، بناء ' + selectedAddress.building : ''}</Text><View style={{marginTop:8,paddingTop:8,borderTopWidth:1,borderTopColor:c.border}}><Text style={s.profileAddressLine}>رقم التواصل</Text><Text style={[s.profileAddressPhone,{marginTop:3,fontSize:14,writingDirection:'ltr',textAlign:'left'}]}>{ltrPhone(selectedAddress.contact_phone)}</Text></View></View> : <View style={s.profileAddressEmpty}><Text style={s.profileAddressEmptyTitle}>ما أضفت عنوان توصيل بعد</Text><Text style={s.profileAddressLine}>أضف عنوانك حتى يصير إرسال الطلب أسرع.</Text></View>}
           <Pressable onPress={() => navigate('addresses')} style={[s.profileSectionAction, s.profileSectionActionPrimary]} accessibilityRole="button"><Text style={[s.profileSectionActionText, s.profileSectionActionTextPrimary]}>{selectedAddress ? 'تعديل العنوان' : 'إضافة عنوان توصيل'}</Text><SymbolView name={{ ios: 'pencil', android: 'edit', web: 'edit' }} tintColor={theme === 'light' ? '#17210F' : c.background} size={17}/></Pressable>
         </View>
+        {inviteToken && !driverStatus ? <DriverApplicationFlow key={inviteToken} userId={userId} initialToken={inviteToken} knownStatus={driverStatus}/> : <DriverJoinCard theme={theme} userId={userId} status={driverStatus} online={online} defaultName={profileName} onApplied={() => onDriverApplied?.()}/>}
         <View style={s.profileSectionCard}><View style={[s.profileSectionHeading,{flexDirection:'row'}]}><Text style={[s.profileSectionTitle,{flex:0}]}>المظهر</Text><View style={s.profileHeadingIcon}><SymbolView name={{ios:'circle.lefthalf.filled',android:'contrast',web:'contrast'}} tintColor={c.primary} size={21}/></View></View><Pressable onPress={onToggleTheme} accessibilityRole="switch" accessibilityState={{checked:theme==='dark'}} accessibilityLabel={theme === 'dark' ? 'تفعيل الوضع الفاتح' : 'تفعيل الوضع الداكن'} style={{minHeight:58,flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingHorizontal:8}}><View style={s.profileThemeCopy}><Text style={s.profileThemeTitle}>الوضع {theme === 'dark' ? 'الداكن' : 'الفاتح'}</Text><Text style={s.profileThemeHint}>التبديل إلى الوضع {theme === 'dark' ? 'الفاتح' : 'الداكن'}</Text></View><View style={{width:52,height:30,borderRadius:15,backgroundColor:theme==='dark'?'#779C38':c.border,justifyContent:'center'}}><View style={{position:'absolute',left:theme==='dark'?25:3,top:3,width:24,height:24,borderRadius:12,backgroundColor:'#F5F5F5'}}/></View></Pressable></View>
         <PushStatusCard userId={userId} />
         <AppExtrasSection theme={theme} role="customer" onShowGuide={onShowGuide}/>
         <LegalLinksSection theme={theme}/>
         <Pressable onPress={onSignOut} style={[s.profileLogout,{marginTop:64,borderColor:c.border}]} accessibilityRole="button"><SymbolView name={{ ios: 'rectangle.portrait.and.arrow.right', android: 'logout', web: 'logout' }} tintColor={c.muted} size={19}/><Text style={[s.profileLogoutText,{color:c.muted}]}>تسجيل الخروج</Text></Pressable>
         <Text style={s.versionStamp}>{buildStamp}</Text>
-        {showDriverFlow && <DriverApplicationFlow key={inviteToken ?? 'driver-application'} userId={userId} initialToken={inviteToken} knownStatus={driverStatus}/>}
       </StaggeredSections></View>}
       </StaggeredSections>
       <View style={tab === 'notifications' ? undefined : s.hidden}>
