@@ -65,6 +65,9 @@ function useMobileTheme() {
   return theme;
 }
 const mobileThemeKey = 'labbayk-theme';
+// Which screen this device opened last, so the launch skeleton has the right shape from the first frame.
+const bootShellKey = 'labbayk-boot-shell';
+type BootShell = 'admin' | 'app';
 const buildStamp = Updates.createdAt
   ? `آخر تحديث: ${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(Updates.createdAt)}`
   : 'وقت التحديث غير متاح';
@@ -1801,7 +1804,7 @@ function DriverWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onSho
   </SafeAreaView>;
 }
 
-function SignedInHome({ userId, email, accountCreatedAt, inviteToken, openOrderId, onSignOut, theme, onToggleTheme, onRegisterBackAction }: { userId: string; email: string; accountCreatedAt?: string; inviteToken?: string; openOrderId?: string; onSignOut: () => void; theme: 'dark' | 'light'; onToggleTheme: () => void; onRegisterBackAction: (action: (() => boolean) | null) => void }) {
+function SignedInHome({ bootShell, userId, email, accountCreatedAt, inviteToken, openOrderId, onSignOut, theme, onToggleTheme, onRegisterBackAction }: { bootShell: BootShell; userId: string; email: string; accountCreatedAt?: string; inviteToken?: string; openOrderId?: string; onSignOut: () => void; theme: 'dark' | 'light'; onToggleTheme: () => void; onRegisterBackAction: (action: (() => boolean) | null) => void }) {
   const online = useInternetAvailable();
   const [reviewStatus, setReviewStatus] = useState<string | null>(null);
   const [roles, setRoles] = useState<string[]>([]);
@@ -1831,6 +1834,8 @@ function SignedInHome({ userId, email, accountCreatedAt, inviteToken, openOrderI
     return () => { active = false; };
   }, [userId]);
   const currentRole: OnboardingRole | 'admin' | null = !checked || (isOwner && reviewStatus !== 'approved' && !roles.includes('super_admin')) ? null : roles.includes('super_admin') ? 'admin' : reviewStatus === 'approved' ? 'driver' : 'customer';
+  const openedShell: BootShell | null = checked ? (roles.includes('super_admin') ? 'admin' : 'app') : null;
+  useEffect(() => { if (openedShell) void AsyncStorage.setItem(bootShellKey, openedShell).catch(() => undefined); }, [openedShell]);
   // The intro shows once, right after sign-in, to people it is new for:
   // - customers whose account was just created (within ACCOUNT_IS_NEW_DAYS), not existing customers on a new phone;
   // - drivers the first time they open the driver space after approval.
@@ -1891,7 +1896,7 @@ function SignedInHome({ userId, email, accountCreatedAt, inviteToken, openOrderI
     })();
     return () => { active = false; };
   }, [online, userId, roleTick]);
-  if (supabase && online && !checked) return <AppShellSkeleton />;
+  if (supabase && online && !checked) return <BootSkeleton shell={bootShell} />;
   if (roles.includes('super_admin')) return <AdminWorkspace userId={userId} email={email} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme}/>;
   if (isOwner && reviewStatus !== 'approved') return <StoreOwnerWorkspace userId={userId} email={email} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} />;
   const guide = guideRole ? <OnboardingFlow key={guideRole} role={guideRole} visible theme={theme} onDone={closeGuide} /> : null;
@@ -2517,6 +2522,41 @@ const ADMIN_TABS: { key: AdminTabKey; label: string; symbol: { ios: SFSymbol; an
   { key: 'stores', label: 'المتاجر', symbol: { ios: 'storefront', android: 'storefront', web: 'storefront' } },
 ];
 /** Floating capsule with the four admin tabs: the open one widens and shows its name on lime. */
+// Loading rows of the admin orders list; the launch skeleton uses the same rows so it flows straight into the list.
+function AdminOrderRowsSkeleton() {
+  const { colors: color } = useMobileTheme();
+  return <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, overflow: 'hidden' }}>{[0, 1, 2, 3].map((item) => <View key={item} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, padding: 14, borderTopWidth: item ? 1 : 0, borderTopColor: color.border }}>{sk(10, 10, { borderRadius: 5 })}<View style={{ flex: 1, gap: 6 }}>{sk('70%', 13, { alignSelf: 'flex-start' })}{sk('45%', 11, { alignSelf: 'flex-start' })}</View>{sk(64, 30, { borderRadius: 12 })}</View>)}</View>;
+}
+
+// What an admin sees while the app opens: the orders screen itself, empty and pulsing.
+function AdminShellSkeleton() {
+  const { colors: color, styles: style } = useMobileTheme();
+  const insets = useSafeAreaInsets();
+  const dark = color.primary !== '#343A32';
+  return <SafeAreaView edges={['top']} style={[style.safe, { flex: 1 }]}>
+    <View accessibilityRole="progressbar" accessibilityLabel="جاري التحميل" style={{ flex: 1 }}>
+      <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10 }}>
+        <View style={{ flex: 1 }}>{sk(104, 26, { alignSelf: 'flex-start', marginVertical: 2 })}</View>
+        {sk(42, 42, { borderRadius: 21 })}
+        {sk(42, 42, { borderRadius: 21 })}
+      </View>
+      <View style={{ paddingHorizontal: 14, paddingTop: 2, gap: 12 }}>
+        <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8 }}>{[0, 1, 2].map((item) => <View key={item} style={{ flex: 1, gap: 7, paddingHorizontal: 12, paddingVertical: 12, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface }}>{sk('70%', 11, { alignSelf: 'flex-start' })}{sk(26, 18, { alignSelf: 'flex-start' })}</View>)}</View>
+        <AdminOrderRowsSkeleton />
+      </View>
+      <View style={{ position: 'absolute', left: 12, right: 12, bottom: 12 + insets.bottom, height: 62, borderRadius: 31, direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 4, padding: 6, backgroundColor: dark ? '#1C2A22' : '#18201A', borderWidth: dark ? 1 : 0, borderColor: '#2E4236' }}>
+        <View style={{ flex: 2.1, height: 50, borderRadius: 25, backgroundColor: '#B7FF30', opacity: 0.35 }} />
+        {[0, 1, 2].map((item) => <View key={item} style={{ flex: 1, alignItems: 'center' }}><View style={{ width: 22, height: 22, borderRadius: 7, backgroundColor: '#93A69A', opacity: 0.3 }} /></View>)}
+      </View>
+    </View>
+  </SafeAreaView>;
+}
+
+/** The launch skeleton: shaped like the screen this device opened last (admin or the others). */
+function BootSkeleton({ shell }: { shell: BootShell }) {
+  return shell === 'admin' ? <AdminShellSkeleton /> : <AppShellSkeleton />;
+}
+
 function AdminTabBar({ tab, badges, theme, onOpen }: { tab: AdminTabKey; badges: Record<string, number>; theme: 'dark' | 'light'; onOpen: (key: AdminTabKey) => void }) {
   const insets = useSafeAreaInsets();
   const idle = theme === 'dark' ? '#93A69A' : '#AEB8AE';
@@ -3879,7 +3919,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const searchActive = searchOpen || !!search || filtersOn;
   const totalOf = (order: AdminMobileOrder) => { if (order.status === 'cancelled') return null; const collected = cashCollected[order.id] ?? order.cash_collected_minor ?? null; return collected ?? (order.purchase_amount_minor === null ? null : order.purchase_amount_minor + order.delivery_fee_minor - order.loyalty_discount_minor); };
   let body: ReactNode;
-  if (loading) body = <View style={box}>{[0, 1, 2, 3].map((item) => <View key={item} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, padding: 14, borderTopWidth: item ? 1 : 0, borderTopColor: color.border }}>{sk(10, 10, { borderRadius: 5 })}<View style={{ flex: 1, gap: 6 }}>{sk('70%', 13, { alignSelf: 'flex-start' })}{sk('45%', 11, { alignSelf: 'flex-start' })}</View>{sk(64, 30, { borderRadius: 12 })}</View>)}</View>;
+  if (loading) body = <AdminOrderRowsSkeleton />;
   else if (lane === 'q') body = queue.length ? <View style={box}>{queue.slice(0, visible).map((order, index) => {
     const decision = decisionOf(order);
     const primary = decision.act !== 'call' && decision.act !== 'open';
@@ -5092,6 +5132,9 @@ export default function HomeScreen() {
   const [sessionReleaseNoteVisible, setSessionReleaseNoteVisible] = useState(false);
   const [ready, setReady] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  // Theme and skeleton shape are read before the first skeleton draws: no dark flash, no wrong shape.
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
+  const [bootShell, setBootShell] = useState<BootShell>('app');
   const colors = theme === 'light' ? lightPalette : tokens.color;
   const styles = useMemo(() => stylesForTheme(styleDefinitions as unknown as Record<string, Record<string, unknown>>, theme), [theme]);
   const themeContext = useMemo(() => ({ colors, styles }), [colors, styles]);
@@ -5124,9 +5167,11 @@ export default function HomeScreen() {
   }, [ready, session?.user.id, passwordRecovery, signingOut, router, promptExit]);
   useEffect(() => {
     let active = true;
-    void AsyncStorage.getItem(mobileThemeKey).then((savedTheme) => {
-      if (active && savedTheme === 'light') setTheme('light');
-    }).catch(() => {});
+    void AsyncStorage.multiGet([mobileThemeKey, bootShellKey]).then(([[, savedTheme], [, savedShell]]) => {
+      if (!active) return;
+      if (savedTheme === 'light') setTheme('light');
+      if (savedShell === 'admin') setBootShell('admin');
+    }).catch(() => {}).finally(() => { if (active) setPrefsLoaded(true); });
     return () => { active = false; };
   }, []);
   useEffect(() => {
@@ -5261,13 +5306,15 @@ export default function HomeScreen() {
   };
   const screen = !supabaseConfigured
     ? <AuthScreen inviteToken={inviteToken || undefined} theme={theme} />
+    : !prefsLoaded
+      ? <View style={{ flex: 1, backgroundColor: colors.background }} />
     : !ready
-      ? <AppShellSkeleton />
+      ? <BootSkeleton shell={bootShell} />
       : passwordRecovery
         ? <PasswordRecoveryScreen onDone={() => setPasswordRecovery(false)} theme={theme} />
       : !session
         ? <AuthScreen inviteToken={inviteToken || undefined} theme={theme} />
-      : <SignedInHome userId={session.user.id} email={session.user.email ?? ''} accountCreatedAt={session.user.created_at} inviteToken={inviteToken || undefined} openOrderId={openOrderId} onRegisterBackAction={registerInternalBackAction} onSignOut={async () => {
+      : <SignedInHome bootShell={bootShell} userId={session.user.id} email={session.user.email ?? ''} accountCreatedAt={session.user.created_at} inviteToken={inviteToken || undefined} openOrderId={openOrderId} onRegisterBackAction={registerInternalBackAction} onSignOut={async () => {
           // Show progress right away and never wait more than a few seconds on a weak connection.
           const upTo = (task: Promise<unknown>, ms: number) => Promise.race([task, new Promise((resolve) => setTimeout(resolve, ms))]);
           setSigningOut(true);
