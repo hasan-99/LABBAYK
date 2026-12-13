@@ -2513,9 +2513,11 @@ function AdminMoneyTab({ userId, active, onBadge, onOpenOrder }: { userId: strin
         {page.filter(({ row }) => dayLabel(row.created_at) === day).map(({ row, after }) => {
           const detail = row.order_id ? ledgerDetails[row.order_id] : undefined; const open = openEntry === row.id; const credit = row.amount_minor > 0;
           return <View key={row.id} style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, overflow: 'hidden' }}>
-            <Pressable onPress={() => setOpenEntry(open ? null : row.id)} accessibilityRole="button" accessibilityState={{ expanded: open }} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, padding: 12 }}>
+            {/* A commission opens its order straight away (full details, receipt with the commission); payments and corrections still expand in place. */}
+            <Pressable onPress={() => { if (row.entry_type === 'delivery_commission' && row.order_id) onOpenOrder(row.order_id); else setOpenEntry(open ? null : row.id); }} accessibilityRole="button" accessibilityHint={row.entry_type === 'delivery_commission' && row.order_id ? 'يفتح تفاصيل الطلب' : undefined} accessibilityState={row.entry_type === 'delivery_commission' && row.order_id ? undefined : { expanded: open }} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, padding: 12 }}>
               <View style={{ flex: 1 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>{entryLabel(row)}</Text><Text style={{ color: color.muted, fontSize: 12, textAlign: 'right' }}>{notificationTimeFormatter.format(new Date(row.created_at))}</Text></View>
               <View style={{ alignItems: 'flex-start' }}><Text style={{ color: credit ? adminTone.ok.fg : adminTone.bad.fg, fontSize: 15, fontWeight: '900', writingDirection: 'ltr', textAlign: 'left' }}>{credit ? '+' : sign(row.amount_minor)}{numberFormatter.format(Math.abs(row.amount_minor))}</Text><Text style={{ color: color.muted, fontSize: 11.5, textAlign: 'left' }}>الرصيد بعدها <Text style={{ writingDirection: 'ltr' }}>{sign(after)}{numberFormatter.format(Math.abs(after))}</Text></Text></View>
+              {row.entry_type === 'delivery_commission' && row.order_id ? <Text style={{ color: color.muted, fontSize: 20, fontWeight: '700' }}>‹</Text> : null}
             </Pressable>
             {open ? <View style={{ borderTopWidth: 1, borderTopColor: color.border, backgroundColor: color.background, padding: 12, gap: 7 }}>
               {row.entry_type === 'delivery_commission' ? <>
@@ -2951,9 +2953,9 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const hasServerData = useRef(false);
   const applySnapshot = useCallback((snapshot: AdminOrdersSnapshot) => {
     setOrders(snapshot.orders); setDrivers(snapshot.drivers); setNames(snapshot.names); namesRef.current = snapshot.names;
-    setAddresses(snapshot.addresses); setDriverPhones(snapshot.driverPhones); setDeclines(snapshot.declines); setPending(snapshot.pending); setOpenDisputes(snapshot.openDisputes);
-    setCashCollected(Object.fromEntries(snapshot.orders.map((order) => [order.id, order.cash_collected_minor])));
-    setDeliveryNotes(Object.fromEntries(snapshot.orders.flatMap((order) => order.delivery_note ? [[order.id, order.delivery_note]] : [])));
+    setAddresses((current) => ({ ...current, ...snapshot.addresses })); setDriverPhones((current) => ({ ...current, ...snapshot.driverPhones })); setDeclines(snapshot.declines); setPending(snapshot.pending); setOpenDisputes(snapshot.openDisputes);
+    setCashCollected((current) => ({ ...current, ...Object.fromEntries(snapshot.orders.map((order) => [order.id, order.cash_collected_minor])) }));
+    setDeliveryNotes((current) => ({ ...current, ...Object.fromEntries(snapshot.orders.flatMap((order) => order.delivery_note ? [[order.id, order.delivery_note]] : [])) }));
   }, []);
   useEffect(() => {
     let active = true;
@@ -3139,8 +3141,31 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   useEffect(() => {
     if (!focusOrderId) return;
     const target = orders.find((order) => order.id === focusOrderId);
-    if (target) { openSheet(target); onFocusHandled(); }
-  }, [focusOrderId, orders, openSheet, onFocusHandled]);
+    if (target) { openSheet(target); onFocusHandled(); return; }
+    // An older order (outside the latest 150 in the list), opened from a driver's account history or a
+    // report: fetch it on its own so the full order still opens instead of nothing happening.
+    if (loading || !supabase) return;
+    const client = supabase;
+    let alive = true;
+    void (async () => {
+      const { data, error } = await client.from('orders').select('id,is_urgent,customer_id,address_id,accepted_at,delivered_at,delivery_proof_path,purchase_amount_minor,request_text,status,delivery_fee_minor,delivery_quote_set_at,driver_id,created_at,cash_collected_minor,delivery_note,loyalty_points_redeemed,loyalty_discount_minor,loyalty_discount_tier_points,shopping_admin_alerted_at,delivery_admin_alerted_at').eq('id', focusOrderId).maybeSingle();
+      if (!alive) return;
+      if (error || !data) { onFocusHandled(); setMessage('ما قدرنا نفتح هالطلب. تأكد من الاتصال وجرّب مرة ثانية.'); return; }
+      const [addressResult, phoneResult] = await Promise.all([
+        data.address_id ? client.from('addresses').select('id,label,street,city,neighborhood,building,landmark,contact_phone').eq('id', data.address_id).maybeSingle() : Promise.resolve(null),
+        data.driver_id ? client.from('driver_profiles').select('user_id,phone_e164').eq('user_id', data.driver_id).maybeSingle() : Promise.resolve(null),
+      ]);
+      if (!alive) return;
+      const address = addressResult?.data;
+      if (address) setAddresses((current) => ({ ...current, [address.id]: address }));
+      const phone = phoneResult?.data;
+      if (phone?.phone_e164) setDriverPhones((current) => ({ ...current, [phone.user_id]: phone.phone_e164! }));
+      setCashCollected((current) => ({ ...current, [data.id]: data.cash_collected_minor }));
+      if (data.delivery_note) setDeliveryNotes((current) => ({ ...current, [data.id]: data.delivery_note! }));
+      openSheet(data); onFocusHandled();
+    })();
+    return () => { alive = false; };
+  }, [focusOrderId, orders, loading, openSheet, onFocusHandled, setMessage]);
   useEffect(() => {
     setDispute(null);
     if (!sheet || !(sheet.status === 'disputed' || openDisputes[sheet.id]) || !supabase) return;
