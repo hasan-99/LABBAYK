@@ -118,13 +118,34 @@ function Chip({ p, label, on, onPress }: { p: Palette; label: string; on: boolea
     <Text style={{ color: on ? p.onAccent : p.text, fontSize: 14, fontWeight: '800' }}>{label}</Text></Pressable>;
 }
 
+// Whether the database has store_owner_catalog (null = not known yet in this run of the app). Until the
+// migration is applied the app keeps the older two-step read, without losing time asking for the missing function.
+let catalogFunction: 'present' | 'missing' | null = null;
 /** The owner's stores, their menu and phone numbers. null = the request failed. */
 async function loadCatalog(userId: string, signal: AbortSignal): Promise<OwnerCatalog | null> {
   if (!supabase) return null;
-  // Every visible store is readable by every signed-in user, so the owner's own stores are picked explicitly.
-  let linked = await supabase.from('store_owners').select('store_id,phone').eq('user_id', userId).abortSignal(signal);
-  // Older project schemas may not have the phone column; a network error is not retried with another query.
-  if (linked.error && isSchemaError(linked.error)) linked = (await supabase.from('store_owners').select('store_id').eq('user_id', userId).abortSignal(signal)) as unknown as typeof linked;
+  const readLinks = async () => {
+    // Every visible store is readable by every signed-in user, so the owner's own stores are picked explicitly.
+    let result = await supabase!.from('store_owners').select('store_id,phone').eq('user_id', userId).abortSignal(signal);
+    // Older project schemas may not have the phone column; a network error is not retried with another query.
+    if (result.error && isSchemaError(result.error)) result = (await supabase!.from('store_owners').select('store_id').eq('user_id', userId).abortSignal(signal)) as unknown as typeof result;
+    return result;
+  };
+  let linksRequest: ReturnType<typeof readLinks> | null = null;
+  if (catalogFunction !== 'missing') {
+    // the first time, the older read starts alongside, so an older database costs no extra wait
+    if (catalogFunction === null) linksRequest = readLinks();
+    // one request for everything (stores, menu, phones) instead of two in a row
+    const { data, error } = await supabase.rpc('store_owner_catalog').abortSignal(signal);
+    if (!error && data && typeof data === 'object' && !Array.isArray(data)) {
+      catalogFunction = 'present';
+      const row = data as { stores?: unknown; items?: unknown; phones?: unknown };
+      return { stores: (row.stores ?? []) as OStore[], items: (row.items ?? []) as OItem[], phones: (row.phones ?? {}) as Record<string, string | null> };
+    }
+    if (!error || !isSchemaError(error)) { void linksRequest?.catch(() => undefined); return null; }
+    catalogFunction = 'missing';
+  }
+  const linked = await (linksRequest ?? readLinks());
   if (linked.error) return null;
   const ids = (linked.data ?? []).map((row) => row.store_id);
   const phones = Object.fromEntries((linked.data ?? []).map((row) => [row.store_id, (row as { phone?: string | null }).phone ?? null]));
@@ -641,6 +662,10 @@ function dayTitle(iso: string, now: Date) {
 }
 type HistoryRow = Pick<OOrder, 'order_id' | 'store_status' | 'status' | 'created_at' | 'request_text' | 'price_minor'>;
 const isSale = (o: HistoryRow) => (o.store_status === 'picked' || ['purchased', 'delivering', 'delivered', 'settled'].includes(o.status)) && o.store_status !== 'rejected' && o.price_minor !== null;
+type SalesSummary = { day: string; todayTotal: number; todayCount: number; weekTotal: number; weekCount: number };
+const freshSales = (value: SalesSummary | null | undefined) => value && value.day === dayKey(new Date().toISOString()) ? value : null;
+// Set once the database answers that store_sales_summary does not exist yet: totals then come from the loaded list.
+let salesFunctionMissing = false;
 // Stays mounted once opened (hidden while another tab shows), so going back to it does not reload it.
 function HistoryTab({ p, userId, reloadSignal }: { p: Palette; userId: string; reloadSignal: number }) {
   const historyCacheKey = cacheKey(userId, 'store-owner-history');
@@ -651,9 +676,28 @@ function HistoryTab({ p, userId, reloadSignal }: { p: Palette; userId: string; r
   const [failed, setFailed] = useState(false);
   const serverRowsLoaded = useRef(false);
   const [serverHistoryCurrent, setServerHistoryCurrent] = useState(false);
+  const salesCacheKey = cacheKey(userId, 'store-owner-sales');
+  // totals counted by the server over every sale (the list below holds only the orders loaded so far)
+  const [sales, setSales] = useState<SalesSummary | null>(() => freshSales(readMemory<SalesSummary>(salesCacheKey)?.value));
+  const loadSales = useCallback(async () => {
+    if (!supabase || salesFunctionMissing) return;
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const t = timeoutSignal(READ_TIMEOUT_MS + 5000);
+    try {
+      const { data, error } = await supabase.rpc('store_sales_summary', { p_today_start: todayStart.toISOString(), p_week_start: new Date(now.getTime() - 7 * 86400000).toISOString() }).abortSignal(t.signal);
+      if (error) { if (isSchemaError(error)) { salesFunctionMissing = true; setSales(null); } return; }
+      const row = data?.[0];
+      if (!row) return;
+      const next: SalesSummary = { day: dayKey(now.toISOString()), todayTotal: Number(row.today_total), todayCount: Number(row.today_count), weekTotal: Number(row.week_total), weekCount: Number(row.week_count) };
+      setSales(next);
+      writePersisted(salesCacheKey, next);
+    } catch { /* the totals from the loaded list stay */ } finally { t.done(); }
+  }, [salesCacheKey]);
   const load = useCallback(async (before: string | null) => {
     if (!supabase) return;
     setLoading(true); setFailed(false);
+    if (!before) void loadSales();
     const t = timeoutSignal(READ_TIMEOUT_MS + 5000);
     const { data, error } = await supabase.rpc('store_order_history', { p_before: before, p_limit: 60 }).abortSignal(t.signal).then((result) => result, () => ({ data: null, error: { message: 'failed' } }));
     t.done();
@@ -668,7 +712,7 @@ function HistoryTab({ p, userId, reloadSignal }: { p: Palette; userId: string; r
       writePersisted(historyCacheKey, data);
     }
     setMore(data.length >= 60);
-  }, [historyCacheKey]);
+  }, [historyCacheKey, loadSales]);
   useEffect(() => {
     let alive = true;
     serverRowsLoaded.current = false;
@@ -677,9 +721,13 @@ function HistoryTab({ p, userId, reloadSignal }: { p: Palette; userId: string; r
       if (!alive || !cached || serverRowsLoaded.current) return;
       setRows(cached.value); setUpdatedAt(cached.at); setMore(cached.value.length >= 60);
     });
+    void readPersisted<SalesSummary>(salesCacheKey, OWNER_DATA_TTL_MS).then((entry) => {
+      const cached = freshSales(entry?.value);
+      if (alive && cached) setSales((current) => current ?? cached);
+    });
     void load(null);
     return () => { alive = false; };
-  }, [historyCacheKey, load]);
+  }, [historyCacheKey, load, salesCacheKey]);
   // pull-to-refresh on this tab reads the history again
   const seenSignal = useRef(reloadSignal);
   useEffect(() => {
@@ -697,14 +745,16 @@ function HistoryTab({ p, userId, reloadSignal }: { p: Palette; userId: string; r
   }, [rows]);
   const sum = (list: HistoryRow[]) => list.filter(isSale).reduce((t, o) => t + (o.price_minor ?? 0), 0);
   const count = (list: HistoryRow[]) => list.filter(isSale).length;
-  const tile = (title: string, list: HistoryRow[]) => <View style={{ flex: 1, backgroundColor: p.surface, borderRadius: 18, borderWidth: 1, borderColor: p.border, padding: 13, gap: 3 }}>
+  const tile = (title: string, list: HistoryRow[], server: { total: number; count: number } | null) => <View style={{ flex: 1, backgroundColor: p.surface, borderRadius: 18, borderWidth: 1, borderColor: p.border, padding: 13, gap: 3 }}>
     <Text style={{ color: p.muted, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>{title}</Text>
-    <Text style={{ color: p.text, fontSize: 18, fontWeight: '900', textAlign: 'right' }}>{money.format(sum(list))} ل.س</Text>
-    <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{count(list)} طلب مكتمل للمحل</Text>
+    <Text style={{ color: p.text, fontSize: 18, fontWeight: '900', textAlign: 'right' }}>{money.format(server ? server.total : sum(list))} ل.س</Text>
+    <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{server ? server.count : count(list)} طلب مكتمل للمحل</Text>
   </View>;
+  // yesterday's saved totals are not shown as today's
+  const serverSales = sales && sales.day === dayKey(new Date().toISOString()) ? sales : null;
   return <View style={{ gap: 14, paddingBottom: 10 }}>
     {updatedAt ? <Text style={{ color: p.muted, fontSize: 11.5, textAlign: 'right' }}>{serverHistoryCurrent ? 'آخر تحديث للسجل' : 'سجل محفوظ'} · {new Date(updatedAt).toLocaleTimeString('ar', { hour: 'numeric', minute: '2-digit' })}{loading ? ' · عم نحدّث…' : ''}</Text> : null}
-    <View style={{ flexDirection: 'row', gap: 10 }}>{tile('اليوم', view.todayRows)}{tile('آخر 7 أيام', view.weekRows)}</View>
+    <View style={{ flexDirection: 'row', gap: 10 }}>{tile('اليوم', view.todayRows, serverSales && { total: serverSales.todayTotal, count: serverSales.todayCount })}{tile('آخر 7 أيام', view.weekRows, serverSales && { total: serverSales.weekTotal, count: serverSales.weekCount })}</View>
     {failed && !loading ? <Pressable onPress={() => void load(null)} accessibilityRole="button" style={{ padding: 14, borderRadius: 16, backgroundColor: p.surface, borderWidth: 1, borderColor: p.border }}><Text style={{ color: p.text, textAlign: 'center', fontWeight: '800' }}>ما قدرنا نحمّل السجل. اضغط لإعادة المحاولة</Text></Pressable> : null}
     {!loading && !failed && !rows.length ? <Text style={{ color: p.muted, fontSize: 14, textAlign: 'center', marginTop: 10 }}>ما في طلبات منتهية لسا. بتظهر هون بعد ما تخلص.</Text> : null}
     {view.days.map((day) => <View key={day.key} style={{ gap: 8 }}>

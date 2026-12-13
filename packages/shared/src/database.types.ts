@@ -1214,6 +1214,8 @@ export type Database = {
       store_set_owner_phone: { Args: { p_store_id: string; p_phone: string | null }; Returns: undefined }
       store_update_details: { Args: { p_store_id: string; p_area: string; p_open_hour: number; p_close_hour: number }; Returns: undefined }
       store_set_item_available: { Args: { p_item_id: string; p_available: boolean }; Returns: undefined }
+      store_owner_catalog: { Args: never; Returns: Json }
+      store_sales_summary: { Args: { p_today_start: string; p_week_start: string }; Returns: { today_total: number; today_count: number; week_total: number; week_count: number }[] }
       server_now: { Args: Record<PropertyKey, never>; Returns: string }
       accept_order_offer: { Args: { p_offer_id: string }; Returns: string }
       adjust_driver_wallet: {
