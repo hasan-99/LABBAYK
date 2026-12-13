@@ -5,6 +5,7 @@ import { shrinkPhoto } from '@/lib/image-compress';
 import { launchPhotoPicker } from '@/lib/photo-picker';
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Share, Switch, TextInput, View, Linking } from 'react-native';
 import { SymbolView, type AndroidSymbol } from 'expo-symbols';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { sfName } from '@/lib/sf-symbols';
 import { AppText as Text } from '@/components/AppText';
 import { useAppToast } from '@/components/Toast';
@@ -195,12 +196,12 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
         const tone = STORE_TONE_COLORS[store.tone];
         const count = itemsByStore[store.id]?.length ?? itemCounts[store.id];
         const offersNow = activeCount(store.id);
-        const extra = [count === null || count === undefined ? '' : `${count} صنف`, offersNow ? `${offersNow} ${offersNow === 1 ? 'عرض' : 'عروض'}` : ''].filter(Boolean).join(' · ');
+        const extra = [count === null || count === undefined ? '' : `${count}\u00A0صنف`, offersNow ? `${offersNow}\u00A0${offersNow === 1 ? 'عرض' : 'عروض'}` : ''].filter(Boolean).join(' · ');
         return <Pressable key={store.id} onPress={() => setView({ kind: 'store', id: store.id, tab: 'info' })} accessibilityRole="button" accessibilityLabel={`فتح ${store.name}`} style={({ pressed }) => ({ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 11, borderTopWidth: index ? 1 : 0, borderTopColor: p.border, opacity: pressed ? 0.75 : 1 })}>
           <View style={{ width: 44, height: 44, borderRadius: 13, backgroundColor: tone.bg, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>{store.logo_path ? <Image source={{ uri: logoUrl(store.logo_path) ?? '' }} cachePolicy="memory-disk" contentFit="cover" style={{ width: '100%', height: '100%' }} accessibilityLabel={`شعار ${store.name}`} /> : <Sym name={ICON_SYMBOL[store.icon]} size={22} color={tone.fg} />}</View>
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
             <Text numberOfLines={1} style={{ color: p.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right' }}>{store.name}</Text>
-            <Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{kindLabel(store.kind)} · {store.area}{extra ? ` · ${extra}` : ''}</Text>
+            <Text numberOfLines={2} style={{ color: p.muted, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>{kindLabel(store.kind)} · {store.area}{extra ? ` · ${extra}` : ''}</Text>
           </View>
           {needsOwner(store.id) ? chip('بدون صاحب', 'gold') : chip(store.visible ? 'ظاهر' : 'مخفي', store.visible ? 'ok' : 'mute')}
           <Sym name="chevron_left" size={18} color={p.muted} />
@@ -333,10 +334,11 @@ function Chips<T extends string | number>({ p, label, options, value, onChange, 
   return <View style={{ gap: 7 }}><Label p={p}>{label}</Label>{scroll ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, flexDirection: 'row' }}>{list}</ScrollView> : <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{list}</View>}</View>;
 }
 function Sheet_({ p, title, onClose, children }: { p: Palette; title: string; onClose: () => void; children: ReactNode }) {
-  return <Modal transparent animationType="slide" onRequestClose={onClose}>
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: p.scrim }}>
+  const insets = useSafeAreaInsets();
+  return <Modal transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={onClose}>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined} style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: p.scrim }}>
       <Pressable onPress={onClose} accessibilityLabel="إغلاق" style={{ flex: 1 }} />
-      <View style={{ ...rtl, maxHeight: '90%', backgroundColor: p.sheet, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: p.border, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 22 }}>
+      <View style={{ ...rtl, maxHeight: '90%', backgroundColor: p.sheet, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: p.border, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 22 + insets.bottom }}>
         <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: p.border, marginBottom: 12 }} />
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14, paddingBottom: 8 }}><Text style={{ color: p.text, fontSize: 19, fontWeight: '900', textAlign: 'right' }}>{title}</Text>{children}</ScrollView>
       </View>

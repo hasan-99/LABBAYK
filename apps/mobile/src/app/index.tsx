@@ -1945,9 +1945,10 @@ function CustomerHomeSkeleton() {
 
 function FilterSheet({ title, options, value, onSelect, onClose }: { title: string; options: { key: string; label: string; sub?: string; initial?: string }[]; value: string; onSelect: (key: string) => void; onClose: () => void }) {
   const { colors: color } = useMobileTheme();
+  const insets = useSafeAreaInsets();
   return <Modal visible transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={onClose}>
     <Pressable style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' }} onPress={onClose} accessibilityLabel="إغلاق">
-      <Pressable onPress={() => {}} style={{ backgroundColor: color.surface, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderTopWidth: 1, borderColor: color.border, paddingHorizontal: 18, paddingTop: 12, paddingBottom: 26, maxHeight: '75%' }}>
+      <Pressable onPress={() => {}} style={{ backgroundColor: color.surface, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderTopWidth: 1, borderColor: color.border, paddingHorizontal: 18, paddingTop: 12, paddingBottom: 26 + insets.bottom, maxHeight: '75%' }}>
         <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: color.border, marginBottom: 8 }} />
         <Text style={{ color: color.text, fontSize: 20, fontWeight: '900', textAlign: 'left', marginBottom: 6 }}>{title}</Text>
         <ScrollView>
@@ -1965,6 +1966,7 @@ function FilterSheet({ title, options, value, onSelect, onClose }: { title: stri
 
 function CancelReasonSheet({ target, busy, warning, quickReasons, onClose, onConfirm }: { target: { id: string; label: string } | null; busy: boolean; warning?: string; quickReasons?: string[]; onClose: () => void; onConfirm: (reason: string) => void }) {
   const { colors: color } = useMobileTheme();
+  const insets = useSafeAreaInsets();
   const light = color.primary === '#343A32';
   const [reason, setReason] = useState('');
   const [focused, setFocused] = useState(false);
@@ -1975,7 +1977,7 @@ function CancelReasonSheet({ target, busy, warning, quickReasons, onClose, onCon
   return <Modal visible={!!target} transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => { if (!busy) onClose(); }}>
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
       <Pressable style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.6)' }} onPress={() => { if (!busy) onClose(); }} accessibilityLabel="إغلاق">
-        <Pressable onPress={() => {}} style={{ backgroundColor: color.surface, borderTopLeftRadius: 30, borderTopRightRadius: 30, borderWidth: 1, borderColor: color.border, paddingHorizontal: 18, paddingTop: 12, paddingBottom: 26, maxHeight: '90%' }}>
+        <Pressable onPress={() => {}} style={{ backgroundColor: color.surface, borderTopLeftRadius: 30, borderTopRightRadius: 30, borderWidth: 1, borderColor: color.border, paddingHorizontal: 18, paddingTop: 12, paddingBottom: 26 + insets.bottom, maxHeight: '90%' }}>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10, paddingBottom: 8 }}>
           <View style={{ width: 44, height: 5, borderRadius: 3, backgroundColor: color.border, alignSelf: 'center', marginBottom: 6 }} />
           <Text style={{ color: quickReasons ? danger : color.text, fontSize: 23, fontWeight: '900', textAlign: 'right' }}>إلغاء الطلب</Text>
@@ -1985,7 +1987,7 @@ function CancelReasonSheet({ target, busy, warning, quickReasons, onClose, onCon
           <TextInput value={reason} onChangeText={setReason} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} multiline editable={!busy} maxLength={300} placeholder={quickReasons ? 'اكتب السبب هون… (5 أحرف عالأقل)' : 'اكتب السبب هون…'} placeholderTextColor={color.muted} style={{ minHeight: 96, borderRadius: 16, borderWidth: 1, borderColor: ready || focused ? color.primary : color.border, backgroundColor: color.raised, color: color.text, paddingHorizontal: 12, paddingTop: 12, paddingBottom: 12, textAlign: 'right', textAlignVertical: 'top', fontSize: 15 }} accessibilityLabel="سبب الإلغاء" />
           <Text style={{ color: color.muted, fontSize: 12, textAlign: 'right' }}>{ready ? ' ' : 'السبب إجباري (5 أحرف على الأقل)'}</Text>
           {warning ? <View style={{ backgroundColor: light ? '#FFF3D6' : '#2A2216', borderColor: light ? '#E9C77A' : '#5A4620', borderWidth: 1, borderRadius: 14, padding: 10 }}><Text style={{ color: light ? '#7A5200' : '#F5C062', fontSize: 13, textAlign: 'right', lineHeight: 20 }}>{warning}</Text></View> : null}
-          <Pressable disabled={!ready || busy} onPress={() => onConfirm(reason.trim())} accessibilityRole="button" style={{ minHeight: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: ready ? '#E5484D' : color.raised, marginTop: 4 }}><Text style={{ color: ready ? '#FFFFFF' : color.muted, fontSize: 18, fontWeight: '900' }}>{busy ? 'لحظة…' : 'تأكيد الإلغاء'}</Text></Pressable>
+          <Pressable disabled={!ready || busy} onPress={() => onConfirm(reason.trim())} accessibilityRole="button" accessibilityState={{ disabled: !ready || busy, busy }} style={{ minHeight: 52, borderRadius: 18, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E5484D', opacity: ready ? 1 : 0.4, marginTop: 4 }}>{busy ? <ActivityIndicator size="small" color="#FFFFFF" /> : null}<Text style={{ color: '#FFFFFF', fontSize: 18, fontWeight: '900' }}>{busy ? 'لحظة…' : 'تأكيد الإلغاء'}</Text></Pressable>
           <Pressable disabled={busy} onPress={onClose} accessibilityRole="button" style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: light ? '#365600' : '#B7FF30', fontSize: 16, fontWeight: '900' }}>رجوع، لا تلغي</Text></Pressable>
           </ScrollView>
         </Pressable>
@@ -2065,11 +2067,12 @@ function OrderReceipt({ data, admin = false, customer = false }: { data: Receipt
 }
 /** The full paper receipt of an order in a sheet. One look for every role; each passes its own data. */
 function ReceiptModal({ visible, onClose, data, admin = false, customer = false }: { visible: boolean; onClose: () => void; data: ReceiptData; admin?: boolean; customer?: boolean }) {
+  const insets = useSafeAreaInsets();
   if (!visible) return null;
-  return <Modal transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
+  return <Modal transparent animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
     <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(5,12,8,0.72)' }}>
       <Pressable onPress={onClose} accessibilityLabel="إغلاق الفاتورة" style={{ flex: 1 }} />
-      <View style={{ maxHeight: '92%', backgroundColor: '#0F1A13', borderTopLeftRadius: 26, borderTopRightRadius: 26, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 18 }}>
+      <View style={{ maxHeight: '92%', backgroundColor: '#0F1A13', borderTopLeftRadius: 26, borderTopRightRadius: 26, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 18 + insets.bottom }}>
         <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: '#2C4034', marginBottom: 10 }} />
         <ScrollView contentContainerStyle={{ gap: 12, paddingBottom: 6 }}>
           <OrderReceipt data={data} admin={admin} customer={customer} />
@@ -2212,7 +2215,7 @@ function dayLabel(iso: string) {
   return diff <= 0 ? 'اليوم' : diff === 1 ? 'أمس' : notificationDateFormatter.format(date);
 }
 
-const eventLabels: Record<string, string> = { order_requested: 'أُرسل الطلب', delivery_quote_set: 'حُددت الأجرة', offers_dispatched: 'أُرسل للسائقين', driver_assigned: 'عُيّن سائق', order_accepted: 'قبل السائق الطلب', driver_declined_offer: 'اعتذر سائق', shopping_started: 'بدأ التسوق', purchase_amount_proposed_within_budget: 'سُجل مبلغ المشتريات', purchase_completed: 'تأكد الشراء', delivery_started: 'بدأ التوصيل', delivery_confirmed: 'تم تأكيد التسليم', order_disputed: 'وصل بلاغ', dispute_resolved: 'حُل البلاغ', order_paused_by_admin: 'أوقفه الأدمن مؤقتاً', admin_cancelled: 'ألغاه الأدمن', customer_cancelled: 'ألغاه العميل', cash_settled: 'تمت التسوية', loyalty_point_earned: 'كسبت نقطة لَبّيك', loyalty_points_refunded: 'رجعت نقاط لَبّيك إلى رصيدك' };
+const eventLabels: Record<string, string> = { order_requested: 'أُرسل الطلب', delivery_quote_set: 'حُددت الأجرة', offers_dispatched: 'أُرسل للسائقين', driver_assigned: 'عُيّن سائق', order_accepted: 'قبل السائق الطلب', driver_accepted: 'قبل السائق الطلب', no_driver_response: 'ما رد أي سائق', store_accepted: 'قبل المحل الطلب', store_rejected: 'رفض المحل الطلب', store_unanswered: 'المحل ما رد', store_ready: 'الطلب جاهز بالمحل', store_picked: 'استلم السائق من المحل', delivery_quote_approved: 'وافق الزبون على الأجرة', delivery_quote_rejected: 'رفض الزبون الأجرة', delivery_code_issued: 'انبعت رمز التسليم', delivery_code_rejected: 'رمز التسليم غلط', customer_wait_notice: 'انبعت تنبيه انتظار للزبون', driver_declined_offer: 'اعتذر سائق', shopping_started: 'بدأ التسوق', purchase_amount_proposed_within_budget: 'سُجل مبلغ المشتريات', purchase_completed: 'تأكد الشراء', delivery_started: 'بدأ التوصيل', delivery_confirmed: 'تم تأكيد التسليم', order_disputed: 'وصل بلاغ', dispute_resolved: 'حُل البلاغ', order_paused_by_admin: 'أوقفه الأدمن مؤقتاً', admin_cancelled: 'ألغاه الأدمن', customer_cancelled: 'ألغاه العميل', cash_settled: 'تمت التسوية', loyalty_point_earned: 'كسبت نقطة لَبّيك', loyalty_points_refunded: 'رجعت نقاط لَبّيك إلى رصيدك' };
 
 const adminStatusGroup = (status: string) => ['requested', 'quoted', 'disputed'].includes(status) ? 'action' : status === 'searching' ? 'searching' : ['accepted', 'assigned', 'shopping', 'awaiting_approval', 'purchased', 'delivering'].includes(status) ? 'active' : ['delivered', 'settled'].includes(status) ? 'done' : 'other';
 type AdminFilter = 'action' | 'active' | 'done' | 'cancelled' | 'all';
@@ -2518,7 +2521,7 @@ function AdminTabBar({ tab, badges, theme, onOpen }: { tab: AdminTabKey; badges:
   const insets = useSafeAreaInsets();
   const idle = theme === 'dark' ? '#93A69A' : '#AEB8AE';
   const ground = theme === 'dark' ? '#1C2A22' : '#18201A';
-  return <View pointerEvents="box-none" style={{ position: 'absolute', left: 12, right: 12, bottom: 12 + insets.bottom }}>
+  return <View testID="admin-tabbar" pointerEvents="box-none" style={{ position: 'absolute', left: 12, right: 12, bottom: 12 + insets.bottom }}>
     <View accessibilityRole="tablist" style={{ direction: 'rtl', height: 62, borderRadius: 31, flexDirection: 'row', alignItems: 'center', gap: 4, padding: 6, backgroundColor: ground, borderWidth: theme === 'dark' ? 1 : 0, borderColor: '#2E4236', shadowColor: '#000', shadowOpacity: 0.28, shadowRadius: 18, shadowOffset: { width: 0, height: 10 }, elevation: 12 }}>
       {ADMIN_TABS.map((item) => {
         const on = tab === item.key;
@@ -2601,7 +2604,7 @@ function AdminApplicantSheet({ applicantId, name, avatar, working, online, onRev
               <Pressable onPress={() => void Linking.openURL(whatsappUrl(details.phone_e164!)).catch(() => undefined)} accessibilityRole="link" style={{ flex: 1, minHeight: 44, borderRadius: 13, backgroundColor: '#25D366', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#06210F', fontSize: 13.5, fontWeight: '900' }}>واتساب</Text></Pressable>
             </View> : null}
             {pending ? <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8, marginTop: 4 }}>
-              <Pressable disabled={working || !online} onPress={() => void decide(true)} accessibilityRole="button" accessibilityState={{ busy: working }} style={{ flex: 1, minHeight: 50, borderRadius: 15, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', opacity: working || !online ? 0.55 : 1 }}><Text style={{ color: color.background, fontSize: 15, fontWeight: '900' }}>{working ? 'لحظة…' : 'قبول'}</Text></Pressable>
+              <Pressable disabled={working || !online} onPress={() => void decide(true)} accessibilityRole="button" accessibilityState={{ busy: working }} style={{ flex: 1, minHeight: 50, borderRadius: 15, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: working || !online ? 0.55 : 1 }}>{working ? <ActivityIndicator size="small" color={color.background} /> : null}<Text style={{ color: color.background, fontSize: 15, fontWeight: '900' }}>{working ? 'لحظة…' : 'قبول'}</Text></Pressable>
               <Pressable disabled={working || !online} onPress={() => void decide(false)} accessibilityRole="button" style={{ flex: 1, minHeight: 50, borderRadius: 15, borderWidth: 1, borderColor: adminTone.bad.fg, alignItems: 'center', justifyContent: 'center', opacity: working || !online ? 0.55 : 1 }}><Text style={{ color: adminTone.bad.fg, fontSize: 15, fontWeight: '900' }}>رفض</Text></Pressable>
             </View> : <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right' }}>تمت مراجعة هذا الطلب.</Text>}
           </> : null}
@@ -2695,7 +2698,9 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
     if (!(await confirmPositive('اعتماد السائق؟', `${nameOf(id)} رح يصير سائق ويقدر يستقبل طلبات.`, 'اعتماد'))) return;
     await review(id, true);
   };
-  const smallButton = (label: string, onPress: () => void, primary: boolean, disabled: boolean) => <Pressable disabled={disabled} onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={4} style={({ pressed }) => ({ minHeight: 36, paddingHorizontal: 12, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: primary ? color.primary : color.surface, borderWidth: primary ? 0 : 1, borderColor: primary ? color.primary : color.border, opacity: disabled ? 0.55 : pressed ? 0.75 : 1 })}><Text style={{ color: primary ? color.background : tone.bad.fg, fontSize: 13, fontWeight: '900' }}>{label.split('،')[0]}</Text></Pressable>;
+  const smallButton = (label: string, onPress: () => void, primary: boolean, disabled: boolean, loading = false) => <Pressable disabled={disabled || loading} onPress={onPress} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: disabled || loading, busy: loading }} hitSlop={4} style={({ pressed }) => ({ minHeight: 38, minWidth: 58, paddingHorizontal: 12, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: primary ? color.primary : color.surface, borderWidth: primary ? 0 : 1, borderColor: primary ? color.primary : color.border, opacity: disabled && !loading ? 0.55 : pressed ? 0.75 : 1 })}>{loading ? <ActivityIndicator size="small" color={primary ? color.background : tone.bad.fg} /> : <Text style={{ color: primary ? color.background : tone.bad.fg, fontSize: 13, fontWeight: '900' }}>{label.split('،')[0]}</Text>}</Pressable>;
+  const [deciding, setDeciding] = useState<{ id: string; approve: boolean } | null>(null);
+  const decide = async (id: string, approve: boolean) => { setDeciding({ id, approve }); try { if (approve) await approveInline(id); else await review(id, false); } finally { setDeciding(null); } };
   const daysLeft = (iso: string) => Math.max(1, Math.ceil((Date.parse(iso) - invites.now) / 86400000));
   return <AdminTabShell title="السائقون" subtitle={`${onlineCount} متصلين من ${rows.filter((row) => row.review_status === 'approved').length} معتمدين`} onRefresh={() => void manualRefresh()} refreshing={refreshing} actions={<AdminIconButton label="دعوة سائق جديد" symbol={{ ios: 'plus', android: 'add', web: 'add' }} disabled={invites.creating || !invites.online} onPress={() => void invites.createInvite()} />}>
     {loading ? <View style={{ gap: 10 }}>{[0, 1, 2, 3].map((index) => <View key={index} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, padding: 12, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface }}>{sk(40, 40, { borderRadius: 20 })}<View style={{ flex: 1, gap: 6 }}>{sk('45%', 14)}{sk('30%', 11)}</View></View>)}</View> : <>
@@ -2705,8 +2710,8 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
             {avatar(row.user_id)}
             <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 15, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{nameOf(row.user_id)}</Text><Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{row.vehicle_description || 'بدون وسيلة'} · {timeAgo(row.created_at)}</Text></View>
           </Pressable>
-          {smallButton(`رفض، طلب ${nameOf(row.user_id)}`, () => void review(row.user_id, false), false, working === row.user_id || !online)}
-          {smallButton(`اعتماد، ${nameOf(row.user_id)}`, () => void approveInline(row.user_id), true, working === row.user_id || !online)}
+          {smallButton(`رفض، طلب ${nameOf(row.user_id)}`, () => void decide(row.user_id, false), false, !!deciding || !online, deciding?.id === row.user_id && !deciding.approve && working === row.user_id)}
+          {smallButton(`اعتماد، ${nameOf(row.user_id)}`, () => void decide(row.user_id, true), true, !!deciding || !online, deciding?.id === row.user_id && deciding.approve && working === row.user_id)}
         </View>)}
       </AdminGroup> : null}
       <View style={{ gap: 8 }}>
@@ -2718,7 +2723,7 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
       </View>
     </>}
     <AdminGroup title="روابط الدعوة" end={invites.activeInvites.length ? `${invites.activeInvites.length} فعّال` : undefined}>
-      {invites.activeInvites.map((invite) => <AdminListRow key={invite.id} title="رابط دعوة" hint={`أُنشئ ${timeAgo(invite.created_at)} · بينتهي بعد ${daysLeft(invite.expires_at)} يوم`} symbol={{ ios: 'link', android: 'link', web: 'link' }} trailing={smallButton('إلغاء، رابط الدعوة', () => void invites.revokeInvite(invite.id), false, !invites.online)} />)}
+      {invites.activeInvites.map((invite) => <AdminListRow key={invite.id} title="رابط دعوة" hint={`أُنشئ ${timeAgo(invite.created_at)} · بينتهي بعد ${daysLeft(invite.expires_at)} يوم`} symbol={{ ios: 'link', android: 'link', web: 'link' }} trailing={smallButton('إلغاء، رابط الدعوة', () => void invites.revokeInvite(invite.id), false, !invites.online || !!invites.revoking, invites.revoking === invite.id)} />)}
       <AdminListRow title={invites.creating ? 'لحظة…' : 'دعوة سائق جديد'} hint={invites.online ? 'رابط لمرة وحدة، صالح 7 أيام' : 'اتصل بالإنترنت لإنشاء دعوة'} symbol={{ ios: 'plus', android: 'add', web: 'add' }} tint={color.primary === '#343A32' ? '#365600' : color.primary} onPress={invites.creating || !invites.online ? undefined : () => void invites.createInvite()} />
     </AdminGroup>
     {invites.sheet}
@@ -2936,7 +2941,7 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
       <AdminSegment items={[{ key: 'due', label: `عليهم ${driversWithDue.length}` }, { key: 'ok', label: `مسدّدين ${driversSettled.length}` }]} value={moneySeg} onChange={setMoneySeg} />
       {loading ? <View style={{ gap: 10 }}>{[0, 1, 2].map((index) => <View key={index} style={{ padding: 14, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, gap: 6 }}>{sk('40%', 14)}{sk('60%', 11)}</View>)}</View> : listed.length ? <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, overflow: 'hidden' }}>
         {listed.map((id, index) => { const balance = balances[id] ?? 0; return <View key={id} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 11, borderTopWidth: index ? 1 : 0, borderTopColor: color.border }}>
-          <Pressable onPress={() => openHistory(id)} accessibilityRole="button" accessibilityLabel={`سجل حساب ${nameOf(id)}`} style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 15, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{nameOf(id)}</Text><Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{balance < 0 ? 'مستحق للشركة' : balance > 0 ? 'رصيد عمولة' : 'الحساب مسدّد'} · السجل</Text></Pressable>
+          <Pressable onPress={() => openHistory(id)} accessibilityRole="button" accessibilityLabel={`سجل حساب ${nameOf(id)}`} style={{ flex: 1, minWidth: 0, minHeight: 44, justifyContent: 'center' }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 15, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{nameOf(id)}</Text><Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{balance < 0 ? 'مستحق للشركة' : balance > 0 ? 'رصيد عمولة' : 'الحساب مسدّد'} · السجل</Text></Pressable>
           <Text style={{ color: balance < 0 ? adminTone.bad.fg : adminTone.ok.fg, fontSize: 15, fontWeight: '900', writingDirection: 'ltr', textAlign: 'left' }}>{balance < 0 ? '−' : ''}{numberFormatter.format(Math.abs(balance))}</Text>
           {balance < 0 ? <Pressable onPress={() => { setTopUp({ id }); setAmount(''); setReason(''); }} accessibilityRole="button" accessibilityLabel={`تسجيل دفعة من ${nameOf(id)}`} hitSlop={4} style={({ pressed }) => ({ minHeight: 36, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.75 : 1 })}><Text style={{ color: color.text, fontSize: 13, fontWeight: '900' }}>دفعة</Text></Pressable> : null}
         </View>; })}
@@ -2952,7 +2957,7 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
           <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right' }}>{topUp ? nameOf(topUp.id) : ''} · الرصيد الحالي {topUp ? numberFormatter.format(balances[topUp.id] ?? 0) : ''} ل.س</Text>
           <TextInput value={amount} onChangeText={(value) => setAmount(value.replace(/\D/g, '').slice(0, 9))} keyboardType="number-pad" placeholder="المبلغ المسدّد · ل.س" placeholderTextColor={color.muted} style={[input, { fontSize: 20, fontWeight: '900', color: color.primary }]} accessibilityLabel="المبلغ المسدد" />
           <TextInput value={reason} onChangeText={setReason} placeholder="سبب الدفعة (5 أحرف على الأقل)" placeholderTextColor={color.muted} style={input} accessibilityLabel="سبب الدفعة" />
-          <Pressable disabled={working === 'topup' || !online || !amount || reason.trim().length < 5} onPress={() => void submitTopUp()} accessibilityRole="button" style={{ minHeight: 52, borderRadius: 16, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', opacity: working === 'topup' || !online || !amount || reason.trim().length < 5 ? 0.5 : 1 }}><Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>{working === 'topup' ? 'لحظة…' : 'تسجيل الدفعة'}</Text></Pressable>
+          <Pressable disabled={working === 'topup' || !online || !amount || reason.trim().length < 5} onPress={() => void submitTopUp()} accessibilityRole="button" style={{ minHeight: 52, borderRadius: 16, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: working === 'topup' || !online || !amount || reason.trim().length < 5 ? 0.5 : 1 }}>{working === 'topup' ? <ActivityIndicator size="small" color={color.background} /> : null}<Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>{working === 'topup' ? 'لحظة…' : 'تسجيل الدفعة'}</Text></Pressable>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -3051,10 +3056,13 @@ function useDriverInvites() {
     if (!newInvite) return;
     try { await Share.share({ message: `دعوة للانضمام لفريق سائقي لَبّيك.\n\nرابط الويب (بيشتغل على أي جهاز):\n${newInvite.webLink}\n\nرابط التطبيق (إذا منزّله):\n${newInvite.appLink}\n\nأو الصق هالرمز بالتطبيق:\n${newInvite.token}` }); } catch { setMessage('ما قدرنا نفتح المشاركة. انسخ الرابط يدوياً.'); }
   };
+  const [revoking, setRevoking] = useState('');
   const revokeInvite = async (id: string) => {
-    if (!supabase) return;
+    if (!supabase || revoking) return;
     if (!(await confirmAction('إلغاء الدعوة؟', 'الرابط ما رح يشتغل بعد هلأ.', 'إلغاء الدعوة'))) return;
+    setRevoking(id);
     const { error } = await supabase.from('driver_invites').update({ revoked_at: new Date().toISOString() }).eq('id', id);
+    setRevoking('');
     if (error) { setMessage('ما قدرنا نلغي الدعوة.'); return; }
     setMessage('تم إلغاء رابط الدعوة.'); await load();
   };
@@ -3073,7 +3081,7 @@ function useDriverInvites() {
       </View>
     </Modal>
   </>;
-  return { activeInvites, now, creating, online, createInvite, revokeInvite, sheet };
+  return { activeInvites, now, creating, revoking, online, createInvite, revokeInvite, sheet };
 }
 
 function AdminLoyaltyPage({ onBack }: { onBack: () => void }) {
@@ -3718,7 +3726,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
               <Text style={{ color: color.text, fontSize: 15, fontWeight: '900', ...rtlText }}>{dispute.reason}</Text>
               {dispute.details ? <Text selectable style={{ color: color.muted, fontSize: 13.5, lineHeight: 22, ...rtlText }}>{dispute.details}</Text> : null}
               <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 19, ...rtlText }}>{canConfirmDisputedDelivery ? 'اتصل بالزبون أول. إذا أكّد الاستلام اضغط «أكّد التسليم»، وإذا لا ألغِ مع السبب.' : 'تأكيد التسليم متاح بعد بدء التوصيل والتأكد من الزبون أنه استلم الطلب.'}</Text>
-              <Pressable disabled={resolving} onPress={keepDisputeOpen} accessibilityRole="button" hitSlop={6} style={{ alignSelf: 'flex-start', paddingVertical: 4, opacity: resolving ? 0.55 : 1 }}><Text style={{ color: color.primary, fontSize: 13, fontWeight: '800', ...rtlText }}>إبقاء البلاغ مفتوحاً بدون تغيير</Text></Pressable>
+              <Pressable disabled={resolving} onPress={keepDisputeOpen} accessibilityRole="button" style={{ minHeight: 42, marginTop: 4, borderRadius: 13, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center', opacity: resolving ? 0.55 : 1 }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>إبقاء البلاغ مفتوحاً بدون تغيير</Text></Pressable>
             </> : <Text style={{ color: color.muted, fontSize: 13, ...rtlText }}>عم نحمّل تفاصيل البلاغ…</Text>}
           </View> : null}
           {!delivered && !cancelled ? <View style={[card, { paddingHorizontal: 14, paddingVertical: 12, gap: 8 }]}>
@@ -3761,7 +3769,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
               {delivered && cashCollected[sheet.id] != null ? moneyRow('استلم السائق', syp(cashCollected[sheet.id] as number)) : null}
             </View>
           </> : null}
-          {sec('سجل الطلب', timeline && timeline.length > 3 ? <Pressable onPress={() => setTimelineOpen((value) => !value)} accessibilityRole="button" accessibilityState={{ expanded: timelineOpen }} hitSlop={8}><Text style={{ color: color.primary, fontSize: 12.5, fontWeight: '900' }}>{timelineOpen ? 'آخر 3 بس' : `عرض الكل (${timeline.length})`}</Text></Pressable> : null)}
+          {sec('سجل الطلب', timeline && timeline.length > 3 ? <Pressable onPress={() => setTimelineOpen((value) => !value)} accessibilityRole="button" accessibilityState={{ expanded: timelineOpen }} hitSlop={6} style={{ minHeight: 36, paddingHorizontal: 10, justifyContent: 'center' }}><Text style={{ color: light ? '#365600' : color.primary, fontSize: 13, fontWeight: '900' }}>{timelineOpen ? 'آخر 3 بس' : `عرض الكل (${timeline.length})`}</Text></Pressable> : null)}
           <View style={[card, { paddingHorizontal: 14, paddingVertical: 4 }]}>
             {timeline === null ? <View style={{ paddingVertical: 10, gap: 8 }}><SkeletonBlock width="70%" height={14} /><SkeletonBlock width="55%" height={14} /></View> : timeline.length ? (timelineOpen ? timeline : timeline.slice(0, 3)).map((event, index) => eventLine(event, index === 0)) : <Text style={{ color: color.muted, fontSize: 13, paddingVertical: 10, ...rtlText }}>ما في أحداث مسجّلة.</Text>}
           </View>
@@ -3815,13 +3823,13 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
           <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'left' }}>{(() => { const tier = sheet?.loyalty_discount_tier_points ?? 0; const pct = tier === 5 ? 40 : tier === 4 ? 30 : tier === 3 ? 20 : 0; const f = Number(fee) || 0; const disc = pct > 0 ? Math.min(f, Math.floor(f * pct / 100 + 0.5)) : 0; const who = mode === 'driver' ? (chosenDriver ? `بيوصل العرض لـ${nameOf(chosenDriver.user_id)} بس، وعنده 10 دقايق يرد.` : 'اختار السائق اللي بدك تبعتلو.') : 'بيوصل العرض لكل السائقين المتاحين، وأول واحد بيقبل بياخدو.'; return (pct > 0 ? `الزبون استخدم نقاطه: خصم ${pct}% من الأجرة${f > 0 ? ` = ${numberFormatter.format(disc)} ل.س، فبيدفع من الأجرة ${numberFormatter.format(f - disc)} ل.س` : ''}. عمولة لَبّيك بتنحسب على الأجرة كاملة.` : `الزبون بيدفع ثمن المشتريات + ${f > 0 ? `${numberFormatter.format(f)} ل.س ` : ''}أجرة توصيل.`) + '\n' + who; })()}</Text>
           </ScrollView>
           <View style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 18 + insets.bottom, borderTopWidth: 1, borderTopColor: color.border }}>
-            <Pressable disabled={busy || !online} onPress={() => void priceAndRoute()} accessibilityRole="button" style={{ minHeight: 54, borderRadius: 17, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', opacity: busy || !online ? 0.55 : 1 }}><Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>{busy ? 'عم نحفظ ونرسل…' : mode === 'driver' ? (chosenDriver ? `سعّر وأسند لـ${nameOf(chosenDriver.user_id)}` : 'سعّر وأسند للسائق') : 'سعّر وأرسل للكل'}</Text></Pressable>
+            <Pressable disabled={busy || !online} onPress={() => void priceAndRoute()} accessibilityRole="button" style={{ minHeight: 54, borderRadius: 17, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy || !online ? 0.55 : 1 }}>{busy ? <ActivityIndicator size="small" color={color.background} /> : null}<Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>{busy ? 'عم نحفظ ونرسل…' : mode === 'driver' ? (chosenDriver ? `سعّر وأسند لـ${nameOf(chosenDriver.user_id)}` : 'سعّر وأسند للسائق') : 'سعّر وأرسل للكل'}</Text></Pressable>
           </View>
           </View>
           </KeyboardAvoidingView>
           </Modal>
         </ScrollView>
-        {footer.length || receipt ? <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 12, borderTopWidth: 1, borderTopColor: color.border, backgroundColor: color.background }}>
+        {footer.length || receipt ? <View testID="admin-footbar" style={{ direction: 'rtl', flexDirection: 'row', gap: 8, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 12, borderTopWidth: 1, borderTopColor: color.border, backgroundColor: color.background }}>
           {footer}
           {receipt ? <View style={{ flex: 1 }}>{receipt}</View> : null}
         </View> : null}
