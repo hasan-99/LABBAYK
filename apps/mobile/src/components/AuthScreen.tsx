@@ -9,6 +9,7 @@ import { Link } from 'expo-router';
 import { supabase } from '@/lib/supabase';
 import { AppText as Text } from '@/components/AppText';
 import { useAppToast, useToastMessage } from '@/components/Toast';
+import { useSupportContact, whatsappUrl } from '@/lib/support-contact';
 
 type AuthMode = 'login' | 'signup' | 'code' | 'reset' | 'recovery-code';
 
@@ -85,6 +86,15 @@ export function AuthScreen({ inviteToken, theme }: { inviteToken?: string; theme
   const [resending, setResending] = useState(false);
   const showToast = useAppToast();
   const normalized = email.trim().toLowerCase();
+  const support = useSupportContact();
+  // «احكينا عالواتساب»: for people who cannot sign up, sign in or do not get the code. The message is
+  // pre-filled for the step they are on; they see it and send it themselves from WhatsApp.
+  const helpTopic = mode === 'code' || mode === 'signup' ? 'عم حاول اعمل حساب بلَبّيك وما وصلني رمز التأكيد' : mode === 'reset' || mode === 'recovery-code' ? 'ما وصلني رمز تغيير كلمة السر بلَبّيك' : 'عندي مشكلة بتسجيل الدخول على لَبّيك';
+  const helpMessage = `مرحبا، ${helpTopic}.${normalized ? `\nالإيميل: ${normalized}` : ''}`;
+  const openWhatsappHelp = () => {
+    if (!support.whatsapp) return;
+    void Linking.openURL(`${whatsappUrl(support.whatsapp)}?text=${encodeURIComponent(helpMessage)}`).catch(() => showMessage(`ما قدرنا نفتح واتساب. راسلنا على الرقم ${support.whatsapp}.`, 'error'));
+  };
 
   const showMessage = (text: string, tone: 'error' | 'success' | 'info' = 'info') => {
     if (text) showToast(text, tone);
@@ -168,6 +178,11 @@ export function AuthScreen({ inviteToken, theme }: { inviteToken?: string; theme
     {mode === 'recovery-code' && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void resendRecoveryCode()} style={s.back}><Text style={s.backText}>{resending ? 'عم نعيد إرسال الرمز…' : 'إعادة إرسال رمز التغيير'}</Text></Pressable>}
     {(mode === 'signup' || mode === 'reset' || mode === 'code' || mode === 'recovery-code') && <Pressable accessibilityRole="button" onPress={() => { setMode('login'); }} style={s.back}><Text style={s.backText}>رجوع لتسجيل الدخول</Text></Pressable>}
     </View>
+    {support.whatsapp ? <View style={s.helpCard}>
+      <Text style={s.helpTitle}>{mode === 'code' || mode === 'recovery-code' ? 'ما وصلك الرمز؟' : mode === 'login' ? 'عندك مشكلة بالدخول أو بإنشاء حساب؟' : 'محتاج مساعدة؟'}</Text>
+      <Text style={s.helpCopy}>{mode === 'code' || mode === 'recovery-code' ? 'شوف مجلد الرسائل غير المرغوب فيها (Spam) بالإيميل. وإذا ما لقيتو احكينا ومنساعدك.' : 'احكينا عالواتساب ومنساعدك تفوت عالتطبيق.'}</Text>
+      <Pressable onPress={openWhatsappHelp} accessibilityRole="link" accessibilityLabel="تواصل مع الدعم على واتساب" style={s.helpButton}><Text style={s.helpButtonText}>احكينا عالواتساب</Text></Pressable>
+    </View> : null}
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 4, marginTop: 14 }}>
       <Link href="/privacy" style={{ color: '#D3EFA4', fontSize: 12, padding: 8 }}>الخصوصية</Link>
       <Link href="/terms" style={{ color: '#D3EFA4', fontSize: 12, padding: 8 }}>الشروط</Link>
@@ -181,6 +196,7 @@ const authStyleDefinitions = {
   topline:{flexDirection:'row-reverse',alignItems:'center',gap:11,justifyContent:'flex-start'},brandCopy:{gap:0},brand:{color:'#fff',fontSize:18,fontWeight:'800'},tag:{color:'#A9B9B0',fontSize:11,marginTop:-2},
   hero:{height:218,marginTop:24,borderRadius:24,backgroundColor:'#B7FF30',overflow:'hidden',flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingHorizontal:19},heroText:{width:'56%',zIndex:2},eyebrow:{color:'#455832',fontSize:11,fontWeight:'700',textAlign:'right'},heroTitle:{color:'#101912',fontSize:27,lineHeight:34,fontWeight:'800',marginTop:9,textAlign:'right'},heroCopy:{color:'#435431',fontSize:13,marginTop:7,textAlign:'right'},art:{width:'39%',alignItems:'center',justifyContent:'center'},artOrbit:{width:132,height:132,borderRadius:66,borderWidth:1,borderColor:'rgba(11,20,17,.18)',alignItems:'center',justifyContent:'center',transform:[{rotate:'-15deg'}]},artTile:{width:84,height:84,borderRadius:28,backgroundColor:'#fff',alignItems:'center',justifyContent:'center',transform:[{rotate:'15deg'}],shadowColor:'#243819',shadowOpacity:.16,shadowRadius:14,shadowOffset:{width:0,height:7},elevation:4},artLogo:{width:70,height:64,borderRadius:13},artPin:{position:'absolute',right:0,top:9,width:35,height:35,borderRadius:12,backgroundColor:'#18251A',alignItems:'center',justifyContent:'center',transform:[{rotate:'15deg'}]},artPinGlyph:{fontSize:19,color:'#B7FF30'},artSpark:{position:'absolute',left:5,top:26,width:10,height:10,borderRadius:4,backgroundColor:'#F8FFE9'},
   formCard:{marginTop:19,padding:19,borderRadius:21,borderWidth:1,borderColor:'#2C4034',backgroundColor:'#142119'},title:{color:'#fff',fontSize:22,fontWeight:'800',textAlign:'right',alignSelf:'stretch'},copy:{color:'#A9B9B0',fontSize:13,textAlign:'right',alignSelf:'stretch',lineHeight:21,marginTop:5,marginBottom:21},label:{fontSize:12,fontWeight:'700',color:'#E4EEE7',marginBottom:8,textAlign:'right',alignSelf:'stretch',marginTop:11},input:{fontFamily:'Tajawal_400Regular',height:52,borderWidth:1,borderColor:'#405449',borderRadius:13,backgroundColor:'#0F1A13',paddingHorizontal:14,color:'#fff',fontSize:16,textAlign:'right',writingDirection:'rtl'},passwordInputWrap:{flexDirection:'row',alignItems:'center',justifyContent:'center'},passwordInput:{flex:1,paddingLeft:14,textAlign:'right',writingDirection:'ltr'},passwordEye:{width:28,height:40,marginLeft:10,alignItems:'center',justifyContent:'center'},eyeShape:{width:19,height:13,borderWidth:1.5,borderColor:'#B7FF30',borderRadius:10,alignItems:'center',justifyContent:'center'},eyePupil:{width:5,height:5,borderRadius:3,backgroundColor:'#B7FF30'},eyeSlash:{position:'absolute',width:22,height:1.5,backgroundColor:'#B7FF30',transform:[{rotate:'-35deg'}]},button:{height:53,backgroundColor:'#B7FF30',borderRadius:13,alignItems:'center',justifyContent:'center',marginTop:13},buttonText:{fontSize:14,fontWeight:'800',color:'#0B1411'},arrow:{fontSize:17},disabled:{opacity:.55},back:{minHeight:44,paddingVertical:10,justifyContent:'center'},backText:{color:'#D3EFA4',textAlign:'center',fontSize:13},message:{fontSize:13,lineHeight:20,textAlign:'right',marginTop:15,padding:12,borderRadius:12,borderWidth:1},messageError:{color:'#FFD1D1',borderColor:'#9A4242',backgroundColor:'#451E21'},messageSuccess:{color:'#DFFFAE',borderColor:'#557744',backgroundColor:'#263820'},messageInfo:{color:'#F6D795',borderColor:'#6F5B31',backgroundColor:'#352D1D'},
+  helpCard:{marginTop:14,padding:15,borderRadius:18,borderWidth:1,borderColor:'#2C4034',backgroundColor:'#142119',gap:6},helpTitle:{color:'#fff',fontSize:14.5,fontWeight:'800',textAlign:'right',alignSelf:'stretch'},helpCopy:{color:'#A9B9B0',fontSize:12.5,lineHeight:20,textAlign:'right',alignSelf:'stretch'},helpButton:{marginTop:6,minHeight:46,borderRadius:13,backgroundColor:'#25D366',alignItems:'center',justifyContent:'center'},helpButtonText:{color:'#06210F',fontSize:14,fontWeight:'900'},
   passwordInputFrame:{height:52,borderWidth:1,borderColor:'#405449',borderRadius:13,backgroundColor:'#0F1A13',position:'relative'},
 };
 const authLightColors: Record<string,string> = {'#0B1411':'#F3F6F2','#142119':'#FFFFFF','#0F1A13':'#F3F6F2','#17251C':'#EDF3ED','#fff':'#18251C','#A9B9B0':'#58675D','#B8C8BE':'#58675D','#E4EEE7':'#24352A','#839188':'#65746A','#DFFFAD':'#365600','#DFFFAE':'#365600','#D3EFA4':'#365600','#2C4034':'#D5DFD6','#405449':'#C5D2C7','#F6D795':'#755A00','#FFD1D1':'#A33420','#451E21':'#FBE9E7','#263820':'#EAF3DF','#352D1D':'#FFF4D6'};
