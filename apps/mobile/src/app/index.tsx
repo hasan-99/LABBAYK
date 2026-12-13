@@ -31,6 +31,7 @@ import { launchPhotoPicker } from '@/lib/photo-picker';
 import { PhotoPickerHost } from '@/components/PhotoPickerHost';
 import { cacheKey, clearUserCache, createRefreshScheduler, isFresh, readMemory, readPersisted, writeMemory, writePersisted } from '@/lib/data-cache';
 import { isNetworkError, isSchemaError } from '@/lib/postgrest-errors';
+import { findKeptOrderPhoto, forgetKeptOrderPhoto, forgetKeptOrderPhotos, keepOrderPhoto } from '@/lib/order-photo-store';
 import { AppText as Text } from '@/components/AppText';
 import { DeliveryArrivalCard, DeliveryCountdownCard, DeliveryCountdownChip } from '@/components/DeliveryCountdown';
 import { hasCountdown } from '@/lib/delivery-countdown';
@@ -387,7 +388,21 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress
     };
     let savedAddress: Address | null = null;
     let saveError = '';
-    if (editingAddress) {
+    // One request on databases that have save_customer_address; the older step-by-step path otherwise.
+    const { data: rpcAddress, error: rpcError } = await supabase.rpc('save_customer_address', {
+      p_address_id: editingAddress?.id ?? null, p_label: values.label, p_city: cityValue, p_neighborhood: neighborhoodValue,
+      p_landmark: values.landmark, p_contact_phone: values.contact_phone, p_governorate: governorateValue,
+    });
+    const rpcMissing = !!rpcError && (rpcError.code === 'PGRST202' || isSchemaError(rpcError));
+    if (rpcError && !rpcMissing) {
+      setBusy(false);
+      setMessage(rpcError.message.includes('Damascus and Rif Dimashq') ? 'التوصيل متاح حالياً بدمشق وريف دمشق فقط.'
+        : isNetworkError(rpcError) ? 'الاتصال ضعيف وما وصلنا رد. افتح الصفحة من جديد وتأكد إذا انحفظ العنوان قبل ما تعيد.'
+        : 'ما انحفظ العنوان. تأكد من المعلومات وجرب مرة ثانية.');
+      return;
+    }
+    if (rpcAddress && !rpcMissing) savedAddress = rpcAddress;
+    else if (editingAddress) {
       const { count, error: linkedOrdersError } = await supabase.from('orders').select('id', { count: 'exact', head: true }).eq('address_id', editingAddress.id);
       if (linkedOrdersError) { setBusy(false); setMessage('ما قدرنا نتحقق من الطلبات السابقة. ما غيّرنا العنوان، جرّب مرة ثانية.'); return; }
       if (count) {
@@ -3800,7 +3815,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         setAddressId(draft.addressId);
         requestKey.current = draft.idempotencyKey;
         setPendingOrderId(draft.pendingOrderId ?? '');
-        setOrderImages((draft.images ?? []).map((image) => ({ ...image, uri: '' })));
+        // Photos kept in the app's folder come back with the draft; others must be picked again.
+        setOrderImages((draft.images ?? []).map((image) => ({ ...image, uri: findKeptOrderPhoto(userId, image.id, image.extension) ?? '' })));
         setStoreOrder(draft.storeOrder ?? null);
       }
       // The last delivery address shows at once; the server copy replaces it when it answers.
@@ -4145,6 +4161,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     }
     setSending(false); setUploadStep(null);
     await clearCustomerOrderDraft(userId);
+    forgetKeptOrderPhotos(userId);
     forgetOrderImages('order-images', orderId);
     refreshOrdersRef.current?.();
     requestKey.current = newRequestKey(); setRequest(''); setLoyaltyPointsSelected(0); setStoreOrder(null); setOrderImages([]); setPendingOrderId(''); setRequestMessage('وصلنا طلبك! الإدارة رح تحدد أجرة التوصيل وتتابع إسناده لسائق.'); navigate('orders');
@@ -4156,20 +4173,27 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (result.canceled) return;
     // ~1280 px is plenty to read a label or a shelf, and about a third lighter to send than 1600 px.
     setPreparingPhotos(true);
-    const assets = await Promise.all(result.assets.map(async (picked) => {
-      const shrunk = await shrinkPhoto(picked, 1280, 0.6);
-      return shrunk ? { ...picked, uri: shrunk.uri, mimeType: shrunk.mimeType, fileSize: undefined } : picked;
-    })).finally(() => setPreparingPhotos(false));
-    const accepted = assets.flatMap((asset) => {
-      const mimeType = asset.mimeType?.toLowerCase() ?? 'image/jpeg';
-      const extension = ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif' } as Record<string, string>)[mimeType];
-      return extension && (asset.fileSize === undefined || asset.fileSize <= 5 * 1024 * 1024) ? [{ id: newRequestKey(), uri: asset.uri, mimeType, extension, uploaded: false }] : [];
-    });
+    let accepted: OrderImage[] = [];
+    try {
+      const assets = await Promise.all(result.assets.map(async (picked) => {
+        const shrunk = await shrinkPhoto(picked, 1280, 0.6);
+        return shrunk ? { ...picked, uri: shrunk.uri, mimeType: shrunk.mimeType, fileSize: undefined } : picked;
+      }));
+      const chosen = assets.flatMap((asset) => {
+        const mimeType = asset.mimeType?.toLowerCase() ?? 'image/jpeg';
+        const extension = ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif' } as Record<string, string>)[mimeType];
+        return extension && (asset.fileSize === undefined || asset.fileSize <= 5 * 1024 * 1024) ? [{ id: newRequestKey(), uri: asset.uri, mimeType, extension, uploaded: false }] : [];
+      });
+      // A copy in the app's own folder survives closing the app; the temporary file is the fallback.
+      accepted = await Promise.all(chosen.map(async (image) => ({ ...image, uri: (await keepOrderPhoto(userId, image.id, image.extension, image.uri)) ?? image.uri })));
+    } finally { setPreparingPhotos(false); }
     setOrderImages((current) => [...current, ...accepted].slice(0, 3));
     if (accepted.length < result.assets.length) setRequestMessage('الصور المدعومة: JPEG وPNG وWebP وHEIC، وبحجم أقصى 5 ميغابايت للصورة.');
     else if (accepted.length) setRequestMessage('انضافت الصور لطلبك. فيك تبدّلها أو تحذفها قبل الإرسال.');
   };
   const removeOrderImage = (imageId: string) => {
+    const removed = orderImages.find((image) => image.id === imageId);
+    if (removed) forgetKeptOrderPhoto(userId, removed.id, removed.extension);
     setOrderImages((current) => current.filter((image) => image.id !== imageId));
     setRequestMessage('انحذفت الصورة من الطلب.');
   };
@@ -4791,7 +4815,7 @@ export default function HomeScreen() {
           const upTo = (task: Promise<unknown>, ms: number) => Promise.race([task, new Promise((resolve) => setTimeout(resolve, ms))]);
           setSigningOut(true);
           try {
-            await upTo(Promise.allSettled([clearCustomerOrderDraft(session.user.id), clearCustomerOrdersSnapshot(session.user.id), clearDriverOrdersSnapshot(session.user.id), unregisterPushNotifications(session.user.id), Image.clearDiskCache(), Image.clearMemoryCache(), clearUserCache(session.user.id)]), 4000);
+            await upTo(Promise.allSettled([clearCustomerOrderDraft(session.user.id), clearCustomerOrdersSnapshot(session.user.id), clearDriverOrdersSnapshot(session.user.id), unregisterPushNotifications(session.user.id), Image.clearDiskCache(), Image.clearMemoryCache(), clearUserCache(session.user.id), Promise.resolve().then(() => forgetKeptOrderPhotos(session.user.id))]), 4000);
             clearImageCaches();
             await upTo(supabase?.auth.signOut() ?? Promise.resolve(), 4000);
             await supabase?.auth.signOut({ scope: 'local' });

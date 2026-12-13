@@ -314,6 +314,18 @@ const StoreItemRow = memo(function StoreItemRow({ item, store, open, now, offers
     {picking ? item.fixedPriceMinor ? <FixedPricePicker item={item} price={item.fixedPriceMinor} p={p} theme={theme} onAdd={(qty) => { onAddLine(store, item.id, 'fixed', item.fixedPriceMinor!, qty); setPickId(null); }} /> : <ItemPicker item={item} p={p} theme={theme} onAdd={(mode, value, qty) => { onAddLine(store, item.id, mode, value, qty); setPickId(null); }} /> : null}
     {perks.map((offer) => { const line = perkText(item, offer, cart); return <PerkLine key={offer.id} offer={offer} text={line.text} earned={line.earned} have={Math.min(q, offer.need)} p={p} theme={theme} />; })}
   </Animated.View>;
+}, (prev, next) => {
+  // A row only shows its own item's quantity and lines: adding something else in the store no longer
+  // re-renders every row of a long menu.
+  for (const key of Object.keys(next) as (keyof typeof next)[]) {
+    if (key === 'cart' || key === 'lines') continue;
+    if (prev[key] !== next[key]) return false;
+  }
+  const id = next.item.id;
+  if ((prev.cart[id] ?? 0) !== (next.cart[id] ?? 0)) return false;
+  const before = prev.lines.filter((line) => line.itemId === id);
+  const after = next.lines.filter((line) => line.itemId === id);
+  return before.length === after.length && before.every((line, index) => line === after[index]);
 });
 
 function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, onOpenStore, scrollRef, focusItemId }: FlowProps & { store: Store }) {
@@ -333,6 +345,11 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   const [flash] = useState(() => new Animated.Value(0));
   const rowRefs = useRef<Record<string, View | null>>({});
   const registerRow = useCallback((id: string, node: View | null) => { rowRefs.current[id] = node; }, []);
+  // The basket's add function changes on every render of the parent; rows get one stable function
+  // that always calls the latest one, so the memoized rows can skip re-rendering.
+  const addLineRef = useRef(onAddLine);
+  useEffect(() => { addLineRef.current = onAddLine; }, [onAddLine]);
+  const addLine = useCallback<FlowProps['onAddLine']>((...args) => addLineRef.current(...args), []);
   const searchRowRef = useRef<ComponentRef<typeof View> | null>(null);
   const hoursOpen = isOpenNow(store, now); const paused = isPaused(store, now); const open = hoursOpen && !paused;
   const offers = useMemo(() => activeOffers(store, now), [store, now]);
@@ -452,7 +469,7 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
         : shownGroups.map((group) => <View key={group.category}>
           <Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900', marginTop: 18, marginBottom: 2 }}>{group.category}</Text>
           {group.items.map((item) => {
-            return <StoreItemRow key={item.id} item={item} store={store} open={open} now={now} offers={offers} cart={cart} lines={lines} picked={pickId === item.id} flashing={flashId === item.id} flash={flash} registerRow={registerRow} setPickId={setPickId} onAddLine={onAddLine} p={p} theme={theme} />;
+            return <StoreItemRow key={item.id} item={item} store={store} open={open} now={now} offers={offers} cart={cart} lines={lines} picked={pickId === item.id} flashing={flashId === item.id} flash={flash} registerRow={registerRow} setPickId={setPickId} onAddLine={addLine} p={p} theme={theme} />;
           })}
         </View>)}
       {normalizedQuery && groups.length === 0 ? <View style={{ marginTop: 14, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, gap: 9 }}>

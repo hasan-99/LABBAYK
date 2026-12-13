@@ -4,7 +4,7 @@
 export function isSchemaError(error: { code?: string | null; message?: string | null } | null | undefined): boolean {
   if (!error) return false;
   const code = error.code ?? '';
-  if (code === '42703' || code === '42P01' || code === 'PGRST204' || code === 'PGRST200' || code === 'PGRST205') return true;
+  if (code === '42703' || code === '42P01' || code === 'PGRST204' || code === 'PGRST200' || code === 'PGRST202' || code === 'PGRST205') return true;
   const message = (error.message ?? '').toLowerCase();
   if (/network|fetch|timeout|timed out|aborted|abort/.test(message)) return false;
   return /column|relationship|schema cache|does not exist/.test(message);

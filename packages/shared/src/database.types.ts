@@ -1378,6 +1378,10 @@ export type Database = {
         Args: { p_order_id: string; p_purchase_amount_minor: number }
         Returns: string
       }
+      save_customer_address: {
+        Args: { p_address_id: string | null; p_label: string; p_city: string; p_neighborhood: string; p_landmark: string | null; p_contact_phone: string; p_governorate?: string }
+        Returns: Database['public']['Tables']['addresses']['Row']
+      }
       register_push_token: {
         Args: { p_expo_push_token: string; p_platform: string }
         Returns: undefined

@@ -21,6 +21,7 @@ const refused = { message: 'Order cannot be cancelled after purchase', code: 'P0
 
 assert.equal(isSchemaError(missingColumn), true);
 assert.equal(isSchemaError(cacheMiss), true);
+assert.equal(isSchemaError({ message: 'Could not find the function public.save_customer_address(p_address_id) in the schema cache', code: 'PGRST202' }), true, 'a function the database does not have yet');
 assert.equal(isSchemaError(offline), false, 'a network failure must not trigger the fewer-columns retry');
 assert.equal(isSchemaError(timedOut), false);
 assert.equal(isSchemaError(refused), false);
