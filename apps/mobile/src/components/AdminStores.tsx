@@ -12,10 +12,9 @@ import { supabase } from '@/lib/supabase';
 import { OnScrollEnd } from '@/lib/scroll-end';
 import { HOUR_OPTIONS, MAX_FIXED_PRICE, STORE_ICONS, STORE_KINDS, STORE_TONES, STORE_TONE_COLORS, amountLabel, formatHour, hoursLabel, isFixedMenuStore, kindLabel, parseWhole, untilLabel, type StoreIcon, type StoreKind, type StoreTone } from '@/lib/stores';
 
-// Admin: manage partner stores, items and offers from the phone, inside the admin «المزيد» tab
-// (the top bar and tab bar stay). Designed to match the approved prototype: a summary card, a stores
-// list with a visible switch and delete button, a store page with «معلومات / الأصناف / العروض», and
-// bottom sheets for adding items and offers. Everything writes straight to Supabase (RLS: admins only).
+// Admin: manage partner stores, items and offers from the phone (the «المتاجر» admin tab). The list is for
+// browsing only; showing, hiding and deleting a store happen on its page («معلومات / الأصناف / العروض»), where
+// each part of the store's details opens in its own sheet. Everything writes straight to Supabase (RLS: admins only).
 
 type Palette = { bg: string; surface: string; raised: string; border: string; text: string; muted: string; accent: string; onAccent: string; danger: string; dangerBg: string; goldBg: string; goldFg: string; okBg: string; okFg: string; scrim: string; sheet: string };
 const palettes: Record<'dark' | 'light', Palette> = {
@@ -119,11 +118,11 @@ export function AdminStoresCard({ theme, onOpen, refreshKey = 0 }: { theme: 'dar
 }
 
 // ---------------------------------------------------------------------------------------------
-type ShellProps = { title: string; subtitle: string; headerActionLeft?: boolean; headerAction?: ReactNode; onRefresh?: () => void; refreshing?: boolean; children: ReactNode };
+type ShellProps = { title: string; subtitle: string; headerActionLeft?: boolean; headerAction?: ReactNode; onBack?: () => void; actions?: ReactNode; onRefresh?: () => void; refreshing?: boolean; children: ReactNode };
 type PageView = { kind: 'list' } | { kind: 'store'; id: string | null; tab: 'info' | 'items' | 'offers' };
 type Sheet = { kind: 'item'; id: string | null } | { kind: 'offer'; id: string | null } | null;
 
-export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'light'; Shell: ComponentType<ShellProps>; onBack: () => void }) {
+export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: { theme: 'dark' | 'light'; Shell: ComponentType<ShellProps>; onBack?: () => void; onDetail?: (open: boolean) => void; onChanged?: () => void }) {
   const p = palettes[theme];
   const toast = useAppToast();
   const [data, setData] = useState<{ stores: AStore[]; itemCounts: Record<string, number | null>; offers: AOffer[]; owners: AOwner[]; ownersSupported: boolean; contacts: Record<string, string>; contactsSupported: boolean } | null>(null);
@@ -135,10 +134,13 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
   const [failed, setFailed] = useState(false);
   const [view, setView] = useState<PageView>({ kind: 'list' });
   const [sheet, setSheet] = useState<Sheet>(null);
+  const [infoPart, setInfoPart] = useState<StorePart | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const openStoreId = view.kind === 'store' ? view.id : null;
+  // A store page hides the admin tab bar (it has its own back button).
+  useEffect(() => { onDetail?.(view.kind === 'store'); }, [view.kind, onDetail]);
   const loadItems = useCallback(async (storeId: string) => {
     const rows = await fetchStoreItems(storeId);
     if (rows) { setItemsByStore((current) => ({ ...current, [storeId]: rows })); setItemsFailed((current) => (current === storeId ? null : current)); }
@@ -158,12 +160,14 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
     try {
       const { error } = await action();
       if (error) { toast('ما انحفظ. تأكد من الاتصال وصلاحية المدير.'); return false; }
-      toast(ok); await load(); after?.(); return true;
+      toast(ok); onChanged?.(); await load(); after?.(); return true;
     } finally { setBusy(false); }
   };
   const del = async (title: string, message: string, action: () => Write, ok: string, after?: () => void) => { if (await ask(title, message, 'حذف')) await run(action, ok, after); };
 
   const backBtn = (onPress: () => void) => <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel="رجوع" style={{ width: 44, height: 44, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}><Sym name="arrow_forward" color={p.text} /></Pressable>;
+  const addBtn = (label: string, onPress: () => void) => <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={4} style={{ width: 42, height: 42, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}><Sym name="add" color={p.text} /></Pressable>;
+  const listHeader = onBack ? { headerActionLeft: true, headerAction: backBtn(onBack) } : { headerAction: addBtn('إضافة محل', () => setView({ kind: 'store', id: null, tab: 'info' })) };
   const bigBtn = (label: string, onPress: () => void, disabled = false) => <Pressable disabled={disabled || busy} onPress={onPress} accessibilityRole="button" style={{ minHeight: 54, borderRadius: 18, backgroundColor: p.accent, alignItems: 'center', justifyContent: 'center', opacity: disabled || busy ? 0.45 : 1 }}>{busy ? <ActivityIndicator color={p.onAccent} /> : <Text style={{ color: p.onAccent, fontSize: 16, fontWeight: '900' }}>{label}</Text>}</Pressable>;
   const trash = (label: string, onPress: () => void) => <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={4} style={{ width: 42, height: 42, borderRadius: 13, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg, alignItems: 'center', justifyContent: 'center' }}><Sym name="delete" size={19} color={p.danger} /></Pressable>;
   const pencil = (label: string, onPress: () => void) => <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={4} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center' }}><Sym name="edit" size={19} color={p.muted} /></Pressable>;
@@ -172,7 +176,7 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
   const tile = (emoji: string, color?: string) => <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: color ?? p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 23 }}>{emoji}</Text></View>;
 
   if (!data) {
-    return <Shell title="المتاجر" subtitle="المحلات اللي بتظهر للزبائن" headerActionLeft headerAction={backBtn(onBack)}>
+    return <Shell title="المتاجر" subtitle="المحلات اللي بتظهر للزبائن" {...listHeader}>
       <View style={{ alignItems: 'center', padding: 30, gap: 12 }}>{failed ? <><Text style={{ color: p.muted, textAlign: 'center', lineHeight: 22 }}>ما قدرنا نحمّل المتاجر. إذا ما انطبقت هجرة المتاجر على قاعدة البيانات بعد، لازم تتطبّق أولاً.</Text><Pressable onPress={() => void load()} accessibilityRole="button" style={{ paddingHorizontal: 18, minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontWeight: '800' }}>إعادة المحاولة</Text></Pressable></> : <ActivityIndicator color={p.accent} />}</View>
     </Shell>;
   }
@@ -185,24 +189,25 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
   // ---------- list ----------
   let content: ReactNode;
   if (view.kind === 'list') {
-    content = <Shell title="المتاجر" subtitle="المحلات اللي بتظهر للزبائن وبتبويب «المتاجر»." headerActionLeft headerAction={backBtn(onBack)} onRefresh={() => void refresh()} refreshing={refreshing}>
-      {bigBtn('إضافة محل +', () => setView({ kind: 'store', id: null, tab: 'info' }))}
+    content = <Shell title="المتاجر" subtitle={`${stores.filter((store) => store.visible).length} ظاهرين للزبائن من ${stores.length}`} {...listHeader} onRefresh={() => void refresh()} refreshing={refreshing}>
+      {onBack ? bigBtn('إضافة محل +', () => setView({ kind: 'store', id: null, tab: 'info' })) : null}
       {stores.length === 0 ? <Text style={{ color: p.muted, textAlign: 'center', marginTop: 16, lineHeight: 22 }}>ما في محلات بعد. أضف أول محل وبعدين أصنافه وعروضه، وبيظهر للزبائن لما تفعّله.</Text> : null}
       {stores.length ? <View style={box}>{stores.map((store, index) => {
         const tone = STORE_TONE_COLORS[store.tone];
-        return <View key={store.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 12, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
-          <Pressable onPress={() => setView({ kind: 'store', id: store.id, tab: 'info' })} accessibilityRole="button" accessibilityLabel={`فتح ${store.name}`} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 }}>
-            <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: tone.bg, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>{store.logo_path ? <Image source={{ uri: logoUrl(store.logo_path) ?? '' }} cachePolicy="memory-disk" contentFit="cover" style={{ width: '100%', height: '100%' }} accessibilityLabel={`شعار ${store.name}`} /> : <Sym name={ICON_SYMBOL[store.icon]} size={23} color={tone.fg} />}</View>
-            <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-              <Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900' }}>{store.name}</Text>
-              <Text style={{ color: p.muted, fontSize: 11.5 }}>{kindLabel(store.kind)} · {store.area}</Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{chip(store.visible ? 'ظاهر' : 'مخفي', store.visible ? 'ok' : 'mute')}{needsOwner(store.id) ? chip('بدون صاحب', 'gold') : null}{activeCount(store.id) ? chip(`🎁 ${activeCount(store.id)} عروض`, 'gold') : chip('بدون عروض', 'mute')}{itemCounts[store.id] === null ? null : chip(`${itemsByStore[store.id]?.length ?? itemCounts[store.id] ?? 0} أصناف`, 'mute')}</View>
-            </View>
-          </Pressable>
-          <Switch value={store.visible} disabled={busy || (needsOwner(store.id) && !store.visible)} onValueChange={(v) => void run(() => supabase!.from('stores').update({ visible: v }).eq('id', store.id), v ? 'صار المحل ظاهر للزبائن.' : 'انخفى المحل عن الزبائن.')} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={`إظهار ${store.name}`} style={{ marginTop: 1 }} />
-          {trash(`حذف ${store.name}`, () => void del(`حذف ${store.name}؟`, 'رح تنحذف كل أصنافه وعروضه، وما فينا نرجّعهن.', () => supabase!.from('stores').delete().eq('id', store.id), 'انحذف المحل.'))}
-        </View>;
+        const count = itemsByStore[store.id]?.length ?? itemCounts[store.id];
+        const offersNow = activeCount(store.id);
+        const extra = [count === null || count === undefined ? '' : `${count} صنف`, offersNow ? `${offersNow} ${offersNow === 1 ? 'عرض' : 'عروض'}` : ''].filter(Boolean).join(' · ');
+        return <Pressable key={store.id} onPress={() => setView({ kind: 'store', id: store.id, tab: 'info' })} accessibilityRole="button" accessibilityLabel={`فتح ${store.name}`} style={({ pressed }) => ({ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 11, borderTopWidth: index ? 1 : 0, borderTopColor: p.border, opacity: pressed ? 0.75 : 1 })}>
+          <View style={{ width: 44, height: 44, borderRadius: 13, backgroundColor: tone.bg, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>{store.logo_path ? <Image source={{ uri: logoUrl(store.logo_path) ?? '' }} cachePolicy="memory-disk" contentFit="cover" style={{ width: '100%', height: '100%' }} accessibilityLabel={`شعار ${store.name}`} /> : <Sym name={ICON_SYMBOL[store.icon]} size={22} color={tone.fg} />}</View>
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text numberOfLines={1} style={{ color: p.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right' }}>{store.name}</Text>
+            <Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{kindLabel(store.kind)} · {store.area}{extra ? ` · ${extra}` : ''}</Text>
+          </View>
+          {needsOwner(store.id) ? chip('بدون صاحب', 'gold') : chip(store.visible ? 'ظاهر' : 'مخفي', store.visible ? 'ok' : 'mute')}
+          <Sym name="chevron_left" size={18} color={p.muted} />
+        </Pressable>;
       })}</View> : null}
+      {stores.length ? <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right', paddingHorizontal: 4 }}>الإظهار والإخفاء والحذف جوّا صفحة المحل، حتى ما تنكبس بالغلط من القائمة.</Text> : null}
     </Shell>;
   } else {
     // ---------- store page ----------
@@ -210,7 +215,8 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
     const myItems = store ? itemsByStore[store.id] ?? [] : [];
     const itemsLoading = !!store && !itemsByStore[store.id];
     const myOffers = store ? offers.filter((o) => o.store_id === store.id) : [];
-    const tabs: { key: 'info' | 'items' | 'offers'; label: string }[] = [{ key: 'info', label: 'معلومات' }, { key: 'items', label: 'الأصناف' }, { key: 'offers', label: 'العروض' }];
+    const itemTotal = store ? itemsByStore[store.id]?.length ?? itemCounts[store.id] : null;
+    const tabs: { key: 'info' | 'items' | 'offers'; label: string }[] = [{ key: 'info', label: 'معلومات' }, { key: 'items', label: itemTotal ? `الأصناف ${itemTotal}` : 'الأصناف' }, { key: 'offers', label: store && offers.some((o) => o.store_id === store.id) ? `العروض ${offers.filter((o) => o.store_id === store.id).length}` : 'العروض' }];
     const tab = store ? view.tab : 'info';
     const toList = () => setView({ kind: 'list' });
     const shownCount = store && itemsShown.id === store.id ? itemsShown.count : ITEMS_STEP;
@@ -218,40 +224,59 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
     for (const item of myItems.slice(0, shownCount)) { const g = groups.find((x) => x.category === item.category); if (g) g.rows.push(item); else groups.push({ category: item.category, rows: [item] }); }
     const hiddenItems = Math.max(0, myItems.length - shownCount);
     const showMoreItems = () => { if (store) setItemsShown({ id: store.id, count: shownCount + ITEMS_STEP }); };
-    content = <Shell title={store?.name ?? 'محل جديد'} subtitle={store ? `${kindLabel(store.kind)} · ${store.area}` : 'اكتب معلومات المحل وبعدين أضف أصنافه'} headerActionLeft headerAction={backBtn(toList)} onRefresh={() => void refresh()} refreshing={refreshing}>
-      {store ? <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{chip(store.visible ? 'ظاهر للزبائن' : 'مخفي', store.visible ? 'ok' : 'mute')}{needsOwner(store.id) ? chip('بدون صاحب', 'gold') : null}{chip(`${itemsByStore[store.id]?.length ?? itemCounts[store.id] ?? 0} أصناف`, 'mute')}{activeCount(store.id) ? chip(`🎁 ${activeCount(store.id)} عروض فعّالة`, 'gold') : null}</View> : null}
+    const setVisible = (v: boolean) => { if (store) void run(() => supabase!.from('stores').update({ visible: v }).eq('id', store.id), v ? 'صار المحل ظاهر للزبائن.' : 'انخفى المحل عن الزبائن.'); };
+    const saveStore = (v: StoreValues, logo: LogoChange, phone: string, after?: () => void) => void run(async () => {
+      let logo_path: string | null | undefined;
+      if (logo.draft) {
+        try {
+          const body = await fetch(logo.draft.uri).then((response) => response.arrayBuffer());
+          const path = `${store?.id ?? 'new'}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.${logo.draft.extension}`;
+          const { error: uploadError } = await supabase!.storage.from('store-logos').upload(path, body, { contentType: logo.draft.mimeType, cacheControl: '31536000', upsert: false });
+          if (uploadError) throw uploadError;
+          logo_path = path;
+        } catch { return { error: { message: 'logo upload failed' } }; }
+      } else if (logo.remove) logo_path = null;
+      const values = logo_path === undefined ? v : { ...v, logo_path };
+      let contactStoreId = store?.id;
+      let result: { error: { message: string } | null };
+      if (store) result = await supabase!.from('stores').update(values).eq('id', store.id);
+      else { const created = await supabase!.from('stores').insert({ ...values, visible: false, sort_order: stores.length }).select('id').single(); result = created; contactStoreId = created.data?.id; }
+      if (!result.error && store?.logo_path && logo_path !== undefined) void supabase!.storage.from('store-logos').remove([store.logo_path]);
+      if (!result.error && contactsSupported && contactStoreId && phone !== (store ? contacts[store.id] ?? '' : '')) {
+        const saved = phone ? await supabase!.from('store_contacts').upsert({ store_id: contactStoreId, phone, updated_at: new Date().toISOString() }) : await supabase!.from('store_contacts').delete().eq('store_id', contactStoreId);
+        if (saved.error) return saved;
+      }
+      return result;
+    }, store ? 'انحفظت التعديلات.' : 'انضاف المحل (مخفي حتى تفعّله).', after);
+    const infoRow = (part: StorePart, title: string, hint: string, first: boolean) => <Pressable key={part} onPress={() => setInfoPart(part)} accessibilityRole="button" style={({ pressed }) => ({ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderTopWidth: first ? 0 : 1, borderTopColor: p.border, opacity: pressed ? 0.75 : 1 })}>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>{title}</Text><Text numberOfLines={1} style={{ color: p.muted, fontSize: 12.5, textAlign: 'right' }}>{hint}</Text></View>
+      <Sym name="chevron_left" size={18} color={p.muted} />
+    </Pressable>;
+    const groupTitle = (title: string) => <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right', marginTop: 4, paddingHorizontal: 2 }}>{title}</Text>;
+    content = <Shell title={store?.name ?? 'محل جديد'} subtitle={store ? `${kindLabel(store.kind)} · ${store.area}` : 'اكتب معلومات المحل وبعدين أضف أصنافه'} onBack={toList} actions={store ? (needsOwner(store.id) ? chip('بدون صاحب', 'gold') : chip(store.visible ? 'ظاهر' : 'مخفي', store.visible ? 'ok' : 'mute')) : undefined} onRefresh={() => void refresh()} refreshing={refreshing}>
       <View style={{ ...rtl, flexDirection: 'row', padding: 4, borderRadius: 18, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, opacity: store ? 1 : 0.5 }}>
         {tabs.map((t) => { const on = tab === t.key; return <Pressable key={t.key} disabled={!store} onPress={() => store && setView({ kind: 'store', id: store.id, tab: t.key })} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ flex: 1, minHeight: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? p.accent : 'transparent' }}><Text style={{ color: on ? p.onAccent : p.muted, fontSize: 14, fontWeight: '900' }}>{t.label}</Text></Pressable>; })}
       </View>
 
-      {store && tab === 'info' && ownersSupported ? <OwnerCard p={p} store={store} owners={ownersOf(store.id)} busy={busy}
-        onVisible={(v) => void run(() => supabase!.from('stores').update({ visible: v }).eq('id', store.id), v ? 'صار المحل ظاهر للزبائن.' : 'انخفى المحل عن الزبائن.')}
-        onUnlink={(owner) => void del(`فك ربط ${owner.name}؟`, 'ما رح يقدر يشوف طلبات المحل بعدها، والمحل رح ينخفي عن الزبائن إذا ما ضل إلو صاحب.', () => supabase!.from('store_owners').delete().eq('store_id', owner.store_id).eq('user_id', owner.user_id), 'انفك الربط.')} /> : null}
-      {tab === 'info' ? <StoreForm key={store?.id ?? 'new'} p={p} busy={busy} initial={store} phoneInitial={store ? contacts[store.id] ?? '' : ''} phoneSupported={contactsSupported}
-        onSave={(v, logo, phone) => void run(async () => {
-          let logo_path: string | null | undefined;
-          if (logo.draft) {
-            try {
-              const body = await fetch(logo.draft.uri).then((response) => response.arrayBuffer());
-              const path = `${store?.id ?? 'new'}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.${logo.draft.extension}`;
-              const { error: uploadError } = await supabase!.storage.from('store-logos').upload(path, body, { contentType: logo.draft.mimeType, cacheControl: '31536000', upsert: false });
-              if (uploadError) throw uploadError;
-              logo_path = path;
-            } catch { return { error: { message: 'logo upload failed' } }; }
-          } else if (logo.remove) logo_path = null;
-          const values = logo_path === undefined ? v : { ...v, logo_path };
-          let contactStoreId = store?.id;
-          let result: { error: { message: string } | null };
-          if (store) result = await supabase!.from('stores').update(values).eq('id', store.id);
-          else { const created = await supabase!.from('stores').insert({ ...values, visible: false, sort_order: stores.length }).select('id').single(); result = created; contactStoreId = created.data?.id; }
-          if (!result.error && store?.logo_path && logo_path !== undefined) void supabase!.storage.from('store-logos').remove([store.logo_path]);
-          if (!result.error && contactsSupported && contactStoreId && phone !== (store ? contacts[store.id] ?? '' : '')) {
-            const saved = phone ? await supabase!.from('store_contacts').upsert({ store_id: contactStoreId, phone, updated_at: new Date().toISOString() }) : await supabase!.from('store_contacts').delete().eq('store_id', contactStoreId);
-            if (saved.error) return saved;
-          }
-          return result;
-        }, store ? 'انحفظت التعديلات.' : 'انضاف المحل (مخفي حتى تفعّله).', store ? undefined : toList)}
-        onDelete={store ? () => void del(`حذف ${store.name}؟`, 'رح تنحذف كل أصنافه وعروضه، وما فينا نرجّعهن.', () => supabase!.from('stores').delete().eq('id', store.id), 'انحذف المحل.', toList) : undefined} /> : null}
+      {store && tab === 'info' ? <>
+        <View style={[box, { ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12 }]}>
+          <View style={{ flex: 1, gap: 2 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>ظاهر للزبائن</Text><Text style={{ color: needsOwner(store.id) && !store.visible ? p.goldFg : p.muted, fontSize: 12.5, textAlign: 'right' }}>{needsOwner(store.id) && !store.visible ? 'بيتفعّل بعد ما يربط الصاحب حسابه' : 'بيتفعّل بس إذا في صاحب مربوط'}</Text></View>
+          <Switch value={store.visible} disabled={busy || (needsOwner(store.id) && !store.visible)} onValueChange={setVisible} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={`إظهار ${store.name} للزبائن`} />
+        </View>
+        {ownersSupported ? <>{groupTitle('صاحب المحل')}<OwnerCard p={p} store={store} owners={ownersOf(store.id)} busy={busy}
+          onUnlink={(owner) => void del(`فك ربط ${owner.name}؟`, 'ما رح يقدر يشوف طلبات المحل بعدها، والمحل رح ينخفي عن الزبائن إذا ما ضل إلو صاحب.', () => supabase!.from('store_owners').delete().eq('store_id', owner.store_id).eq('user_id', owner.user_id), 'انفك الربط.')} /></> : null}
+        {groupTitle('المعلومات')}
+        <View style={box}>
+          {infoRow('basic', 'الاسم والنوع والمنطقة', `${kindLabel(store.kind)} · ${store.area}`, true)}
+          {infoRow('hours', contactsSupported ? 'الدوام ورقم المحل' : 'الدوام', `${hoursLabel({ openHour: store.open_hour, closeHour: store.close_hour })}${contacts[store.id] ? ` · ${contacts[store.id]}` : ''}`, false)}
+          {infoRow('look', 'الشعار والأيقونة وكلمات البحث', store.tags.length ? `${store.tags.length} كلمات` : 'بدون كلمات بحث', false)}
+        </View>
+        <Pressable onPress={() => void del(`حذف ${store.name}؟`, 'رح تنحذف كل أصنافه وعروضه، وما فينا نرجّعهن.', () => supabase!.from('stores').delete().eq('id', store.id), 'انحذف المحل.', toList)} accessibilityRole="button" accessibilityLabel="حذف المحل" style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg, marginTop: 8 }}><Sym name="delete" size={19} color={p.danger} /><Text style={{ color: p.danger, fontSize: 15, fontWeight: '900' }}>حذف المحل</Text></Pressable>
+        {infoPart ? <Sheet_ p={p} title={infoPart === 'basic' ? 'الاسم والنوع والمنطقة' : infoPart === 'hours' ? (contactsSupported ? 'الدوام ورقم المحل' : 'الدوام') : 'الشعار والأيقونة وكلمات البحث'} onClose={() => setInfoPart(null)}>
+          <StoreForm key={`${store.id}-${infoPart}`} p={p} part={infoPart} busy={busy} initial={store} phoneInitial={contacts[store.id] ?? ''} phoneSupported={contactsSupported} onSave={(v, logo, phone) => saveStore(v, logo, phone, () => setInfoPart(null))} />
+        </Sheet_> : null}
+      </> : null}
+      {!store && tab === 'info' ? <StoreForm key="new" p={p} busy={busy} initial={null} phoneInitial="" phoneSupported={contactsSupported} onSave={(v, logo, phone) => saveStore(v, logo, phone, toList)} /> : null}
 
       {store && tab === 'items' ? <>
         {bigBtn('إضافة صنف +', () => setSheet({ kind: 'item', id: null }))}
@@ -332,9 +357,12 @@ function HourSelect({ p, label, value, onChange }: { p: Palette; label: string; 
   </View>;
 }
 
+type StorePart = 'basic' | 'hours' | 'look';
 type StoreValues = { name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; tags: string[]; icon: StoreIcon; tone: StoreTone };
 const normalizePhone = (text: string) => text.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[\s\-()]/g, '').replace(/^00/, '+');
-function StoreForm({ p, busy, initial, phoneInitial, phoneSupported, onSave, onDelete }: { p: Palette; busy: boolean; initial: AStore | null; phoneInitial: string; phoneSupported: boolean; onSave: (v: StoreValues, logo: LogoChange, phone: string) => void; onDelete?: () => void }) {
+// The whole form for a new store; an existing store edits one part at a time (part) in a sheet.
+function StoreForm({ p, busy, initial, phoneInitial, phoneSupported, onSave, part }: { p: Palette; busy: boolean; initial: AStore | null; phoneInitial: string; phoneSupported: boolean; onSave: (v: StoreValues, logo: LogoChange, phone: string) => void; part?: StorePart }) {
+  const show = (key: StorePart) => !part || part === key;
   const [name, setName] = useState(initial?.name ?? '');
   const [kind, setKind] = useState<StoreKind>(initial?.kind ?? 'bazouriya');
   const [area, setArea] = useState(initial?.area ?? '');
@@ -365,14 +393,19 @@ function StoreForm({ p, busy, initial, phoneInitial, phoneSupported, onSave, onD
   const shownLogo = logoDraft ? logoDraft.uri : !logoRemoved ? logoUrl(initial?.logo_path ?? null) : null;
   const addTag = () => { const t = tagText.trim().slice(0, 24); if (t && tags.length < 8 && !tags.includes(t)) setTags([...tags, t]); setTagText(''); };
   const valid = name.trim().length > 0 && area.trim().length > 0 && phoneOk;
-  return <View style={{ ...rtl, gap: 16, padding: 14, borderRadius: 19, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface }}>
+  return <View style={part ? { ...rtl, gap: 16 } : { ...rtl, gap: 16, padding: 14, borderRadius: 19, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface }}>
+    {show('basic') ? <>
     <Field p={p} label="اسم المحل" value={name} onChange={setName} max={60} placeholder="مثال: بزورية الرفاعي" />
     <Chips p={p} label="نوع المحل" options={STORE_KINDS.map((k) => ({ key: k.key, label: k.label }))} value={kind} onChange={setKind} />
     <Field p={p} label="المنطقة" value={area} onChange={setArea} max={80} placeholder="مثال: الميدان · دمشق" />
+    </> : null}
+    {show('hours') ? <>
     {phoneSupported ? <View style={{ gap: 6 }}><Field p={p} label="رقم المحل (للإدارة فقط)" value={phoneText} onChange={setPhoneText} max={20} placeholder="مثال: 0944123456" />
       <Text style={{ color: phoneOk ? p.muted : p.danger, fontSize: 12, textAlign: 'right', lineHeight: 18 }}>{phoneOk ? 'ما بيظهر للزباين ولا للسائقين. بنستعملو لزر «اتصل بالمحل» لما المحل ما يرد.' : 'رقم غير صحيح. اكتب أرقام بس (7 لـ 15 رقم).'}</Text></View> : null}
     <View style={{ ...rtl, flexDirection: 'row', gap: 12 }}><HourSelect p={p} label="يفتح" value={open} onChange={setOpen} /><HourSelect p={p} label="يسكّر" value={close} onChange={setClose} /></View>
     <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>الدوام: {hoursLabel({ openHour: open, closeHour: close })} · بتوقيت دمشق. نفس وقت الفتح والإغلاق = طول اليوم.</Text>
+    </> : null}
+    {show('look') ? <>
     <View style={{ gap: 7 }}><Label p={p}>كلمات للبحث</Label>
       <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{tags.map((t) => <Pressable key={t} onPress={() => setTags(tags.filter((x) => x !== t))} accessibilityRole="button" accessibilityLabel={`حذف الكلمة ${t}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, minHeight: 38, borderRadius: 19, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border }}><Text style={{ color: p.text, fontSize: 13, fontWeight: '800' }}>{t}</Text><Text style={{ color: p.muted, fontSize: 12, fontWeight: '900' }}>✕</Text></Pressable>)}</View>
       <TextInput value={tagText} onChangeText={(v) => setTagText(v.slice(0, 24))} onSubmitEditing={addTag} onBlur={addTag} returnKeyType="done" placeholder="اكتب كلمة واضغط تم (مثال: خضار)" placeholderTextColor={p.muted} accessibilityLabel="كلمة بحث" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'right', writingDirection: 'rtl' }} /></View>
@@ -388,8 +421,8 @@ function StoreForm({ p, busy, initial, phoneInitial, phoneSupported, onSave, onD
     <View style={{ gap: 7 }}><Label p={p}>الأيقونة واللون</Label>
       <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{STORE_ICONS.map((i) => { const on = icon === i.key; return <Pressable key={i.key} onPress={() => setIcon(i.key)} accessibilityRole="button" accessibilityLabel={i.label} accessibilityState={{ selected: on }} style={{ width: 48, height: 48, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? p.accent : p.bg, borderWidth: 1, borderColor: on ? p.accent : p.border }}><Sym name={ICON_SYMBOL[i.key]} size={22} color={on ? p.onAccent : p.text} /></Pressable>; })}</View>
       <View style={{ ...rtl, flexDirection: 'row', justifyContent: 'space-between', gap: 8, marginTop: 4 }}>{STORE_TONES.map((t) => { const on = tone === t; const c = STORE_TONE_COLORS[t]; return <Pressable key={t} onPress={() => setTone(t)} accessibilityRole="button" accessibilityLabel={`لون ${t}`} accessibilityState={{ selected: on }} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: c.bg, borderWidth: on ? 3 : 1, borderColor: on ? p.text : p.border }} />; })}</View></View>
+    </> : null}
     <SaveBtn p={p} label={initial ? 'حفظ التعديلات' : 'إضافة المحل'} disabled={!valid} busy={busy} onPress={() => onSave({ name: name.trim(), kind, area: area.trim(), open_hour: open, close_hour: close, tags, icon, tone }, { draft: logoDraft, remove: logoRemoved }, phone)} />
-    {onDelete ? <Pressable onPress={onDelete} accessibilityRole="button" accessibilityLabel="حذف المحل" style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg }}><Sym name="delete" size={19} color={p.danger} /><Text style={{ color: p.danger, fontSize: 15, fontWeight: '900' }}>حذف المحل</Text></Pressable> : null}
   </View>;
 }
 
@@ -474,7 +507,7 @@ function OfferSheet({ p, busy, items, initial, onSave, onClose }: { p: Palette; 
 // ---------------------------------------------------------------------------------------------
 // «صاحب المحل»: who owns the store, an invite code for a new owner, and the visibility switch
 // (it stays off until an owner is linked, because every order has to reach somebody).
-function OwnerCard({ p, store, owners, busy, onVisible, onUnlink }: { p: Palette; store: AStore; owners: AOwner[]; busy: boolean; onVisible: (v: boolean) => void; onUnlink: (owner: AOwner) => void }) {
+function OwnerCard({ p, store, owners, busy, onUnlink }: { p: Palette; store: AStore; owners: AOwner[]; busy: boolean; onUnlink: (owner: AOwner) => void }) {
   const toast = useAppToast();
   const [code, setCode] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -516,9 +549,5 @@ function OwnerCard({ p, store, owners, busy, onVisible, onUnlink }: { p: Palette
     <Pressable disabled={creating} onPress={() => void makeCode()} accessibilityRole="button" style={{ minHeight: 50, borderRadius: 16, backgroundColor: linked ? p.raised : p.accent, borderWidth: linked ? 1 : 0, borderColor: p.border, alignItems: 'center', justifyContent: 'center', opacity: creating ? 0.5 : 1 }}>
       {creating ? <ActivityIndicator color={linked ? p.text : p.onAccent} /> : <Text style={{ color: linked ? p.text : p.onAccent, fontSize: 15, fontWeight: '900' }}>{code ? 'رمز دعوة جديد' : linked ? 'إضافة صاحب آخر' : 'إنشاء رمز دعوة للصاحب'}</Text>}
     </Pressable>
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, borderTopWidth: 1, borderTopColor: p.border, paddingTop: 12 }}>
-      <View style={{ flex: 1 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>ظاهر للزبائن</Text>{!linked && !store.visible ? <Text style={{ color: p.goldFg, fontSize: 12, textAlign: 'right' }}>بيتفعّل بعد ما يربط الصاحب حسابه</Text> : null}</View>
-      <Switch value={store.visible} disabled={busy || (!linked && !store.visible)} onValueChange={onVisible} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={`إظهار ${store.name} للزبائن`} />
-    </View>
   </View>;
 }

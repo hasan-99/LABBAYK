@@ -40,7 +40,7 @@ import { ToastProvider, useAppToast, useToastMessage } from '@/components/Toast'
 import { OnboardingFlow } from '@/components/Onboarding';
 import { StoreBasket, StoreCelebration, StoreCirclesRow, StoreLogoBadge, StoresFlow, type Celebration } from '@/components/Stores';
 import { useStores } from '@/lib/stores-data';
-import { AdminStoresCard, AdminStoresPage } from '@/components/AdminStores';
+import { AdminStoresPage } from '@/components/AdminStores';
 import { StoreOwnerWorkspace } from '@/components/StoreOwner';
 import { onRoleRefresh } from '@/lib/role-refresh';
 import { addCustomLine, addLine, buildOrderBlock, changeLineQty, earnedOffers, qtyByItem, setLineNote, stripOrderBlock, type Store, type StoreLine, type StoreMode } from '@/lib/stores';
@@ -2212,7 +2212,6 @@ const adminStatusGroup = (status: string) => ['requested', 'quoted', 'disputed']
 type AdminFilter = 'action' | 'active' | 'done' | 'cancelled' | 'all';
 type AdminPeriod = 'all' | 'today' | 'yesterday' | 'week' | 'month';
 const adminPeriodLabels: Record<AdminPeriod, string> = { all: 'كل الفترات', today: 'اليوم', yesterday: 'أمس', week: 'آخر 7 أيام', month: 'هذا الشهر' };
-const adminStatusLabels: Record<AdminFilter, string> = { all: 'كل الحالات', action: 'تحتاج إجراء', active: 'جارية', done: 'منتهية', cancelled: 'ملغية' };
 function inAdminPeriod(iso: string, period: AdminPeriod) {
   if (period === 'all') return true;
   const now = new Date(); const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime(); const at = new Date(iso).getTime();
@@ -2221,9 +2220,8 @@ function inAdminPeriod(iso: string, period: AdminPeriod) {
   if (period === 'week') return at >= startOfDay - 6 * 86400000;
   return at >= new Date(now.getFullYear(), now.getMonth(), 1).getTime();
 }
-const adminStages = ['تسعير', 'إسناد', 'شراء', 'توصيل', 'تسليم'];
+const adminStages = ['تسعير', 'سائق', 'شراء', 'توصيل', 'تسليم'];
 const adminDoneSteps: Record<string, number> = { requested: 0, quoted: 1, searching: 1, accepted: 2, assigned: 2, shopping: 2, awaiting_approval: 2, purchased: 3, delivering: 3, delivered: 5, settled: 5, disputed: 3 };
-function minutesLeft(iso: string) { return Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 60000)); }
 function timeAgo(iso: string) {
   const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
   if (minutes < 1) return 'الآن';
@@ -2232,9 +2230,18 @@ function timeAgo(iso: string) {
   return hours < 24 ? `منذ ${hours} ساعة` : `منذ ${Math.floor(hours / 24)} يوم`;
 }
 
-type AdminTabKey = 'orders' | 'drivers' | 'money' | 'reports' | 'more';
-type AdminBadgeSetter = (key: AdminTabKey, count: number) => void;
+type AdminTabKey = 'orders' | 'drivers' | 'money' | 'stores';
+type AdminBadgeKey = AdminTabKey | 'account';
+type AdminBadgeSetter = (key: AdminBadgeKey, count: number) => void;
+type AdminPage = 'account' | 'feedback' | 'reports' | 'loyalty';
+// What every admin screen header needs from the workspace: the account circle (with the unread
+// feedback count) and whether the floating tab bar covers the bottom of the screen.
+type AdminChrome = { openAccount: () => void; accountBadge: number; tabBar: boolean };
+const AdminChromeContext = createContext<AdminChrome | null>(null);
 const adminTone = { ok: { bg: 'rgba(82,213,160,0.16)', fg: '#52D5A0' }, warn: { bg: '#3A2D18', fg: '#F0CC83' }, bad: { bg: '#451E21', fg: '#FF8A8A' }, info: { bg: '#1C2F3A', fg: '#80CAFF' } } as const;
+const adminToneLight = { ok: { bg: '#E3F1DD', fg: '#2F6B21' }, warn: { bg: '#FFF1D1', fg: '#7A5200' }, bad: { bg: '#FCE4E2', fg: '#A3261F' }, info: { bg: '#E1EEF8', fg: '#1E5A85' } } as const;
+/** adminTone for the current theme: the dark set is too pale on the light background. */
+function useAdminTone() { const { colors } = useMobileTheme(); return colors.primary === '#343A32' ? adminToneLight : adminTone; }
 
 // Account names for the admin tabs. Each tab asks only for the ids it shows (admin_user_names, at most
 // 500 per request), so the cost follows the screen and not the number of accounts. All tabs share one
@@ -2251,7 +2258,7 @@ type AdminFeedbackRow = Pick<Database['public']['Tables']['app_feedback']['Row']
 const feedbackRoleLabels: Record<string, string> = { customer: 'زبون', driver: 'سائق', admin: 'إدارة' };
 // Feedback sent from «اقتراح أو الإبلاغ عن مشكلة». Loaded only when the admin opens it (no background requests),
 // or when the admin taps a «ملاحظة جديدة» push (openSignal). Messages the admin has not seen yet are tagged «جديد».
-function AdminFeedbackSection({ unreadCount = 0, openSignal = 0, onSeen }: { unreadCount?: number; openSignal?: number; onSeen?: () => void }) {
+function AdminFeedbackPage({ onBack, onSeen }: { onBack: () => void; onSeen?: () => void }) {
   const { colors: color } = useMobileTheme();
   const online = useInternetAvailable();
   const [rows, setRows] = useState<AdminFeedbackRow[] | null>(null);
@@ -2279,31 +2286,23 @@ function AdminFeedbackSection({ unreadCount = 0, openSignal = 0, onSeen }: { unr
       if (!markError) onSeen?.();
     } else if (!unread.error) onSeen?.();
   }, [onSeen]);
-  useEffect(() => {
-    if (!openSignal) return;
-    // Opened from a push: load right away (after this render, not inside the effect body).
-    void Promise.resolve().then(load);
-  }, [openSignal, load]);
-  return <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 20, padding: 14, gap: 12 }}>
-    <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 10 }}>
-      <View style={{ width: 40, height: 40, borderRadius: 13, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'bubble.left.and.text.bubble.right.fill', android: 'feedback', web: 'feedback' }} tintColor={color.primary} size={20} /></View>
-      <View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right' }}>ملاحظات المستخدمين</Text><Text style={{ color: color.muted, fontSize: 12, textAlign: 'right', marginTop: 2 }}>الاقتراحات والمشاكل المرسلة من التطبيق (آخر 30)</Text></View>
-      {unreadCount > 0 ? <AdminPill label={`${unreadCount} جديدة`} tone="warn" /> : rows ? <AdminPill label={String(rows.length)} tone={rows.length ? 'info' : 'mute'} /> : null}
-    </View>
-    {rows === null || failed ? <Pressable disabled={loading || !online} onPress={() => void load()} accessibilityRole="button" style={{ minHeight: 46, borderRadius: 14, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center', opacity: online ? 1 : 0.5 }}>{loading ? <ActivityIndicator color={color.primary} /> : <Text style={{ color: color.primary, fontSize: 14, fontWeight: '900' }}>{failed ? 'ما قدرنا نحمّلها · جرّب مرة ثانية' : online ? 'عرض الملاحظات' : 'تحتاج اتصال لعرض الملاحظات'}</Text>}</Pressable> : rows.length === 0 ? <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right' }}>ما وصلت ملاحظات لسه.</Text> : <>
-      {rows.map((row) => <View key={row.id} style={{ gap: 6, padding: 12, borderRadius: 14, backgroundColor: color.raised }}>
-        <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+  // Loaded when the page opens (from the account screen or a «ملاحظة جديدة» push), never in the background.
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
+  return <AdminTabShell title="ملاحظات المستخدمين" subtitle="آخر 30 · بتتحمّل لما تفتح الصفحة" onBack={onBack} onRefresh={() => void load()} refreshing={loading && rows !== null}>
+    {rows === null || failed ? (loading ? <ActivityIndicator color={color.primary} style={{ margin: 24 }} />
+      : <Pressable disabled={!online} onPress={() => void load()} accessibilityRole="button" style={{ minHeight: 46, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center', opacity: online ? 1 : 0.5 }}><Text style={{ color: color.primary, fontSize: 14, fontWeight: '900' }}>{online ? 'ما قدرنا نحمّلها · جرّب مرة ثانية' : 'تحتاج اتصال لعرض الملاحظات'}</Text></Pressable>)
+      : rows.length === 0 ? <AdminEmpty title="ما وصلت ملاحظات لسه" hint="الاقتراحات والمشاكل اللي بيبعتها الزبائن والسائقين من التطبيق بتطلع هون." />
+      : rows.map((row) => <View key={row.id} style={{ gap: 6, padding: 13, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface }}>
+        <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           {newIds.has(row.id) ? <AdminPill label="جديد" tone="info" /> : null}
           <AdminPill label={row.category === 'problem' ? 'مشكلة' : 'اقتراح'} tone={row.category === 'problem' ? 'warn' : 'ok'} />
           <AdminPill label={feedbackRoleLabels[row.user_role] ?? row.user_role} tone="mute" />
-          <Text style={{ flex: 1, color: color.muted, fontSize: 11.5, textAlign: 'left' }}>{timeAgo(row.created_at)}</Text>
+          <Text style={{ flex: 1, color: color.muted, fontSize: 12, textAlign: 'left' }}>{timeAgo(row.created_at)}</Text>
         </View>
-        <Text selectable style={{ color: color.text, fontSize: 13.5, lineHeight: 21, textAlign: 'right' }}>{row.message}</Text>
-        <Text style={{ color: color.muted, fontSize: 11.5, textAlign: 'right' }}>{names[row.user_id] ?? 'مستخدم'} · {row.platform ?? '—'} · {row.app_version ?? '—'}</Text>
+        <Text selectable style={{ color: color.text, fontSize: 14, lineHeight: 22, textAlign: 'right', writingDirection: 'rtl' }}>{row.message}</Text>
+        <Text style={{ color: color.muted, fontSize: 12, textAlign: 'right', writingDirection: 'rtl' }}>{names[row.user_id] ?? 'مستخدم'} · {row.platform ?? '—'} · {row.app_version ?? '—'}</Text>
       </View>)}
-      <Pressable disabled={loading || !online} onPress={() => void load()} accessibilityRole="button" style={{ minHeight: 42, borderRadius: 13, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}>{loading ? <ActivityIndicator color={color.primary} /> : <Text style={{ color: unreadCount > 0 ? color.primary : color.muted, fontSize: 13, fontWeight: '800' }}>{unreadCount > 0 ? `وصلت ${unreadCount} جديدة · تحديث` : 'تحديث'}</Text>}</Pressable>
-    </>}
-  </View>;
+  </AdminTabShell>;
 }
 
 function knownAdminNames(): Record<string, string> {
@@ -2403,27 +2402,51 @@ function useAdminTabRefresh(active: boolean, refresh: () => Promise<void>, memor
   return { onRealtime, refreshNow: scheduler.now };
 }
 
-function AdminTopBar({ right }: { right?: ReactNode }) {
-  const { colors: color, styles: s } = useMobileTheme();
-  return <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 6 }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-      <View style={s.brandMark}><Image source={require('../../assets/images/labbayk-delivery-logo.png')} style={s.brandLogo} contentFit="contain" accessibilityLabel="شعار لَبّيك" /></View>
-      <View><Text style={s.brandName}>لَبّيك</Text><Text style={{ color: color.muted, fontSize: 11.5, textAlign: 'right' }}>الإدارة</Text></View>
+function AdminIconButton({ label, symbol, onPress, disabled = false, tint }: { label: string; symbol: { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol }; onPress: () => void; disabled?: boolean; tint?: string }) {
+  const { colors: color } = useMobileTheme();
+  return <Pressable disabled={disabled} onPress={onPress} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} hitSlop={4} style={{ width: 42, height: 42, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.55 : 1 }}><SymbolView name={symbol} tintColor={tint ?? color.text} size={20} /></Pressable>;
+}
+const ADMIN_BACK_SYMBOL = { ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' } as const;
+function AdminBackButton({ onPress, label = 'رجوع' }: { onPress: () => void; label?: string }) {
+  return <AdminIconButton label={label} symbol={ADMIN_BACK_SYMBOL} onPress={onPress} />;
+}
+
+/** «م» circle at the top of every admin tab: opens «حسابي والإعدادات». */
+function AdminAccountButton() {
+  const { colors: color } = useMobileTheme();
+  const chrome = useContext(AdminChromeContext);
+  if (!chrome) return null;
+  const count = chrome.accountBadge;
+  return <Pressable onPress={chrome.openAccount} accessibilityRole="button" accessibilityLabel={count ? `حسابي والإعدادات، ${count} ملاحظة جديدة` : 'حسابي والإعدادات'} hitSlop={4} style={{ width: 42, height: 42, borderRadius: 21, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}>
+    <Text style={{ color: color.primary, fontSize: 16, fontWeight: '900' }}>م</Text>
+    {count ? <View style={{ position: 'absolute', top: -4, right: -4, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, backgroundColor: '#F0CC83', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#2A1D00', fontSize: 11, fontWeight: '900' }}>{count}</Text></View> : null}
+  </Pressable>;
+}
+
+/** Screen title row: back button (sub pages) on the right, then the title, then the actions and the account circle. */
+function AdminHeader({ title, subtitle, back, actions, account = true }: { title: string; subtitle?: string; back?: ReactNode; actions?: ReactNode; account?: boolean }) {
+  const { colors: color } = useMobileTheme();
+  return <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10 }}>
+    {back}
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Text numberOfLines={1} style={{ color: color.text, fontSize: 24, lineHeight: 30, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{title}</Text>
+      {subtitle ? <Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl', marginTop: 1 }}>{subtitle}</Text> : null}
     </View>
-    {right}
+    {actions}
+    {account && !back ? <AdminAccountButton /> : null}
   </View>;
 }
 
 function AdminSegment<T extends string>({ items, value, onChange }: { items: { key: T; label: string }[]; value: T; onChange: (key: T) => void }) {
   const { colors: color } = useMobileTheme();
   return <View style={{ flexDirection: 'row', gap: 4, padding: 4, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface }}>
-    {items.map((item) => { const on = item.key === value; return <Pressable key={item.key} onPress={() => onChange(item.key)} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ flex: 1, minHeight: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? color.primary : 'transparent' }}><Text style={{ color: on ? '#0B1411' : color.muted, fontSize: 14, fontWeight: '800' }}>{item.label}</Text></Pressable>; })}
+    {items.map((item) => { const on = item.key === value; return <Pressable key={item.key} onPress={() => onChange(item.key)} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ flex: 1, minHeight: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? color.primary : 'transparent' }}><Text numberOfLines={1} style={{ color: on ? color.background : color.muted, fontSize: items.length > 3 ? 12.5 : 14, fontWeight: '800' }}>{item.label}</Text></Pressable>; })}
   </View>;
 }
 
 function AdminPill({ label, tone }: { label: string; tone: keyof typeof adminTone | 'mute' }) {
   const { colors: color } = useMobileTheme();
-  const palette = tone === 'mute' ? { bg: color.raised, fg: color.muted } : adminTone[tone];
+  const palette = tone === 'mute' ? { bg: color.raised, fg: color.muted } : color.primary === '#343A32' ? adminToneLight[tone] : adminTone[tone];
   return <View style={{ backgroundColor: palette.bg, borderRadius: 13, paddingHorizontal: 10, minHeight: 26, justifyContent: 'center' }}><Text style={{ color: palette.fg, fontSize: 12, fontWeight: '900' }}>{label}</Text></View>;
 }
 
@@ -2462,16 +2485,46 @@ async function loadAdminStoreMeta(): Promise<AdminStoreMeta> {
   return adminStoreMetaRequest;
 }
 
-function AdminTabShell({ title, subtitle, onRefresh, refreshing, headerAction, headerActionLeft = false, children }: { title: string; subtitle: string; onRefresh?: () => void; refreshing?: boolean; headerAction?: ReactNode; headerActionLeft?: boolean; children: ReactNode }) {
+// Admin screen frame. A back button (onBack, or the older headerActionLeft + headerAction pair) makes it a
+// sub page: no account circle, and no room kept for the tab bar, which is hidden there.
+function AdminTabShell({ title, subtitle, onRefresh, refreshing, headerAction, headerActionLeft = false, onBack, actions, children }: { title: string; subtitle: string; onRefresh?: () => void; refreshing?: boolean; headerAction?: ReactNode; headerActionLeft?: boolean; onBack?: () => void; actions?: ReactNode; children: ReactNode }) {
   const { colors: color, styles: style } = useMobileTheme();
+  const chrome = useContext(AdminChromeContext);
   const hub = useScrollEndHub();
+  const back = onBack ? <AdminBackButton onPress={onBack} /> : headerActionLeft ? headerAction : undefined;
+  const extra = <>{actions}{headerActionLeft ? null : headerAction}</>;
   return <SafeAreaView edges={['top']} style={[style.safe, { flex: 1 }]}>
-    <AdminTopBar right={onRefresh ? <Pressable disabled={refreshing} onPress={onRefresh} accessibilityRole="button" accessibilityLabel="تحديث" style={{ width: 44, height: 44, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center', opacity: refreshing ? 0.6 : 1 }}><SymbolView name={{ ios: 'arrow.clockwise', android: 'refresh', web: 'refresh' }} tintColor={color.primary} size={18} /></Pressable> : undefined} />
-    <ScrollView onScroll={hub.onScroll} scrollEventThrottle={100} contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 12 }} keyboardShouldPersistTaps="handled" refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={color.primary} colors={[color.primary]} progressBackgroundColor={color.surface} /> : undefined}>
-      <View style={{ width: '100%', flexDirection: headerActionLeft ? 'row' : 'row-reverse', alignItems: 'center', gap: 10 }}><View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 26, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{title}</Text><Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl', marginTop: 2 }}>{subtitle}</Text></View>{headerAction}</View>
+    <AdminHeader title={title} subtitle={subtitle} back={back} actions={extra} />
+    <ScrollView onScroll={hub.onScroll} scrollEventThrottle={100} contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 2, paddingBottom: chrome?.tabBar && !back ? 112 : 40, gap: 12 }} keyboardShouldPersistTaps="handled" refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={color.primary} colors={[color.primary]} progressBackgroundColor={color.surface} /> : undefined}>
       <ScrollEndProvider hub={hub}>{children}</ScrollEndProvider>
     </ScrollView>
   </SafeAreaView>;
+}
+
+const ADMIN_TABS: { key: AdminTabKey; label: string; symbol: { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol } }[] = [
+  { key: 'orders', label: 'الطلبات', symbol: { ios: 'list.bullet', android: 'list', web: 'list' } },
+  { key: 'drivers', label: 'السائقون', symbol: { ios: 'person.2', android: 'group', web: 'group' } },
+  { key: 'money', label: 'المال', symbol: { ios: 'banknote', android: 'payments', web: 'payments' } },
+  { key: 'stores', label: 'المتاجر', symbol: { ios: 'storefront', android: 'storefront', web: 'storefront' } },
+];
+/** Floating capsule with the four admin tabs: the open one widens and shows its name on lime. */
+function AdminTabBar({ tab, badges, theme, onOpen }: { tab: AdminTabKey; badges: Record<string, number>; theme: 'dark' | 'light'; onOpen: (key: AdminTabKey) => void }) {
+  const insets = useSafeAreaInsets();
+  const idle = theme === 'dark' ? '#93A69A' : '#AEB8AE';
+  const ground = theme === 'dark' ? '#1C2A22' : '#18201A';
+  return <View pointerEvents="box-none" style={{ position: 'absolute', left: 12, right: 12, bottom: 12 + insets.bottom }}>
+    <View accessibilityRole="tablist" style={{ direction: 'rtl', height: 62, borderRadius: 31, flexDirection: 'row', alignItems: 'center', gap: 4, padding: 6, backgroundColor: ground, borderWidth: theme === 'dark' ? 1 : 0, borderColor: '#2E4236', shadowColor: '#000', shadowOpacity: 0.28, shadowRadius: 18, shadowOffset: { width: 0, height: 10 }, elevation: 12 }}>
+      {ADMIN_TABS.map((item) => {
+        const on = tab === item.key;
+        const count = badges[item.key] ?? 0;
+        return <Pressable key={item.key} onPress={() => onOpen(item.key)} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={count ? `${item.label}، ${count}` : item.label} style={{ flex: on ? 2.1 : 1, height: 50, borderRadius: 25, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: on ? '#B7FF30' : 'transparent' }}>
+          <SymbolView name={item.symbol} tintColor={on ? '#0B1411' : idle} size={22} />
+          {on ? <Text numberOfLines={1} style={{ color: '#0B1411', fontSize: 14, fontWeight: '900' }}>{item.label}</Text> : null}
+          {count ? <View style={on ? { minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, backgroundColor: '#0B1411', alignItems: 'center', justifyContent: 'center' } : { position: 'absolute', top: 5, left: '50%', marginLeft: -21, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, backgroundColor: '#F0CC83', borderWidth: 2, borderColor: ground, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: on ? '#B7FF30' : '#2A1D00', fontSize: 10.5, fontWeight: '900' }}>{count}</Text></View> : null}
+        </Pressable>;
+      })}
+    </View>
+  </View>;
 }
 
 function AdminEmpty({ title, hint }: { title: string; hint: string }) {
@@ -2564,7 +2617,9 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
   const [loading, setLoading] = useState(!cached);
   const [refreshing, setRefreshing] = useState(false);
   const [working, setWorking] = useState('');
-  const [segment, setSegment] = useState<'all' | 'on'>('all');
+  const [segment, setSegment] = useState<'all' | 'free' | 'busy' | 'off'>('all');
+  const invites = useDriverInvites();
+  const tone = useAdminTone();
   const [openApplicant, setOpenApplicant] = useState<string | null>(null);
   const channelKey = useRef(newRequestKey());
   const refresh = useCallback(async () => {
@@ -2609,7 +2664,12 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
   const pending = rows.filter((row) => row.review_status === 'pending');
   useEffect(() => { onBadge('drivers', pending.length); }, [pending.length, onBadge]);
   const nameOf = (id: string) => names[id] ?? '#' + id.slice(0, 6);
-  const team = rows.filter((row) => row.review_status !== 'pending' && (segment === 'all' || (row.review_status === 'approved' && row.is_online)));
+  // متاح: approved, online and free. مشغول: has an order on the way. غير متصل: everyone else (offline, suspended, rejected).
+  const kindOf = (row: AdminDriverRow): 'free' | 'busy' | 'off' => row.review_status === 'approved' && busyDrivers[row.user_id] ? 'busy' : row.review_status === 'approved' && row.is_online ? 'free' : 'off';
+  const members = rows.filter((row) => row.review_status !== 'pending');
+  const kindCount = { free: 0, busy: 0, off: 0 };
+  for (const row of members) kindCount[kindOf(row)] += 1;
+  const team = members.filter((row) => segment === 'all' || kindOf(row) === segment).sort((x, y) => ({ free: 0, busy: 1, off: 2 })[kindOf(x)] - ({ free: 0, busy: 1, off: 2 })[kindOf(y)]);
   const onlineCount = rows.filter((row) => row.review_status === 'approved' && row.is_online).length;
   const manualRefresh = async () => { if (!online && !(await recheckBackend())) { setMessage('التحديث يحتاج اتصالاً بالإنترنت.'); return; } setRefreshing(true); invalidateAdminNames(); await refreshNow(); setRefreshing(false); };
   const review = async (id: string, approved: boolean): Promise<boolean> => {
@@ -2624,22 +2684,37 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
   };
   const statusOf = (row: AdminDriverRow): { label: string; tone: keyof typeof adminTone | 'mute' } => row.review_status === 'suspended' ? { label: 'موقوف مؤقتاً', tone: 'bad' } : row.review_status === 'rejected' ? { label: 'مرفوض', tone: 'mute' } : !row.is_online ? { label: 'غير متصل', tone: 'mute' } : busyDrivers[row.user_id] ? { label: 'عنده طلب', tone: 'warn' } : { label: 'متاح', tone: 'ok' };
   const avatar = (id: string) => <View style={{ width: 40, height: 40, borderRadius: 20, overflow: 'hidden', borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}>{avatarUrls[id] ? <Image source={avatarSource(avatarUrls[id], avatarPaths[id] ?? null)} cachePolicy="memory-disk" style={{ width: '100%', height: '100%' }} contentFit="cover" accessibilityLabel={`صورة ${nameOf(id)}`} /> : <Text style={{ color: color.primary, fontSize: 16, fontWeight: '900' }}>{nameOf(id).slice(0, 1)}</Text>}</View>;
-  return <AdminTabShell title="السائقون" subtitle={`${onlineCount} متصل الآن من ${rows.filter((row) => row.review_status === 'approved').length}`} onRefresh={() => void manualRefresh()} refreshing={refreshing}>
-    {loading ? <ActivityIndicator color={color.primary} style={{ margin: 24 }} /> : <>
-      {pending.length ? <>
-        <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>طلبات الانضمام · {pending.length}</Text>
-        {pending.map((row) => <Pressable key={row.user_id} onPress={() => setOpenApplicant(row.user_id)} accessibilityRole="button" accessibilityLabel={`طلب ${nameOf(row.user_id)}. شوف المعلومات`} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, backgroundColor: color.surface, borderColor: '#C98A2B', borderWidth: 1, borderRadius: 20, padding: 14 }}>
-          {avatar(row.user_id)}
-          <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 16, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{nameOf(row.user_id)}</Text><Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{row.vehicle_description || 'بدون وسيلة توصيل'} · قدّم {timeAgo(row.created_at)}</Text></View>
-          <Text style={{ color: '#F0CC83', fontSize: 12.5, fontWeight: '900' }}>شوف الطلب ‹</Text>
-        </Pressable>)}
-      </> : null}
-      <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>الفريق</Text>
-      <AdminSegment items={[{ key: 'all', label: 'الكل' }, { key: 'on', label: 'متصل' }]} value={segment} onChange={setSegment} />
-      {team.length ? <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 20, overflow: 'hidden' }}>
-        {team.map((row, index) => { const status = statusOf(row); return <View key={row.user_id} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, padding: 12, borderTopWidth: index ? 1 : 0, borderTopColor: color.border }}>{avatar(row.user_id)}<View style={{ flex: 1 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 15, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{nameOf(row.user_id)}</Text><Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{row.vehicle_description || 'بدون وصف للمركبة'}</Text></View><AdminPill label={status.label} tone={status.tone} /></View>; })}
-      </View> : <AdminEmpty title="ما في سائقين هون" hint={segment === 'on' ? 'ما في سائق متصل حالياً.' : 'السائقين المسجلين بيظهروا هون.'} />}
+  const approveInline = async (id: string) => {
+    if (!(await confirmAction('اعتماد السائق؟', `${nameOf(id)} رح يصير سائق ويقدر يستقبل طلبات.`, 'اعتماد'))) return;
+    await review(id, true);
+  };
+  const smallButton = (label: string, onPress: () => void, primary: boolean, disabled: boolean) => <Pressable disabled={disabled} onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={4} style={({ pressed }) => ({ minHeight: 36, paddingHorizontal: 12, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: primary ? color.primary : color.surface, borderWidth: primary ? 0 : 1, borderColor: primary ? color.primary : color.border, opacity: disabled ? 0.55 : pressed ? 0.75 : 1 })}><Text style={{ color: primary ? color.background : tone.bad.fg, fontSize: 13, fontWeight: '900' }}>{label.split('،')[0]}</Text></Pressable>;
+  const daysLeft = (iso: string) => Math.max(1, Math.ceil((Date.parse(iso) - invites.now) / 86400000));
+  return <AdminTabShell title="السائقون" subtitle={`${onlineCount} متصلين من ${rows.filter((row) => row.review_status === 'approved').length} معتمدين`} onRefresh={() => void manualRefresh()} refreshing={refreshing} actions={<AdminIconButton label="دعوة سائق جديد" symbol={{ ios: 'plus', android: 'add', web: 'add' }} disabled={invites.creating || !invites.online} onPress={() => void invites.createInvite()} />}>
+    {loading ? <View style={{ gap: 10 }}>{[0, 1, 2, 3].map((index) => <View key={index} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, padding: 12, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface }}>{sk(40, 40, { borderRadius: 20 })}<View style={{ flex: 1, gap: 6 }}>{sk('45%', 14)}{sk('30%', 11)}</View></View>)}</View> : <>
+      {pending.length ? <AdminGroup title="طلبات انضمام" end={String(pending.length)}>
+        {pending.map((row) => <View key={row.user_id} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10 }}>
+          <Pressable onPress={() => setOpenApplicant(row.user_id)} accessibilityRole="button" accessibilityLabel={`طلب ${nameOf(row.user_id)}. شوف المعلومات`} style={{ flex: 1, minWidth: 0, direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            {avatar(row.user_id)}
+            <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 15, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{nameOf(row.user_id)}</Text><Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{row.vehicle_description || 'بدون وسيلة'} · {timeAgo(row.created_at)}</Text></View>
+          </Pressable>
+          {smallButton(`رفض، طلب ${nameOf(row.user_id)}`, () => void review(row.user_id, false), false, working === row.user_id || !online)}
+          {smallButton(`اعتماد، ${nameOf(row.user_id)}`, () => void approveInline(row.user_id), true, working === row.user_id || !online)}
+        </View>)}
+      </AdminGroup> : null}
+      <View style={{ gap: 8 }}>
+        <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: 2, marginTop: 4 }}><Text style={{ color: color.text, fontSize: 15, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>الفريق</Text><Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '700' }}>المتاح أول</Text></View>
+        <AdminSegment items={[{ key: 'all', label: `الكل ${members.length}` }, { key: 'free', label: `متاح ${kindCount.free}` }, { key: 'busy', label: `مشغول ${kindCount.busy}` }, { key: 'off', label: `غير متصل ${kindCount.off}` }]} value={segment} onChange={setSegment} />
+        {team.length ? <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, overflow: 'hidden' }}>
+          {team.map((row, index) => { const status = statusOf(row); return <View key={row.user_id} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: index ? 1 : 0, borderTopColor: color.border }}>{avatar(row.user_id)}<View style={{ flex: 1 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 15, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{nameOf(row.user_id)}</Text><Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{row.vehicle_description || 'بدون وصف للمركبة'}</Text></View><AdminPill label={status.label} tone={status.tone} /></View>; })}
+        </View> : <AdminEmpty title="ما في سائقين هون" hint={segment === 'free' ? 'ما في سائق متاح حالياً.' : segment === 'busy' ? 'ما حدا عنده طلب هلق.' : segment === 'off' ? 'كل السائقين متصلين.' : 'السائقين المسجلين بيظهروا هون.'} />}
+      </View>
     </>}
+    <AdminGroup title="روابط الدعوة" end={invites.activeInvites.length ? `${invites.activeInvites.length} فعّال` : undefined}>
+      {invites.activeInvites.map((invite) => <AdminListRow key={invite.id} title="رابط دعوة" hint={`أُنشئ ${timeAgo(invite.created_at)} · بينتهي بعد ${daysLeft(invite.expires_at)} يوم`} symbol={{ ios: 'link', android: 'link', web: 'link' }} trailing={smallButton('إلغاء، رابط الدعوة', () => void invites.revokeInvite(invite.id), false, !invites.online)} />)}
+      <AdminListRow title={invites.creating ? 'لحظة…' : 'دعوة سائق جديد'} hint={invites.online ? 'رابط لمرة وحدة، صالح 7 أيام' : 'اتصل بالإنترنت لإنشاء دعوة'} symbol={{ ios: 'plus', android: 'add', web: 'add' }} tint={color.primary === '#343A32' ? '#365600' : color.primary} onPress={invites.creating || !invites.online ? undefined : () => void invites.createInvite()} />
+    </AdminGroup>
+    {invites.sheet}
     {openApplicant ? <AdminApplicantSheet key={openApplicant} applicantId={openApplicant} name={nameOf(openApplicant)} avatar={avatar(openApplicant)} working={working === openApplicant} online={online} onReview={(approved) => review(openApplicant, approved)} onClose={() => setOpenApplicant(null)} /> : null}
   </AdminTabShell>;
 }
@@ -2648,9 +2723,11 @@ type AdminMoneyData = { balances: Record<string, number>; drivers: string[]; nam
 const LEDGER_PAGE = 50;
 type AdminLedgerRow = Pick<Database['public']['Tables']['driver_wallet_ledger']['Row'], 'id' | 'amount_minor' | 'entry_type' | 'order_id' | 'reason' | 'created_at'>;
 type AdminLedgerDetail = { purchase: number | null; fee: number | null; loyaltyDiscount: number | null; rate: number | null; commission: number | null; collected: number | null };
-function AdminMoneyTab({ userId, active, onBadge, onOpenOrder }: { userId: string; active: boolean; onBadge: AdminBadgeSetter; onOpenOrder: (orderId: string) => void }) {
+function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: string; active: boolean; onBadge?: AdminBadgeSetter; onOpenOrder: (orderId: string) => void; onDetail?: (open: boolean) => void }) {
   const insets = useSafeAreaInsets();
   const { colors: color } = useMobileTheme();
+  const adminTone = useAdminTone();
+  const [moneySeg, setMoneySeg] = useState<'due' | 'ok'>('due');
   const online = useInternetAvailable();
   const [, setMessage] = useToastMessage();
   const memoryKey = cacheKey(userId, 'admin-money');
@@ -2695,6 +2772,7 @@ function AdminMoneyTab({ userId, active, onBadge, onOpenOrder }: { userId: strin
   const walletIds = useMemo(() => [...new Set([...drivers, ...Object.keys(balances)])], [drivers, balances]);
   const driversWithDue = walletIds.filter((id) => (balances[id] ?? 0) < 0);
   const dueTotal = driversWithDue.reduce((sum, id) => sum - (balances[id] ?? 0), 0);
+  const driversSettled = walletIds.filter((id) => (balances[id] ?? 0) >= 0);
   const manualRefresh = async () => { if (!online && !(await recheckBackend())) { setMessage('التحديث يحتاج اتصالاً بالإنترنت.'); return; } setRefreshing(true); invalidateAdminNames(); await refreshNow(); setRefreshing(false); };
   const submitTopUp = async () => {
     if (!supabase || !topUp) return;
@@ -2712,6 +2790,7 @@ function AdminMoneyTab({ userId, active, onBadge, onOpenOrder }: { userId: strin
   };
   // ----- Driver account history (opens from a driver's name in the wallets list) -----
   const [historyFor, setHistoryFor] = useState<string | null>(null);
+  useEffect(() => { onDetail?.(!!historyFor); }, [historyFor, onDetail]);
   const [ledger, setLedger] = useState<AdminLedgerRow[] | null>(null);
   const [ledgerDetails, setLedgerDetails] = useState<Record<string, AdminLedgerDetail>>({});
   const [entryFilter, setEntryFilter] = useState<'all' | 'commission' | 'payment'>('all');
@@ -2788,26 +2867,22 @@ function AdminMoneyTab({ userId, active, onBadge, onOpenOrder }: { userId: strin
     const page = visible.slice(0, entriesShown);
     const days = [...new Set(page.map(({ row }) => dayLabel(row.created_at)))];
     const sign = (n: number) => n < 0 ? '\u200E−\u200E' : '';
-    const sumBox = (value: string, label: string, tint?: string) => <View style={{ flex: 1, backgroundColor: color.raised, borderRadius: 12, paddingVertical: 8, paddingHorizontal: 4, alignItems: 'center' }}><Text style={{ color: tint ?? color.text, fontSize: 14, fontWeight: '900', writingDirection: 'ltr', textAlign: 'center' }}>{value}</Text><Text style={{ color: color.muted, fontSize: 11, textAlign: 'center' }}>{label}</Text></View>;
     return <>
-      <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 22, padding: 16, gap: 8 }}>
-        <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right' }}>{historyBalance < 0 ? 'عليه للشركة' : historyBalance > 0 ? 'رصيد عمولة' : 'الحساب مسدّد'}</Text>
-        <Text style={{ color: historyBalance < 0 ? adminTone.bad.fg : historyBalance > 0 ? adminTone.ok.fg : color.text, fontSize: 34, fontWeight: '900', textAlign: 'left', writingDirection: 'ltr', alignSelf: 'stretch' }}>{sign(historyBalance)}{numberFormatter.format(Math.abs(historyBalance))} <Text style={{ fontSize: 14, color: color.muted }}>ل.س</Text></Text>
-        <View style={{ flexDirection: 'row-reverse', gap: 6 }}>
-          {sumBox(sign(historyBalance) + numberFormatter.format(Math.abs(historyBalance)), 'الرصيد')}
-          {sumBox(numberFormatter.format(payments), 'دفعات مسجّلة', adminTone.ok.fg)}
-          {sumBox(numberFormatter.format(commissions), `عمولات (${commissionCount} طلب)`, adminTone.bad.fg)}
-        </View>
-        {ledgerMore ? <Text style={{ color: color.muted, fontSize: 12, textAlign: 'right' }}>الدفعات والعمولات محسوبة من القيود المحمّلة ({rows.length} قيد)؛ الأقدم بتتحمّل لما تنزل.</Text> : null}
-        {others !== 0 ? <Text style={{ color: color.muted, fontSize: 12, textAlign: 'right' }}>عكس القيود والتعديلات اليدوية: {sign(others)}{numberFormatter.format(Math.abs(others))} ل.س (داخلة بالرصيد).</Text> : null}
-        <Pressable onPress={() => { setTopUp({ id: historyFor }); setAmount(''); setReason(''); }} accessibilityRole="button" style={{ minHeight: 48, borderRadius: 15, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', marginTop: 4 }}><Text style={{ color: color.background, fontSize: 15, fontWeight: '900' }}>تسجيل دفعة من {nameOf(historyFor)}</Text></Pressable>
+      <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 22, padding: 16, gap: 4 }}>
+        <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>{historyBalance < 0 ? 'عليه للشركة' : historyBalance > 0 ? 'رصيد عمولة' : 'الحساب مسدّد'}</Text>
+        <Text style={{ color: historyBalance < 0 ? adminTone.bad.fg : historyBalance > 0 ? adminTone.ok.fg : color.text, fontSize: 36, fontWeight: '900', textAlign: 'right', writingDirection: 'ltr' }}>{numberFormatter.format(Math.abs(historyBalance))} <Text style={{ fontSize: 14, color: color.muted }}>ل.س</Text></Text>
+        <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right', writingDirection: 'rtl' }}>دفعات مسجّلة {numberFormatter.format(payments)} · عمولات {numberFormatter.format(commissions)} على {numberFormatter.format(commissionCount)} طلب</Text>
+        {ledgerMore ? <Text style={{ color: color.muted, fontSize: 12, lineHeight: 18, textAlign: 'right', writingDirection: 'rtl' }}>محسوبة من القيود المحمّلة ({rows.length} قيد)؛ الأقدم بتتحمّل لما تنزل.</Text> : null}
+        {others !== 0 ? <Text style={{ color: color.muted, fontSize: 12, lineHeight: 18, textAlign: 'right', writingDirection: 'rtl' }}>عكس القيود والتعديلات اليدوية: {sign(others)}{numberFormatter.format(Math.abs(others))} ل.س (داخلة بالرصيد).</Text> : null}
       </View>
+      <Pressable onPress={() => { setTopUp({ id: historyFor }); setAmount(''); setReason(''); }} accessibilityRole="button" style={({ pressed }) => ({ minHeight: 52, borderRadius: 16, backgroundColor: color.primary, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1 })}><SymbolView name={{ ios: 'plus', android: 'add', web: 'add' }} tintColor={color.background} size={18} /><Text style={{ color: color.background, fontSize: 15.5, fontWeight: '900' }}>سجّل دفعة من {nameOf(historyFor)}</Text></Pressable>
       <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8 }}>{([['all', 'الكل'], ['commission', 'عمولات'], ['payment', 'دفعات']] as const).map(([key, label]) => { const on = entryFilter === key; return <Pressable key={key} onPress={() => { setEntryFilter(key); setEntriesShown(30); }} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ minHeight: 38, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: on ? color.primary : color.border, backgroundColor: on ? color.primary : color.surface, justifyContent: 'center' }}><Text style={{ color: on ? color.background : color.text, fontSize: 13, fontWeight: '800' }}>{label}</Text></Pressable>; })}</View>
       {ledger === null ? <ActivityIndicator color={color.primary} style={{ margin: 24 }} /> : page.length ? days.map((day) => <View key={day} style={{ gap: 8 }}>
         <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>{day}</Text>
-        {page.filter(({ row }) => dayLabel(row.created_at) === day).map(({ row, after }) => {
+        <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, overflow: 'hidden' }}>
+        {page.filter(({ row }) => dayLabel(row.created_at) === day).map(({ row, after }, index) => {
           const detail = row.order_id ? ledgerDetails[row.order_id] : undefined; const open = openEntry === row.id; const credit = row.amount_minor > 0;
-          return <View key={row.id} style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, overflow: 'hidden' }}>
+          return <View key={row.id} style={{ borderTopWidth: index ? 1 : 0, borderTopColor: color.border }}>
             {/* A commission opens its order straight away (full details, receipt with the commission); payments and corrections still expand in place. */}
             <Pressable onPress={() => { if (row.entry_type === 'delivery_commission' && row.order_id) onOpenOrder(row.order_id); else setOpenEntry(open ? null : row.id); }} accessibilityRole="button" accessibilityHint={row.entry_type === 'delivery_commission' && row.order_id ? 'يفتح تفاصيل الطلب' : undefined} accessibilityState={row.entry_type === 'delivery_commission' && row.order_id ? undefined : { expanded: open }} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, padding: 12 }}>
               <View style={{ flex: 1 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>{entryLabel(row)}</Text><Text style={{ color: color.muted, fontSize: 12, textAlign: 'right' }}>{notificationTimeFormatter.format(new Date(row.created_at))}</Text></View>
@@ -2832,6 +2907,7 @@ function AdminMoneyTab({ userId, active, onBadge, onOpenOrder }: { userId: strin
             </View> : null}
           </View>;
         })}
+        </View>
       </View>) : <AdminEmpty title="ما في قيود بهالتصنيف" hint="العمولات والدفعات بتظهر هون لما تنسجّل." />}
       <OnScrollEnd onEnd={showMoreLedger} enabled={ledgerScrollMore} />
       {visible.length > entriesShown || ledgerMore ? <Pressable disabled={ledgerLoadingMore} onPress={showMoreLedger} accessibilityRole="button" accessibilityState={{ busy: ledgerLoadingMore }} style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}>{ledgerLoadingMore && visible.length <= entriesShown ? <ActivityIndicator size="small" color={color.primary} /> : <Text style={{ color: color.primary, fontSize: 13.5, fontWeight: '800' }}>{visible.length > entriesShown ? `عرض المزيد (${visible.length - entriesShown})` : 'عرض القيود الأقدم'}</Text>}</Pressable> : null}
@@ -2839,22 +2915,26 @@ function AdminMoneyTab({ userId, active, onBadge, onOpenOrder }: { userId: strin
   };
   const line = (label: string, value: string, tint?: string) => <View key={label} style={{ direction: 'rtl', flexDirection: 'row', justifyContent: 'space-between' }}><Text style={{ color: color.muted, fontSize: 13.5, textAlign: 'right', writingDirection: 'rtl' }}>{label}</Text><Text style={{ color: tint ?? color.text, fontSize: 13.5, fontWeight: '900', textAlign: 'left', writingDirection: 'ltr' }}>{value}</Text></View>;
   const input = { minHeight: 50, paddingHorizontal: 14, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, textAlign: 'right', fontSize: 15 } as const;
-  return <AdminTabShell title={historyFor ? nameOf(historyFor) : 'المال'} subtitle={historyFor ? 'سجل الحساب' : 'حسابات العمولة على السائقين'} onRefresh={() => void manualRefresh()} refreshing={refreshing} headerActionLeft={!!historyFor} headerAction={historyFor ? <Pressable onPress={() => setHistoryFor(null)} accessibilityRole="button" accessibilityLabel="رجوع إلى محافظ العمولة" style={{ minHeight: 40, alignSelf: 'auto', flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface }}><Text style={{ color: color.primary, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>رجوع</Text></Pressable> : undefined}>
+  const listed = moneySeg === 'due' ? driversWithDue : driversSettled;
+  return <AdminTabShell title={historyFor ? nameOf(historyFor) : 'المال'} subtitle={historyFor ? 'سجل الحساب' : 'عمولة لَبّيك على السائقين'} onRefresh={() => void manualRefresh()} refreshing={refreshing} onBack={historyFor ? () => setHistoryFor(null) : undefined}>
     {historyFor ? renderHistory() : <>
-      <View style={{ flexDirection: 'row-reverse', gap: 10 }}>
-      <View style={{ flex: 1, backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, padding: 12 }}><Text style={{ color: adminTone.bad.fg, fontSize: 24, fontWeight: '900', textAlign: 'right' }}>{numberFormatter.format(dueTotal)}</Text><Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right' }}>مستحق على السائقين · ل.س</Text></View>
-      <View style={{ flex: 1, backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, padding: 12 }}><Text style={{ color: color.text, fontSize: 24, fontWeight: '900', textAlign: 'right' }}>{numberFormatter.format(driversWithDue.length)}</Text><Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right' }}>سائقين عليهم عمولة</Text></View>
-    </View>
-    {loading ? <ActivityIndicator color={color.primary} style={{ margin: 24 }} /> : <>
-      <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>السالب مبلغ مستحق على السائق</Text>
-      {driversWithDue.length ? <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 20, overflow: 'hidden' }}>
-        {driversWithDue.map((id, index) => { const balance = balances[id] ?? 0; return <View key={id} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderTopWidth: index ? 1 : 0, borderTopColor: color.border }}>
-          <Pressable onPress={() => openHistory(id)} accessibilityRole="button" accessibilityLabel={`سجل حساب ${nameOf(id)}`} style={{ flex: 1 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 15, fontWeight: '800', textAlign: 'right' }}>{nameOf(id)}</Text><Text style={{ color: color.muted, fontSize: 12, textAlign: 'right' }}>{balance < 0 ? 'مستحق للشركة' : 'رصيد عمولة'} · سجل الحساب ›</Text></Pressable>
-          <Pressable onPress={() => { setTopUp({ id }); setAmount(''); setReason(''); }} accessibilityRole="button" accessibilityLabel={`تسجيل دفعة من ${nameOf(id)}`} style={{ minHeight: 40, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.primary, fontSize: 13, fontWeight: '900' }}>دفعة</Text></Pressable>
-          <Text style={{ color: adminTone.bad.fg, fontSize: 15, fontWeight: '900', writingDirection: 'ltr', textAlign: 'left' }}>−{numberFormatter.format(Math.abs(balance))}</Text>
+      <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 22, padding: 16 }}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>مستحق على السائقين</Text>
+          {loading ? sk('55%', 34) : <Text style={{ color: dueTotal ? adminTone.bad.fg : color.text, fontSize: 36, fontWeight: '900', textAlign: 'right', writingDirection: 'ltr' }}>{numberFormatter.format(dueTotal)}</Text>}
+          <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>ل.س · على {numberFormatter.format(driversWithDue.length)} سائقين</Text>
+        </View>
+        <View style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'banknote', android: 'payments', web: 'payments' }} tintColor={color.muted} size={26} /></View>
+      </View>
+      <AdminSegment items={[{ key: 'due', label: `عليهم ${driversWithDue.length}` }, { key: 'ok', label: `مسدّدين ${driversSettled.length}` }]} value={moneySeg} onChange={setMoneySeg} />
+      {loading ? <View style={{ gap: 10 }}>{[0, 1, 2].map((index) => <View key={index} style={{ padding: 14, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, gap: 6 }}>{sk('40%', 14)}{sk('60%', 11)}</View>)}</View> : listed.length ? <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, overflow: 'hidden' }}>
+        {listed.map((id, index) => { const balance = balances[id] ?? 0; return <View key={id} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 11, borderTopWidth: index ? 1 : 0, borderTopColor: color.border }}>
+          <Pressable onPress={() => openHistory(id)} accessibilityRole="button" accessibilityLabel={`سجل حساب ${nameOf(id)}`} style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 15, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{nameOf(id)}</Text><Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{balance < 0 ? 'مستحق للشركة' : balance > 0 ? 'رصيد عمولة' : 'الحساب مسدّد'} · السجل</Text></Pressable>
+          <Text style={{ color: balance < 0 ? adminTone.bad.fg : adminTone.ok.fg, fontSize: 15, fontWeight: '900', writingDirection: 'ltr', textAlign: 'left' }}>{balance < 0 ? '−' : ''}{numberFormatter.format(Math.abs(balance))}</Text>
+          {balance < 0 ? <Pressable onPress={() => { setTopUp({ id }); setAmount(''); setReason(''); }} accessibilityRole="button" accessibilityLabel={`تسجيل دفعة من ${nameOf(id)}`} hitSlop={4} style={({ pressed }) => ({ minHeight: 36, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.75 : 1 })}><Text style={{ color: color.text, fontSize: 13, fontWeight: '900' }}>دفعة</Text></Pressable> : null}
         </View>; })}
-      </View> : <AdminEmpty title="ما في عمولات مستحقة" hint="السائقون الذين عليهم مبالغ عمولة سيظهرون هون." />}
-    </>}
+      </View> : <AdminEmpty title={moneySeg === 'due' ? 'ما في عمولات مستحقة' : 'ما في سائق مسدّد'} hint={moneySeg === 'due' ? 'السائقون اللي عليهم مبالغ عمولة بيظهروا هون.' : 'السائقون اللي حسابهم مسدّد بيظهروا هون.'} />}
+      <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right', writingDirection: 'rtl', paddingHorizontal: 4 }}>الرقم الأحمر = مبلغ لازم يدفعو السائق للشركة.</Text>
     </>}
     <Modal visible={!!topUp} transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => setTopUp(null)}>
       <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end' }} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
@@ -2875,7 +2955,8 @@ function AdminMoneyTab({ userId, active, onBadge, onOpenOrder }: { userId: strin
 type AdminReport = Database['public']['Tables']['order_disputes']['Row'];
 type AdminReportOrder = Pick<Database['public']['Tables']['orders']['Row'], 'id'  | 'customer_id' | 'driver_id'>;
 type AdminReportsData = { reports: AdminReport[]; orderMap: Record<string, AdminReportOrder>; names: Record<string, string> };
-function AdminReportsTab({ userId, active, onBadge, onOpenOrder }: { userId: string; active: boolean; onBadge: AdminBadgeSetter; onOpenOrder: (id: string) => void }) {
+// Resolved reports, for looking back. Open ones wait in the orders tab under «بدها قرارك».
+function AdminReportsPage({ userId, onBack }: { userId: string; onBack: () => void }) {
   const { colors: color } = useMobileTheme();
   const online = useInternetAvailable();
   const [, setMessage] = useToastMessage();
@@ -2886,7 +2967,6 @@ function AdminReportsTab({ userId, active, onBadge, onOpenOrder }: { userId: str
   const [names, setNames] = useState<Record<string, string>>(cached?.names ?? {});
   const [loading, setLoading] = useState(!cached);
   const [refreshing, setRefreshing] = useState(false);
-  const [segment, setSegment] = useState<'open' | 'done'>('open');
   const channelKey = useRef(newRequestKey());
   const refresh = useCallback(async () => {
     if (!supabase) return;
@@ -2908,34 +2988,31 @@ function AdminReportsTab({ userId, active, onBadge, onOpenOrder }: { userId: str
     }
     setNames(nameMap); setLoading(false);
   }, [setMessage, memoryKey]);
-  const { onRealtime, refreshNow } = useAdminTabRefresh(active, refresh, memoryKey);
+  const { onRealtime, refreshNow } = useAdminTabRefresh(true, refresh, memoryKey);
   useEffect(() => {
     if (!supabase || !online) return;
     const channel = supabase.channel(`admin-mobile-reports-${channelKey.current}`).on('postgres_changes', { event: '*', schema: 'public', table: 'order_disputes' }, onRealtime).subscribe();
     return () => { void supabase?.removeChannel(channel); };
   }, [online, onRealtime]);
-  const openCount = reports.filter((row) => !row.resolved_at).length;
-  useEffect(() => { onBadge('reports', openCount); }, [openCount, onBadge]);
-  const list = reports.filter((row) => segment === 'open' ? !row.resolved_at : !!row.resolved_at);
+  const list = reports.filter((row) => !!row.resolved_at);
   const nameOf = (id: string | null) => id ? (names[id] ?? '#' + id.slice(0, 6)) : '—';
   const manualRefresh = async () => { if (!online && !(await recheckBackend())) { setMessage('التحديث يحتاج اتصالاً بالإنترنت.'); return; } setRefreshing(true); invalidateAdminNames(); await refreshNow(); setRefreshing(false); };
-  return <AdminTabShell title="البلاغات" subtitle="مشاكل العملاء والسائقين على الطلبات" onRefresh={() => void manualRefresh()} refreshing={refreshing}>
-    <AdminSegment items={[{ key: 'open', label: `مفتوحة · ${openCount}` }, { key: 'done', label: `محلولة · ${reports.length - openCount}` }]} value={segment} onChange={setSegment} />
+  return <AdminTabShell title="سجل البلاغات" subtitle="المحلولة · المفتوحة بتطلع بالطلبات" onBack={onBack} onRefresh={() => void manualRefresh()} refreshing={refreshing}>
     {loading ? <ActivityIndicator color={color.primary} style={{ margin: 24 }} /> : list.length ? list.map((report) => {
-      const order = orderMap[report.order_id]; const resolved = !!report.resolved_at;
+      const order = orderMap[report.order_id];
       const fromCustomer = order ? report.opened_by === order.customer_id : false;
-      return <View key={report.id} style={{ backgroundColor: color.surface, borderColor: resolved ? color.border : '#C98A2B', borderWidth: 1, borderRadius: 20, padding: 14, gap: 10 }}>
-        <View style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center' }}><AdminPill label={resolved ? 'تم الحل' : 'بحاجة لقرارك'} tone={resolved ? 'ok' : 'warn'} /><Text style={{ color: color.muted, fontSize: 12 }}>{timeAgo(report.created_at)} · #{report.order_id.slice(0, 4)}</Text></View>
-        <View><Text style={{ color: color.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right' }}>{report.reason}</Text><Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right' }}>من {fromCustomer ? 'العميل' : 'السائق'} {nameOf(report.opened_by)}{order ? ` · طلب #${order.id.slice(0, 4)}` : ''}</Text></View>
-        <Text selectable style={{ color: color.text, fontSize: 14, lineHeight: 22, textAlign: 'right' }}>{report.details}</Text>
-        {resolved ? <View style={{ backgroundColor: adminTone.ok.bg, borderRadius: 12, padding: 10 }}><Text style={{ color: adminTone.ok.fg, fontSize: 13.5, fontWeight: '800', textAlign: 'right' }}>✓ {report.resolution}</Text></View>
-          : <Pressable onPress={() => onOpenOrder(report.order_id)} accessibilityRole="button" style={{ minHeight: 46, borderRadius: 14, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.background, fontSize: 14.5, fontWeight: '900' }}>افتح الطلب وسجّل الحل</Text></Pressable>}
+      return <View key={report.id} style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, padding: 13, gap: 8 }}>
+        <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 8 }}><AdminPill label="محلول" tone="ok" /><Text numberOfLines={1} style={{ flex: 1, color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>#{report.order_id.slice(0, 4)} · من {fromCustomer ? 'الزبون' : 'السائق'} {nameOf(report.opened_by)} · {timeAgo(report.created_at)}</Text></View>
+        <Text style={{ color: color.text, fontSize: 15, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{report.reason}</Text>
+        {report.details ? <Text selectable style={{ color: color.muted, fontSize: 13.5, lineHeight: 21, textAlign: 'right', writingDirection: 'rtl' }}>{report.details}</Text> : null}
+        <View style={{ backgroundColor: adminTone.ok.bg, borderRadius: 12, padding: 10 }}><Text style={{ color: adminTone.ok.fg, fontSize: 13.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>✓ {report.resolution}</Text></View>
       </View>;
-    }) : <AdminEmpty title={segment === 'open' ? 'ما في بلاغات مفتوحة' : 'ما في بلاغات محلولة'} hint="البلاغات بتظهر هون لما يفتحها عميل أو سائق." />}
+    }) : <AdminEmpty title="ما في بلاغات محلولة" hint="لما تحل بلاغ من صفحة الطلب، بيطلع هون مع الحل." />}
   </AdminTabShell>;
 }
 
-function AdminInvitesSection() {
+/** Driver invite links: the active ones, create (the header plus on the drivers tab) and revoke. */
+function useDriverInvites() {
   const insets = useSafeAreaInsets();
   const { colors: color } = useMobileTheme();
   const online = useInternetAvailable();
@@ -2973,18 +3050,7 @@ function AdminInvitesSection() {
     if (error) { setMessage('ما قدرنا نلغي الدعوة.'); return; }
     setMessage('تم إلغاء رابط الدعوة.'); await load();
   };
-  return <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 20, padding: 14, gap: 12 }}>
-    <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 10 }}>
-      <View style={{ width: 40, height: 40, borderRadius: 13, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'person.badge.plus', android: 'person_add', web: 'person_add' }} tintColor={color.primary} size={20} /></View>
-      <View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right' }}>دعوات السائقين</Text><Text style={{ color: color.muted, fontSize: 12, textAlign: 'right', marginTop: 2 }}>أنشئ رابطاً آمناً للانضمام إلى فريق التوصيل</Text></View>
-      {activeInvites.length ? <AdminPill label={`${activeInvites.length} فعّالة`} tone="ok" /> : null}
-    </View>
-    <Pressable disabled={creating || !online} onPress={() => void createInvite()} accessibilityRole="button" style={{ minHeight: 50, borderRadius: 15, backgroundColor: color.primary, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: creating || !online ? 0.55 : 1 }}><SymbolView name={{ ios: 'plus', android: 'add', web: 'add' }} tintColor={color.background} size={19} /><Text style={{ color: color.background, fontSize: 15, fontWeight: '900' }}>{creating ? 'لحظة…' : 'دعوة سائق جديد'}</Text></Pressable>
-    {!online ? <Text style={{ color: color.muted, fontSize: 12, textAlign: 'right' }}>اتصل بالإنترنت لإنشاء دعوة.</Text> : null}
-    {activeInvites.length ? <View style={{ borderTopWidth: 1, borderTopColor: color.border, paddingTop: 10, gap: 9 }}>
-      <Text style={{ color: color.muted, fontSize: 12, fontWeight: '800', textAlign: 'right' }}>الروابط الحالية</Text>
-      {activeInvites.map((invite) => <View key={invite.id} style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 8, backgroundColor: color.raised, borderRadius: 13, padding: 10 }}><Text style={{ color: color.text, fontSize: 12.5, lineHeight: 19, textAlign: 'right', flex: 1 }}>أُنشئت {timeAgo(invite.created_at)} · تنتهي خلال {Math.max(1, Math.ceil((Date.parse(invite.expires_at) - now) / 86400000))} يوم</Text><Pressable onPress={() => void revokeInvite(invite.id)} accessibilityRole="button" accessibilityLabel="إلغاء الدعوة" style={{ minHeight: 36, paddingHorizontal: 12, borderRadius: 11, borderWidth: 1, borderColor: adminTone.bad.fg, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: adminTone.bad.fg, fontSize: 12.5, fontWeight: '900' }}>إلغاء</Text></Pressable></View>)}
-    </View> : null}
+  const sheet = <>
     <Modal visible={!!newInvite} transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => setNewInvite(null)}>
       <View style={{ flex: 1, justifyContent: 'flex-end' }}>
         <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' }} onPress={() => setNewInvite(null)} accessibilityRole="button" accessibilityLabel="إغلاق" />
@@ -2998,10 +3064,11 @@ function AdminInvitesSection() {
         </View>
       </View>
     </Modal>
-  </View>;
+  </>;
+  return { activeInvites, now, creating, online, createInvite, revokeInvite, sheet };
 }
 
-function AdminOffersSection() {
+function AdminLoyaltyPage({ onBack }: { onBack: () => void }) {
   const { colors: color } = useMobileTheme();
   const online = useInternetAvailable();
   const [, setMessage] = useToastMessage();
@@ -3030,50 +3097,74 @@ function AdminOffersSection() {
     setReason(''); setMessage(enabled ? 'العرض شغّال: الزبائن بيقدروا يستخدموا نقاطهم.' : 'العرض موقوف: ظهرت رسالة "عروض قادمة" عند الزبائن.'); await load();
   };
   const input = { color: color.text, backgroundColor: color.background, borderColor: color.border, borderWidth: 1, borderRadius: 13, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, textAlign: 'right' } as const;
-  return <View style={{ backgroundColor: color.surface, borderColor: enabled ? color.primary : color.border, borderWidth: 1, borderRadius: 20, padding: 14, gap: 12 }}>
-    <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 10 }}>
-      <View style={{ width: 40, height: 40, borderRadius: 13, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'star.fill', android: 'stars', web: 'stars' }} tintColor={color.primary} size={20} /></View>
-      <View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right' }}>عروض لَبّيك</Text><Text style={{ color: color.muted, fontSize: 12, textAlign: 'right', marginTop: 2 }}>خصم النقاط: 3 نقاط = 20%، 4 = 30%، 5 = 40% من أجرة التوصيل</Text></View>
-      {saved ? <AdminPill label={saved.enabled ? 'شغّال' : 'موقوف'} tone={saved.enabled ? 'ok' : 'mute'} /> : null}
-    </View>
-    <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', backgroundColor: color.raised, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8 }}>
-      <Text style={{ color: color.text, fontSize: 14, fontWeight: '800' }}>تفعيل العرض</Text>
-      <Switch value={enabled} disabled={!saved || saving} onValueChange={setEnabled} accessibilityLabel="تفعيل عرض نقاط لَبّيك" trackColor={{ false: color.border, true: color.primary }} thumbColor="#FFFFFF" />
-    </View>
-    <Text style={{ color: color.muted, fontSize: 12, lineHeight: 19, textAlign: 'right' }}>{enabled ? 'وقت التفعيل: الزبون بيكسب نقطة مع كل طلب بيوصله وبيقدر يستخدم نقاطه للخصم.' : 'وقت الإيقاف: ما بتنضاف نقاط جديدة، وما بيقدر الزبون يستخدم نقاطه بطلب جديد، وبتظهر له رسالة "عروض قادمة". الطلبات اللي فيها خصم بتحتفظ فيه.'}</Text>
-    {dirty ? <View style={{ gap: 6 }}>
-      <Text style={{ color: color.text, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>سبب التغيير (5 أحرف على الأقل)</Text>
-      <TextInput value={reason} onChangeText={(value) => setReason(value.slice(0, 500))} editable={!saving} placeholder="مثال: إطلاق عرض النقاط" placeholderTextColor={color.muted} maxLength={500} style={input} accessibilityLabel="سبب التغيير" />
-    </View> : null}
-    {dirty ? <Pressable disabled={!ready} onPress={() => void save()} accessibilityRole="button" style={{ minHeight: 50, borderRadius: 15, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', opacity: ready ? 1 : 0.45 }}>{saving ? <ActivityIndicator color={color.background} /> : <Text style={{ color: color.background, fontSize: 15, fontWeight: '900' }}>حفظ التغييرات</Text>}</Pressable> : null}
+  const card = { backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18 } as const;
+  return <AdminTabShell title="عروض لَبّيك" subtitle="نقاط الزبائن والخصم" onBack={onBack} actions={saved ? <AdminPill label={saved.enabled ? 'شغّال' : 'موقوف'} tone={saved.enabled ? 'ok' : 'mute'} /> : undefined}>
+    {!saved ? <ActivityIndicator color={color.primary} style={{ margin: 24 }} /> : <>
+      <View style={[card, { direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10 }]}>
+        <View style={{ flex: 1 }}><Text style={{ color: color.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>تفعيل العرض</Text><Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl', marginTop: 2 }}>الزبون بيكسب نقطة مع كل طلب بيوصله</Text></View>
+        <Switch value={enabled} disabled={saving} onValueChange={setEnabled} accessibilityLabel="تفعيل عرض نقاط لَبّيك" trackColor={{ false: color.border, true: color.primary }} thumbColor="#FFFFFF" />
+      </View>
+      <View style={[card, { padding: 14, gap: 10 }]}>
+        <Text style={{ color: color.text, fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>الخصم من أجرة التوصيل</Text>
+        <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8 }}>{([['3 نقاط', '20%'], ['4 نقاط', '30%'], ['5 نقاط', '40%']] as const).map(([points, off]) => <View key={points} style={{ flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 12, backgroundColor: color.raised }}><Text style={{ color: color.primary, fontSize: 22, fontWeight: '900' }}>{off}</Text><Text style={{ color: color.muted, fontSize: 12 }}>{points}</Text></View>)}</View>
+      </View>
+      <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right', writingDirection: 'rtl', paddingHorizontal: 4 }}>{enabled ? 'وقت التفعيل: الزبون بيكسب نقطة مع كل طلب بيوصله وبيقدر يستخدم نقاطه للخصم.' : 'لما توقفو: ما بتنضاف نقاط ولا بينستعمل خصم بطلب جديد، وبيشوف الزبون «عروض قادمة». الطلبات اللي فيها خصم بتحتفظ فيه.'} أي تغيير بيطلب سبب وتأكيد.</Text>
+      {dirty ? <View style={{ gap: 6 }}>
+        <Text style={{ color: color.text, fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>سبب التغيير (5 أحرف على الأقل)</Text>
+        <TextInput value={reason} onChangeText={(value) => setReason(value.slice(0, 500))} editable={!saving} placeholder="مثال: إطلاق عرض النقاط" placeholderTextColor={color.muted} maxLength={500} style={input} accessibilityLabel="سبب التغيير" />
+      </View> : null}
+      {dirty ? <Pressable disabled={!ready} onPress={() => void save()} accessibilityRole="button" accessibilityState={{ disabled: !ready, busy: saving }} style={{ minHeight: 50, borderRadius: 15, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', opacity: ready ? 1 : 0.45 }}>{saving ? <ActivityIndicator color={color.background} /> : <Text style={{ color: color.background, fontSize: 15, fontWeight: '900' }}>حفظ التغييرات</Text>}</Pressable> : null}
+    </>}
+  </AdminTabShell>;
+}
+
+/** One tappable row of the account screen: icon, title, hint and a trailing pill, switch or chevron. */
+function AdminListRow({ title, hint, symbol, onPress, tint, trailing }: { title: string; hint?: string; symbol: { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol }; onPress?: () => void; tint?: string; trailing?: ReactNode }) {
+  const { colors: color } = useMobileTheme();
+  return <Pressable disabled={!onPress} onPress={onPress} accessibilityRole="button" style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, minHeight: 60, paddingHorizontal: 14, paddingVertical: 10 }}>
+    <SymbolView name={symbol} tintColor={tint ?? color.muted} size={19} />
+    <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: tint ?? color.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{title}</Text>{hint ? <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 18, textAlign: 'right', writingDirection: 'rtl', marginTop: 1 }}>{hint}</Text> : null}</View>
+    {trailing ?? (onPress ? <SymbolView name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }} tintColor={color.muted} size={16} /> : null)}
+  </Pressable>;
+}
+function AdminGroup({ title, end, children }: { title?: string; end?: ReactNode; children: ReactNode }) {
+  const { colors: color } = useMobileTheme();
+  const rows = Children.toArray(children);
+  return <View style={{ gap: 8 }}>
+    {title ? <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, paddingHorizontal: 2, marginTop: 4 }}><Text style={{ color: color.text, fontSize: 15, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{title}</Text>{typeof end === 'string' ? <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '700' }}>{end}</Text> : end}</View> : null}
+    <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, overflow: 'hidden' }}>{rows.map((row, index) => <View key={index} style={{ borderTopWidth: index ? 1 : 0, borderTopColor: color.border }}>{row}</View>)}</View>
   </View>;
 }
 
-function AdminMoreTab({ email, theme, onToggleTheme, onSignOut, feedbackUnread = 0, feedbackOpenSignal = 0, onFeedbackSeen }: { email: string; theme: 'dark' | 'light'; onToggleTheme: () => void; onSignOut: () => void; feedbackUnread?: number; feedbackOpenSignal?: number; onFeedbackSeen?: () => void }) {
+/** «حسابي والإعدادات»: opened from the «م» circle on every tab. */
+function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnread, onOpen, onBack }: { email: string; theme: 'dark' | 'light'; onToggleTheme: () => void; onSignOut: () => void; feedbackUnread: number; onOpen: (page: AdminPage) => void; onBack: () => void }) {
   const { colors: color } = useMobileTheme();
-  const [storesOpen, setStoresOpen] = useState(false);
-  const [storesRefresh, setStoresRefresh] = useState(0);
-  const sectionHeading = (title: string, hint: string, symbol: string, androidSymbol: AndroidSymbol) => <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 9, marginBottom: 9 }}><View style={{ width: 32, height: 32, borderRadius: 11, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: symbol as SFSymbol, android: androidSymbol, web: androidSymbol }} tintColor={color.primary} size={17} /></View><View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{title}</Text><Text style={{ color: color.muted, fontSize: 11.5, textAlign: 'right', marginTop: 1 }}>{hint}</Text></View></View>;
-  const row = (title: string, hint: string | null, icon: string, androidIcon: AndroidSymbol, onPress: (() => void) | null, tint?: string, trailing?: ReactNode) => <Pressable key={title} disabled={!onPress} onPress={onPress ?? undefined} accessibilityRole="button" accessibilityState={{ disabled: !onPress }} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 11, minHeight: 64, paddingHorizontal: 12, paddingVertical: 9, opacity: onPress ? 1 : 0.68 }}>
-    <View style={{ width: 38, height: 38, borderRadius: 12, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: icon as SFSymbol, android: androidIcon, web: androidIcon }} tintColor={tint ?? color.primary} size={19} /></View>
-    <View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: tint ?? color.text, fontSize: 14, fontWeight: '800', textAlign: 'right' }}>{title}</Text>{hint ? <Text style={{ color: color.muted, fontSize: 11.5, lineHeight: 17, textAlign: 'right', marginTop: 2 }}>{hint}</Text> : null}</View>
-    {trailing ?? (!onPress ? <AdminPill label="بالويب" tone="mute" /> : <SymbolView name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }} tintColor={color.muted} size={17} />)}
-  </Pressable>;
-  const box = { backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 19, overflow: 'hidden' } as const;
-  if (storesOpen) return <AdminStoresPage theme={theme} Shell={AdminTabShell} onBack={() => { setStoresOpen(false); setStoresRefresh((value) => value + 1); invalidateAdminStoreMeta(); }} />;
-  return <AdminTabShell title="المزيد" subtitle="الحساب والمظهر وباقي الأقسام">
-    <View style={[box, { padding: 14, flexDirection: 'row-reverse', alignItems: 'center', gap: 12 }]}><View style={{ width: 58, height: 58, borderRadius: 20, backgroundColor: color.raised, borderWidth: 2, borderColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'person.crop.circle.fill', android: 'admin_panel_settings', web: 'admin_panel_settings' }} tintColor={color.primary} size={29} /></View><View style={{ flex: 1, alignItems: 'flex-start', minWidth: 0 }}><AdminPill label="حساب الإدارة" tone="ok" /><Text style={{ color: color.text, fontSize: 17, fontWeight: '900', textAlign: 'right', marginTop: 5 }}>مدير لَبّيك</Text><Text selectable numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'ltr', marginTop: 2 }}>{email}</Text></View></View>
-    <AdminFeedbackSection unreadCount={feedbackUnread} openSignal={feedbackOpenSignal} onSeen={onFeedbackSeen} />
-    <AdminInvitesSection />
-    <AdminOffersSection />
-    <AdminStoresCard theme={theme} refreshKey={storesRefresh} onOpen={() => setStoresOpen(true)} />
-    <View>{sectionHeading('إعدادات التطبيق', 'تحكم بالمظهر والجلسة', 'slider.horizontal.3', 'tune')}
-    <View style={box}>
-      {row('المظهر', `الوضع ${theme === 'dark' ? 'الداكن' : 'الفاتح'} · اضغط للتبديل`, 'circle.lefthalf.filled', 'contrast', onToggleTheme, undefined, <View style={{ width: 46, height: 27, borderRadius: 14, backgroundColor: theme === 'dark' ? color.primary : color.border, justifyContent: 'center', paddingHorizontal: 3 }}><View style={{ alignSelf: theme === 'dark' ? 'flex-start' : 'flex-end', width: 21, height: 21, borderRadius: 11, backgroundColor: '#F5F5F5' }} /></View>)}
-      <View style={{ height: 1, backgroundColor: color.border }} />
-      {row('تسجيل الخروج', 'الخروج من حساب الإدارة على هذا الجهاز', 'rectangle.portrait.and.arrow.right', 'logout', () => { void confirmAction('تسجيل الخروج؟', 'رح تحتاج تدخل ببريد الإدارة وكلمة السر مرة ثانية.', 'خروج').then((ok) => { if (ok) onSignOut(); }); }, adminTone.bad.fg)}
-    </View></View>
-    <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, backgroundColor: color.raised, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10 }}><SymbolView name={{ ios: 'clock.arrow.circlepath', android: 'update', web: 'update' }} tintColor={color.muted} size={16} /><Text style={{ color: color.muted, fontSize: 11.5, textAlign: 'right', flex: 1 }}>{buildStamp}</Text></View>
+  const [loyalty, setLoyalty] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!supabase) return;
+    let live = true;
+    void supabase.from('app_offers').select('loyalty_enabled').eq('id', 1).maybeSingle().then(({ data, error }) => { if (live && !error && data) setLoyalty(data.loyalty_enabled); });
+    return () => { live = false; };
+  }, []);
+  const toggle = <View style={{ width: 46, height: 27, borderRadius: 14, backgroundColor: theme === 'dark' ? color.primary : color.border, justifyContent: 'center', paddingHorizontal: 3 }}><View style={{ alignSelf: theme === 'dark' ? 'flex-start' : 'flex-end', width: 21, height: 21, borderRadius: 11, backgroundColor: '#F5F5F5' }} /></View>;
+  return <AdminTabShell title="حسابي والإعدادات" subtitle="" onBack={onBack}>
+    <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18 }}>
+      <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'person.crop.circle', android: 'admin_panel_settings', web: 'admin_panel_settings' }} tintColor={color.primary} size={22} /></View>
+      <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: color.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>مدير لَبّيك</Text><Text selectable numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'ltr', marginTop: 1 }}>{email}</Text></View>
+      <AdminPill label="حساب الإدارة" tone="ok" />
+    </View>
+    <AdminGroup title="متابعة">
+      <AdminListRow title="ملاحظات المستخدمين" hint="اقتراحات ومشاكل من التطبيق" symbol={{ ios: 'bubble.left', android: 'chat_bubble_outline', web: 'chat_bubble_outline' }} onPress={() => onOpen('feedback')} trailing={feedbackUnread ? <AdminPill label={`${feedbackUnread} جديدة`} tone="warn" /> : undefined} />
+      <AdminListRow title="سجل البلاغات" hint="المحلولة · المفتوحة بتطلع بـ«بدها قرارك» بالطلبات" symbol={{ ios: 'flag', android: 'flag', web: 'flag' }} onPress={() => onOpen('reports')} />
+    </AdminGroup>
+    <AdminGroup title="إعدادات العمل">
+      <AdminListRow title="عروض لَبّيك" hint="خصم النقاط: 3 = 20% · 4 = 30% · 5 = 40%" symbol={{ ios: 'gift', android: 'redeem', web: 'redeem' }} onPress={() => onOpen('loyalty')} trailing={loyalty === null ? undefined : <AdminPill label={loyalty ? 'شغّال' : 'موقوف'} tone={loyalty ? 'ok' : 'mute'} />} />
+    </AdminGroup>
+    <AdminGroup title="التطبيق">
+      <AdminListRow title="المظهر" hint={`الوضع ${theme === 'dark' ? 'الداكن' : 'الفاتح'} · اضغط للتبديل`} symbol={{ ios: 'moon', android: 'dark_mode', web: 'dark_mode' }} onPress={onToggleTheme} trailing={toggle} />
+      <AdminListRow title="تسجيل الخروج" hint="من حساب الإدارة على هالجهاز" symbol={{ ios: 'rectangle.portrait.and.arrow.right', android: 'logout', web: 'logout' }} tint={adminTone.bad.fg} trailing={<View />} onPress={() => { void confirmAction('تسجيل الخروج؟', 'رح تحتاج تدخل ببريد الإدارة وكلمة السر مرة ثانية.', 'خروج').then((ok) => { if (ok) onSignOut(); }); }} />
+    </AdminGroup>
+    <Text style={{ color: color.muted, fontSize: 12, textAlign: 'center', marginTop: 6 }}>{buildStamp}</Text>
   </AdminTabShell>;
 }
 
@@ -3082,18 +3173,23 @@ const handledFeedbackPushes = new Set<string>();
 function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { userId: string; email: string; onSignOut: () => void; theme: 'dark' | 'light'; onToggleTheme: () => void }) {
   const { colors: color } = useMobileTheme();
   const [tab, setTab] = useState<AdminTabKey>('orders');
-  const [inDetail, setInDetail] = useState(false);
+  // A sub page open inside a tab (order details, a driver's ledger, a store page) hides the tab bar.
+  const [detailOpen, setDetailOpen] = useState<Record<AdminTabKey, boolean>>({ orders: false, drivers: false, money: false, stores: false });
+  const [page, setPage] = useState<AdminPage | null>(null);
   const [badges, setBadges] = useState<Record<string, number>>({});
   const [focusOrderId, setFocusOrderId] = useState<string | null>(null);
   const setBadge = useCallback<AdminBadgeSetter>((key, count) => setBadges((current) => current[key] === count ? current : { ...current, [key]: count }), []);
   const clearFocus = useCallback(() => setFocusOrderId(null), []);
+  const detailSetter = useMemo(() => {
+    const make = (key: AdminTabKey) => (open: boolean) => setDetailOpen((current) => current[key] === open ? current : { ...current, [key]: open });
+    return { orders: make('orders'), money: make('money'), stores: make('stores') };
+  }, []);
   // Tabs mount on first visit only, so opening the app downloads the orders screen alone.
-  const [visited, setVisited] = useState<Record<AdminTabKey, boolean>>({ orders: true, drivers: false, money: false, reports: false, more: false });
-  const openTab = useCallback((key: AdminTabKey) => { setTab(key); setVisited((current) => current[key] ? current : { ...current, [key]: true }); }, []);
+  const [visited, setVisited] = useState<Record<AdminTabKey, boolean>>({ orders: true, drivers: false, money: false, stores: false });
+  const openTab = useCallback((key: AdminTabKey) => { setPage(null); setTab(key); setVisited((current) => current[key] ? current : { ...current, [key]: true }); }, []);
   const online = useInternetAvailable();
-  const [feedbackOpenSignal, setFeedbackOpenSignal] = useState(0);
-  const clearFeedbackBadge = useCallback(() => setBadge('more', 0), [setBadge]);
-  // «المزيد» badge = unread «ملاحظة جديدة» alerts (count only). Refreshed on open, on return to the app,
+  const clearFeedbackBadge = useCallback(() => setBadge('account', 0), [setBadge]);
+  // Account circle badge = unread «ملاحظة جديدة» alerts (count only). Refreshed on open, on return to the app,
   // and live when a new alert row arrives for this admin.
   useEffect(() => {
     if (!supabase || !online) return;
@@ -3101,7 +3197,7 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
     let active = true;
     const loadFeedbackBadge = async () => {
       const { count, error } = await client.from('notifications').select('id', { count: 'exact', head: true }).eq('recipient_id', userId).eq('event_type', 'app_feedback').is('read_at', null);
-      if (active && !error) setBadge('more', count ?? 0);
+      if (active && !error) setBadge('account', count ?? 0);
     };
     void loadFeedbackBadge();
     const channel = client.channel(`admin-feedback-alerts-${userId}-${newRequestKey()}`)
@@ -3112,7 +3208,7 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
     const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') void loadFeedbackBadge(); });
     return () => { active = false; void client.removeChannel(channel); subscription.remove(); };
   }, [online, userId, setBadge]);
-  // Tapping a «ملاحظة جديدة» push opens «المزيد» and loads the list; a driver application opens «السائقون».
+  // Tapping a «ملاحظة جديدة» push opens the feedback page; a driver application opens «السائقون».
   useEffect(() => {
     if (Platform.OS === 'web') return;
     const handle = (response: NotificationResponse | null) => {
@@ -3123,58 +3219,47 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
       handledFeedbackPushes.add(id);
       // «طلب انضمام سائق جديد» opens the drivers tab, where the application waits at the top.
       if (eventType === 'driver_application') { openTab('drivers'); return; }
-      openTab('more');
-      setFeedbackOpenSignal((n) => n + 1);
+      setPage('feedback');
     };
     handle(Notifications.getLastNotificationResponse());
     const subscription = Notifications.addNotificationResponseReceivedListener(handle);
     return () => subscription.remove();
   }, [openTab]);
-  // Badges for tabs not opened yet come from three tiny count-only requests (no rows are downloaded).
+  // The drivers badge before that tab is opened comes from one count-only request (no rows are downloaded).
   useEffect(() => {
     if (!supabase || !online) return;
     let active = true;
     const loadCounts = async () => {
-      const [pendingDrivers, toSettle, openReports] = await Promise.all([
-        supabase!.from('driver_profiles').select('user_id', { count: 'exact', head: true }).eq('review_status', 'pending'),
-        supabase!.from('orders').select('id', { count: 'exact', head: true }).eq('status', 'delivered'),
-        supabase!.from('order_disputes').select('id', { count: 'exact', head: true }).is('resolved_at', null),
-      ]);
-      if (!active) return;
-      if (!pendingDrivers.error) setBadge('drivers', pendingDrivers.count ?? 0);
-      if (!toSettle.error) setBadge('money', toSettle.count ?? 0);
-      if (!openReports.error) setBadge('reports', openReports.count ?? 0);
+      const pendingDrivers = await supabase!.from('driver_profiles').select('user_id', { count: 'exact', head: true }).eq('review_status', 'pending');
+      if (active && !pendingDrivers.error) setBadge('drivers', pendingDrivers.count ?? 0);
     };
     void loadCounts();
     const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') void loadCounts(); });
     return () => { active = false; subscription.remove(); };
   }, [online, setBadge]);
-  const tabs: { key: AdminTabKey; label: string; symbol: { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol } }[] = [
-    { key: 'orders', label: 'الطلبات', symbol: { ios: 'list.bullet', android: 'list', web: 'list' } },
-    { key: 'drivers', label: 'السائقون', symbol: { ios: 'person.2', android: 'group', web: 'group' } },
-    { key: 'money', label: 'المال', symbol: { ios: 'creditcard', android: 'payments', web: 'payments' } },
-    { key: 'reports', label: 'البلاغات', symbol: { ios: 'exclamationmark.triangle', android: 'warning', web: 'warning' } },
-    { key: 'more', label: 'المزيد', symbol: { ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' } },
-  ];
-  const pane = (key: AdminTabKey) => ({ flex: 1, display: tab === key ? 'flex' : 'none' } as const);
-  return <View style={{ flex: 1, backgroundColor: color.background }}>
-    <View style={pane('orders')}><AdminOrdersTab userId={userId} active={tab === 'orders'} onBadge={setBadge} onDetail={setInDetail} focusOrderId={focusOrderId} onFocusHandled={clearFocus} /></View>
-    {visited.drivers ? <View style={pane('drivers')}><AdminDriversTab userId={userId} active={tab === 'drivers'} onBadge={setBadge} /></View> : null}
-    {visited.money ? <View style={pane('money')}><AdminMoneyTab userId={userId} active={tab === 'money'} onBadge={setBadge} onOpenOrder={(id) => { setFocusOrderId(id); openTab('orders'); }} /></View> : null}
-    {visited.reports ? <View style={pane('reports')}><AdminReportsTab userId={userId} active={tab === 'reports'} onBadge={setBadge} onOpenOrder={(id) => { setFocusOrderId(id); openTab('orders'); }} /></View> : null}
-    {visited.more ? <View style={pane('more')}><AdminMoreTab email={email} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} feedbackUnread={badges.more ?? 0} feedbackOpenSignal={feedbackOpenSignal} onFeedbackSeen={clearFeedbackBadge} /></View> : null}
-    {!(tab === 'orders' && inDetail) ? <SafeAreaView edges={['bottom']} style={{ backgroundColor: color.surface, borderTopWidth: 1, borderTopColor: color.border }}>
-      <View style={{ flexDirection: 'row', paddingHorizontal: 6, paddingTop: 6, paddingBottom: 4 }}>
-        {tabs.map((item) => { const on = tab === item.key; const count = badges[item.key] ?? 0; return <Pressable key={item.key} onPress={() => openTab(item.key)} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={count ? `${item.label}، ${count}` : item.label} style={{ flex: 1, minHeight: 56, alignItems: 'center', justifyContent: 'center', gap: 3 }}>
-          <View style={{ width: 52, height: 30, borderRadius: 15, backgroundColor: on ? color.primary : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
-            <SymbolView name={item.symbol} tintColor={on ? color.background : color.muted} size={22} />
-            {count ? <View style={{ position: 'absolute', top: -5, left: -2, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: '#F0CC83', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 }}><Text style={{ color: '#0B1411', fontSize: 11, fontWeight: '900' }}>{count}</Text></View> : null}
-          </View>
-          <Text style={{ color: on ? color.text : color.muted, fontSize: 11.5, fontWeight: '700' }}>{item.label}</Text>
-        </Pressable>; })}
-      </View>
-    </SafeAreaView> : null}
-  </View>;
+  // Android back: a page under the account circle goes up one level, then back to the tab.
+  useEffect(() => {
+    if (!page || Platform.OS === 'web') return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => { setPage(page === 'account' ? null : 'account'); return true; });
+    return () => subscription.remove();
+  }, [page]);
+  const openAccount = useCallback(() => setPage('account'), []);
+  const tabBar = !page && !detailOpen[tab];
+  const chrome = useMemo<AdminChrome>(() => ({ openAccount, accountBadge: badges.account ?? 0, tabBar }), [openAccount, badges.account, tabBar]);
+  const openOrder = useCallback((id: string) => { setFocusOrderId(id); openTab('orders'); }, [openTab]);
+  const pane = (key: AdminTabKey) => ({ flex: 1, display: !page && tab === key ? 'flex' : 'none' } as const);
+  const toAccount = () => setPage('account');
+  return <AdminChromeContext.Provider value={chrome}><View style={{ flex: 1, backgroundColor: color.background }}>
+    <View style={pane('orders')}><AdminOrdersTab userId={userId} active={!page && tab === 'orders'} onBadge={setBadge} onDetail={detailSetter.orders} focusOrderId={focusOrderId} onFocusHandled={clearFocus} /></View>
+    {visited.drivers ? <View style={pane('drivers')}><AdminDriversTab userId={userId} active={!page && tab === 'drivers'} onBadge={setBadge} /></View> : null}
+    {visited.money ? <View style={pane('money')}><AdminMoneyTab userId={userId} active={!page && tab === 'money'} onBadge={setBadge} onOpenOrder={openOrder} onDetail={detailSetter.money} /></View> : null}
+    {visited.stores ? <View style={pane('stores')}><AdminStoresPage theme={theme} Shell={AdminTabShell} onDetail={detailSetter.stores} onChanged={invalidateAdminStoreMeta} /></View> : null}
+    {page === 'account' ? <AdminAccountPage email={email} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} feedbackUnread={badges.account ?? 0} onOpen={setPage} onBack={() => setPage(null)} /> : null}
+    {page === 'feedback' ? <AdminFeedbackPage onBack={toAccount} onSeen={clearFeedbackBadge} /> : null}
+    {page === 'reports' ? <AdminReportsPage userId={userId} onBack={toAccount} /> : null}
+    {page === 'loyalty' ? <AdminLoyaltyPage onBack={toAccount} /> : null}
+    {tabBar ? <AdminTabBar tab={tab} badges={badges} theme={theme} onOpen={openTab} /> : null}
+  </View></AdminChromeContext.Provider>;
 }
 
 function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFocusHandled }: { userId: string; active: boolean; onBadge: AdminBadgeSetter; onDetail: (open: boolean) => void; focusOrderId: string | null; onFocusHandled: () => void }) {
@@ -3219,10 +3304,10 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const [storeNames, setStoreNames] = useState<Record<string, string>>({});
   const [storePhones, setStorePhones] = useState<Record<string, string>>({});
   const [storeAreas, setStoreAreas] = useState<Record<string, string>>({});
-  const [openFilter, setOpenFilter] = useState<'driver' | 'period' | 'status' | null>(null);
+  const [openFilter, setOpenFilter] = useState<'driver' | 'period' | 'source' | null>(null);
+  const [laneChoice, setLaneChoice] = useState<'q' | 'live' | 'done' | null>(null);
   const [visible, setVisible] = useState(25);
   // Settled and cancelled orders show as one compact row; tapping opens the full card (one at a time).
-  const [openFinished, setOpenFinished] = useState<string | null>(null);
   const [sheet, setSheet] = useState<AdminMobileOrder | null>(null);
   // A partner-store order shows what the store did (answer, price, and the reason when it rejected).
   const [sheetStore, setSheetStore] = useState<{ orderId: string; name: string; status: string | null; prep: number | null; price: number | null; reason: string | null } | null>(null);
@@ -3378,12 +3463,6 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     if (!phone) { setMessage('ما في رقم لهالمحل أو لصاحبو. أضفو من المزيد ثم المتاجر.'); return; }
     void Linking.openURL(`tel:${phone}`).catch(() => setMessage('ما قدرنا نفتح الاتصال.'));
   };
-  const storeTag = (order: AdminMobileOrder): { text: string; bg: string; fg: string } | null => {
-    const info = storeOrders[order.id]; if (!info) return null;
-    const name = storeNames[info.storeId] ?? 'محل';
-    const [what, tone] = storeSilent(order) ? ['ما رد', adminTone.bad] : info.status === 'new' ? (order.driver_id ? ['بانتظار رد المحل', adminTone.warn] : ['بانتظار سائق', adminTone.warn]) : info.status === 'preparing' ? ['عم يجهّز', adminTone.warn] : info.status === 'ready' ? ['الطلب جاهز', adminTone.ok] : info.status === 'picked' ? ['انستلم', adminTone.ok] : info.status === 'rejected' ? ['رفض الطلب', adminTone.bad] : ['', adminTone.ok];
-    return { text: `🏪 ${name}${what ? ' · ' + what : ''}`, bg: tone.bg, fg: tone.fg };
-  };
   const statusLabel = (order: AdminMobileOrder) => noResponse(order) ? 'ما حدا رد على الطلب' : order.status === 'searching' && liveOffers(order.id).length === 1 ? 'بانتظار رد السائق' : (orderStatus[order.status] ?? order.status);
   const nameOf = (id: string | null) => id ? (names[id] ?? '#' + id.slice(0, 6)) : '—';
   // Customers who never set a name only have an email on file: show their phone number instead, which is
@@ -3415,27 +3494,20 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const activeList = useMemo(() => list.filter((order) => !isFinished(order)).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)), [list, isFinished]);
   const finishedList = useMemo(() => list.filter(isFinished).sort((a, b) => Date.parse(b.status === 'cancelled' ? b.created_at : b.delivered_at ?? b.created_at) - Date.parse(a.status === 'cancelled' ? a.created_at : a.delivered_at ?? a.created_at)), [list, isFinished]);
 
-  // The three oldest-first orders that need the admin, each with the reason in words.
-  const actionRows = orders.filter((order) => groupOf(order) === 'action' && !isFinished(order)).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).slice(0, 3).map((order) => {
-    const info = storeOrders[order.id]; const store = info ? storeNames[info.storeId] ?? 'المحل' : '';
-    const mins = order.delivery_quote_set_at ? Math.max(0, Math.floor((clock - Date.parse(order.delivery_quote_set_at)) / 60000)) : 0;
-    const title = openDisputes[order.id] || order.status === 'disputed' ? 'بلاغ مفتوح من الزبون' : storeSilent(order) ? `${store} ما رد من ${mins} دقيقة` : noResponse(order) ? 'ما حدا من السائقين رد' : (declines[order.id]?.length ?? 0) > 0 ? 'سائق اعتذر عن الطلب' : statusLabel(order);
-    const hint = openDisputes[order.id] || order.status === 'disputed' ? 'افتح البلاغ وقرر' : storeSilent(order) ? 'اتصل بالمحل أو ألغِ الطلب' : 'أعد الإرسال أو أسنده لسائق';
-    return { order, title, hint, tone: storeSilent(order) ? adminTone.bad : adminTone.warn, callable: !!info };
-  });
   useEffect(() => { onBadge('orders', counts.action); }, [counts.action, onBadge]);
   useEffect(() => { if (counts.action === 0 && filter === 'action') setFilter('all'); }, [counts.action, filter]);
-  const toneForOrder = (order: AdminMobileOrder) => noResponse(order) ? { bg: '#3A2D18', fg: '#F0CC83' } : toneFor(order.status);
+  const toneForOrder = (order: AdminMobileOrder) => noResponse(order) ? (color.primary === '#343A32' ? adminToneLight.warn : { bg: '#3A2D18', fg: '#F0CC83' }) : toneFor(order.status);
   const toneFor = (status: string) => {
     const group = adminStatusGroup(status);
-    if (status === 'cancelled') return { bg: '#451E21', fg: '#FF8A8A' };
-    if (group === 'action') return { bg: '#3A2D18', fg: '#F0CC83' };
-    if (group === 'searching') return { bg: '#1C2F3A', fg: '#80CAFF' };
-    if (group === 'active') return { bg: '#26391C', fg: color.primary === '#343A32' ? '#385616' : '#B7FF30' };
+    const light = color.primary === '#343A32';
+    if (status === 'cancelled') return light ? adminToneLight.bad : { bg: '#451E21', fg: '#FF8A8A' };
+    if (group === 'action') return light ? adminToneLight.warn : { bg: '#3A2D18', fg: '#F0CC83' };
+    if (group === 'searching') return light ? adminToneLight.info : { bg: '#1C2F3A', fg: '#80CAFF' };
+    if (group === 'active') return light ? adminToneLight.ok : { bg: '#26391C', fg: '#B7FF30' };
     return { bg: color.raised, fg: color.muted };
   };
   const openSheet = useCallback((order: AdminMobileOrder) => {
-    setFee(order.delivery_quote_set_at ? String(order.delivery_fee_minor) : ''); setReason(''); setMode('all'); setDriverId(''); setPricingOpen(false); setSheet(order);
+    setFee(order.delivery_quote_set_at ? String(order.delivery_fee_minor) : ''); setReason(''); setMode('all'); setDriverId(''); setPricingOpen(false); setTimelineOpen(false); setSheet(order);
   }, []);
   useEffect(() => { onDetail(!!sheet); }, [sheet, onDetail]);
   useEffect(() => {
@@ -3503,7 +3575,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   };
   useEffect(() => {
     setTimeline(null);
-    if (!sheet || !timelineOpen || !supabase) return;
+    if (!sheet || !supabase) return;
     let active = true;
     void supabase.from('order_events').select('id,event_type,actor_id,created_at,details').eq('order_id', sheet.id).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(30).then(async ({ data }) => {
       const events = (data ?? []) as { id: number; event_type: string; actor_id: string | null; created_at: string; details: Record<string, unknown> | null }[];
@@ -3512,7 +3584,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       if (active) setTimeline(events);
     });
     return () => { active = false; };
-  }, [sheet, timelineOpen]);
+  }, [sheet]);
   const keepDisputeOpen = () => {
     setSheet(null);
     setMessage('بقي البلاغ مفتوحاً، ولم تتغير حالة الطلب أو مبالغه.');
@@ -3556,106 +3628,140 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     setMessage(mode === 'driver' ? 'تم تحديد الأجرة وإرسال الطلب للسائق المحدد، بانتظار رده.' : data ? `تم إرسال العرض إلى ${data} سائق متاح؛ أول من يقبل يحصل على الطلب.` : 'تم حفظ الأجرة، ولا يوجد سائق متاح حالياً. أعد الإرسال عند توفر سائق.');
   };
 
-  const pill = (on: boolean) => ({ minHeight: 38, paddingHorizontal: 14, borderRadius: 19, borderWidth: 1, borderColor: on ? color.primary : color.border, backgroundColor: on ? color.primary : color.surface, flexDirection: 'row' as const, alignItems: 'center' as const, gap: 7 });
   const input = { minHeight: 50, paddingHorizontal: 14, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, textAlign: 'left' as const, fontSize: 15 } as const;
-  const header = <AdminTopBar />;
 
   if (sheet) {
     const address = sheet.address_id ? addresses[sheet.address_id] : undefined;
     const { body } = splitPickup(sheet.request_text);
     const delivered = ['delivered', 'settled'].includes(sheet.status);
     const tone = toneForOrder(sheet);
-    const card = { backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, padding: 12 } as const;
     const sheetStoreId = storeOrders[sheet.id]?.storeId ?? '';
-    // one card, each part labelled and separated from the next
-    const section = (label: string, children: ReactNode) => <View style={{ padding: 12, gap: 8 }}><Text style={{ color: color.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{label}</Text>{children}</View>;
-    const divider = <View style={{ height: 1, backgroundColor: color.border }} />;
-    const tag = (label: string, value: string) => <View key={label} style={{ direction: 'rtl', flexDirection: 'row', gap: 5, backgroundColor: color.raised, borderColor: color.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 9, paddingVertical: 4 }}><Text style={{ color: color.muted, fontSize: 12, textAlign: 'right', writingDirection: 'rtl' }}>{label}</Text><Text style={{ color: color.text, fontSize: 12, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{value}</Text></View>;
     const segment = (on: boolean) => ({ flex: 1, minHeight: 46, borderRadius: 13, borderWidth: 1.5, borderColor: on ? color.primary : color.border, backgroundColor: on ? color.primary : color.surface, alignItems: 'center' as const, justifyContent: 'center' as const });
     const chosenDriver = drivers.find((driver) => driver.user_id === driverId);
+    const light = color.primary === '#343A32';
+    const alertTone = { warn: light ? { bg: '#FFF3D6', fg: '#7A5200', line: '#E9C77A' } : { bg: '#3A2D18', fg: '#F0CC83', line: '#735F32' }, bad: light ? { bg: '#FDE8E8', fg: '#A3261F', line: '#F0B4B0' } : { bg: '#451E21', fg: '#FF8A8A', line: '#7A3236' }, ok: light ? { bg: '#E6F4E2', fg: '#2F6B21', line: '#B5DCA9' } : { bg: 'rgba(82,213,160,0.14)', fg: '#52D5A0', line: '#2E6B55' } };
+    const cancelled = sheet.status === 'cancelled';
+    const disputedNow = sheet.status === 'disputed' || !!openDisputes[sheet.id];
+    const storeInfo = sheetStore && sheetStore.orderId === sheet.id ? sheetStore : null;
+    const silentStore = storeSilent(sheet);
+    const card = { backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18 } as const;
+    const rtlText = { textAlign: 'right' as const, writingDirection: 'rtl' as const };
+    const sec = (title: string, end?: ReactNode) => <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: 4, marginTop: 8 }}><Text style={{ color: color.text, fontSize: 15, fontWeight: '900', ...rtlText }}>{title}</Text>{end}</View>;
+    const alert = (kind: keyof typeof alertTone, text: string, key?: string) => <View key={key} style={{ direction: 'rtl', flexDirection: 'row', gap: 8, alignItems: 'flex-start', backgroundColor: alertTone[kind].bg, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10 }}><SymbolView name={kind === 'ok' ? { ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' } : { ios: 'exclamationmark.triangle.fill', android: 'warning', web: 'warning' }} tintColor={alertTone[kind].fg} size={16} /><Text style={{ flex: 1, color: alertTone[kind].fg, fontSize: 13.5, fontWeight: '800', lineHeight: 21, ...rtlText }}>{text}</Text></View>;
+    const callButton = (label: string, onPress: () => void) => <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={4} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: color.raised, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'phone', android: 'call', web: 'call' }} tintColor={color.primary} size={19} /></Pressable>;
+    const dial = (phone: string) => { void Linking.openURL(`tel:${phone}`).catch(() => setMessage('ما قدرنا نفتح الاتصال.')); };
+    const party = (symbol: { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol }, kind: string, title: string, lines: ReactNode, end: ReactNode, first = false) => <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 14, paddingVertical: 12, borderTopWidth: first ? 0 : 1, borderTopColor: color.border }}>
+      <View style={{ width: 40, height: 40, borderRadius: 13, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={symbol} tintColor={color.muted} size={19} /></View>
+      <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-start', gap: 1 }}>
+        <Text style={{ color: color.muted, fontSize: 11.5, fontWeight: '800', ...rtlText }}>{kind}</Text>
+        <Text numberOfLines={1} style={{ color: color.text, fontSize: 15.5, fontWeight: '900', ...rtlText }}>{title}</Text>
+        {lines}
+      </View>
+      {end}
+    </View>;
+    const subLine = (text: string, ltr = false, tint?: string) => <Text style={{ color: tint ?? color.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right', writingDirection: ltr ? 'ltr' : 'rtl' }}>{text}</Text>;
+    const step = adminDoneSteps[sheet.status] ?? 0;
+    const addressLine = address ? [address.neighborhood, address.label].filter(Boolean).join(' · ') : '';
+    const addressMore = address ? [address.city, address.street, address.building ? 'بناء ' + address.building : '', address.landmark].filter(Boolean).join(' · ') : '';
+    const storeStatusText = storeInfo ? (storeInfo.status === 'rejected' ? 'رفض الطلب' : storeInfo.status === 'preparing' ? 'عم يجهّزه' : storeInfo.status === 'ready' ? 'الطلب جاهز' : storeInfo.status === 'picked' ? 'السائق استلم الطلب' : sheet.driver_id ? 'بانتظار رد المحل' : 'ما انبعت للمحل: بانتظار سائق') : '';
+    const storePhone = sheetStoreId ? storePhones[sheetStoreId] : undefined;
+    const driverPhone = sheet.driver_id ? driverPhones[sheet.driver_id] : undefined;
+    const purchase = sheet.purchase_amount_minor;
+    const feeAmount = sheet.delivery_quote_set_at || sheet.delivery_fee_minor ? sheet.delivery_fee_minor : null;
+    const discount = sheet.loyalty_discount_minor ?? 0;
+    const moneyRow = (label: string, value: string, strong = false, first = false) => <View style={{ direction: 'rtl', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 9, borderTopWidth: first ? 0 : 1, borderTopColor: color.border }}><Text style={{ color: strong ? color.text : color.muted, fontSize: strong ? 14.5 : 13.5, fontWeight: strong ? '900' : '600', ...rtlText }}>{label}</Text><Text style={{ color: color.text, fontSize: strong ? 16 : 14, fontWeight: '900', writingDirection: 'ltr' }}>{value}</Text></View>;
+    const syp = (amount: number) => `${numberFormatter.format(amount)} ل.س`;
+    const eventLine = (event: NonNullable<typeof timeline>[number], first: boolean) => { const detail = event.details ?? {}; const from = typeof detail.previous_status === 'string' ? detail.previous_status : typeof detail.previous_order_status === 'string' ? detail.previous_order_status : ''; const why = ['admin_cancelled', 'customer_cancelled'].includes(event.event_type) && typeof detail.reason === 'string' ? detail.reason.trim() : ''; return <View key={event.id} style={{ direction: 'rtl', flexDirection: 'row', gap: 10, paddingVertical: 9, borderTopWidth: first ? 0 : 1, borderTopColor: color.border }}>
+      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color.primary, marginTop: 7 }} />
+      <View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800', ...rtlText }}>{eventLabels[event.event_type] ?? event.event_type}{from ? ` (من: ${orderStatus[from] ?? from})` : ''}</Text>{why ? <Text style={{ color: color.muted, fontSize: 12, lineHeight: 18, ...rtlText }}>السبب: {why}</Text> : null}</View>
+      <View style={{ alignItems: 'flex-end' }}><Text style={{ color: color.muted, fontSize: 11.5, ...rtlText }}>{event.actor_id ? nameOf(event.actor_id) : 'النظام'}</Text><Text style={{ color: color.muted, fontSize: 11, writingDirection: 'ltr' }}>{shortDateTimeFormatter.format(new Date(event.created_at))}</Text></View>
+    </View>; };
+    const otherRow = (title: string, sub: string, tint: string, symbol: { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol }, onPress: () => void, disabled: boolean, first: boolean) => <Pressable disabled={disabled} onPress={onPress} accessibilityRole="button" accessibilityState={{ disabled }} style={({ pressed }) => ({ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 14, paddingVertical: 12, borderTopWidth: first ? 0 : 1, borderTopColor: color.border, opacity: disabled ? 0.55 : pressed ? 0.7 : 1 })}>
+      <SymbolView name={symbol} tintColor={tint} size={19} />
+      <View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: tint, fontSize: 14.5, fontWeight: '900', ...rtlText }}>{title}</Text><Text style={{ color: color.muted, fontSize: 12, lineHeight: 18, ...rtlText }}>{sub}</Text></View>
+      <SymbolView name={{ ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }} tintColor={color.muted} size={16} />
+    </Pressable>;
+    const canReview = !disputedNow && ['shopping', 'purchased', 'delivering'].includes(sheet.status) && purchase !== null;
+    const canCancel = !delivered && !cancelled && !disputedNow;
+    const mainButton = (label: string, onPress: () => void, opts: { outline?: boolean; disabled?: boolean; tint?: string; phone?: boolean } = {}) => <Pressable key={label} disabled={opts.disabled} onPress={onPress} accessibilityRole="button" accessibilityState={{ disabled: !!opts.disabled }} style={({ pressed }) => ({ flex: opts.outline ? 1 : 2, minHeight: 54, borderRadius: 17, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center', backgroundColor: opts.outline ? color.surface : color.primary, borderWidth: opts.outline ? 1.5 : 0, borderColor: opts.tint ?? color.border, opacity: opts.disabled ? 0.55 : pressed ? 0.8 : 1 })}>{opts.phone ? <SymbolView name={{ ios: 'phone', android: 'call', web: 'call' }} tintColor={color.background} size={18} /> : null}<Text style={{ color: opts.outline ? (opts.tint ?? color.text) : color.background, fontSize: 15.5, fontWeight: '900' }}>{label}</Text></Pressable>;
+    const receipt = delivered ? <ReceiptButton admin data={{ storeName: storeOrders[sheet.id] ? storeNames[storeOrders[sheet.id].storeId] : undefined, id: sheet.id, createdAt: sheet.created_at, deliveredAt: sheet.delivered_at, deliveryProofPath: sheet.delivery_proof_path, request: sheet.request_text, address: sheet.address_id ? addresses[sheet.address_id] ?? null : null, purchase: sheet.purchase_amount_minor, fee: sheet.delivery_fee_minor, loyaltyDiscount: sheet.loyalty_discount_minor, collected: cashCollected[sheet.id] ?? null, note: deliveryNotes[sheet.id] ?? null, driverName: nameOf(sheet.driver_id), customerName: customerLabel(sheet) }} /> : null;
+    const footer: ReactNode[] = actionable
+      ? [mainButton(sheet.status === 'searching' ? 'أعد الإرسال أو أسند سائق' : sheet.delivery_quote_set_at ? 'أرسل للسائقين' : 'سعّر وأرسل', () => setPricingOpen(true))]
+      : disputedNow && dispute
+        ? [mainButton('ألغِ', () => setCancelOpen(true), { outline: true, tint: alertTone.bad.fg, disabled: cancelling || !online }), ...(canConfirmDisputedDelivery ? [mainButton('أكّد التسليم', openDeliveryConfirmation, { disabled: resolving || !online })] : [])]
+        : silentStore && storePhone
+          ? [mainButton('اتصل بالمحل', () => callStore(sheet), { phone: true })]
+          : [];
     return <SafeAreaView style={[style.safe, { flex: 1 }]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
-        <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: color.border }}>
-          <Pressable onPress={() => setSheet(null)} accessibilityRole="button" accessibilityLabel="رجوع" style={{ width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} tintColor={color.text} size={18} /></Pressable>
-          <View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.muted, fontSize: 11.5, textAlign: 'right', writingDirection: 'rtl' }}>#{sheet.id.slice(0, 8)} · {timeAgo(sheet.created_at)}</Text><Text style={{ color: color.text, fontSize: 18, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>طلب #{sheet.id.slice(0, 6)}</Text></View>
-          <View style={{ backgroundColor: tone.bg, borderRadius: 11, paddingHorizontal: 10, minHeight: 26, justifyContent: 'center' }}><Text style={{ color: tone.fg, fontSize: 11.5, fontWeight: '900' }}>{statusLabel(sheet)}</Text></View>
-        </View>
-        <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 14, gap: 10, paddingBottom: 20 }}>
-          <View style={[card, { padding: 0, overflow: 'hidden', borderColor: sheetStore && sheetStore.orderId === sheet.id && sheetStore.status === 'rejected' ? '#FF8A8A' : color.border }]}>
-            {section('العميل', <>
-            <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11 }}>
-              <View style={{ width: 42, height: 42, borderRadius: 21, borderWidth: 2, borderColor: color.primary, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 19 }}>👤</Text></View>
-              <View style={{ flex: 1, alignItems: 'flex-start', minWidth: 0 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 18, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{customerTitle(sheet)}</Text>{address?.contact_phone ? <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'ltr' }}>{ltrPhone(address.contact_phone)}</Text> : null}</View>
-              {address?.contact_phone ? <Pressable onPress={() => void Linking.openURL(`tel:${address.contact_phone}`)} accessibilityRole="button" accessibilityLabel="اتصال بالعميل" style={{ minHeight: 44, borderRadius: 13, backgroundColor: color.primary, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.background, fontSize: 14, fontWeight: '900' }}>📞 اتصال</Text></Pressable> : null}
+        <AdminHeader title={`طلب #${sheet.id.slice(0, 6)}`} subtitle={`من ${timeAgo(sheet.created_at)}`} back={<AdminBackButton onPress={() => setSheet(null)} />} actions={<View style={{ backgroundColor: tone.bg, borderRadius: 11, paddingHorizontal: 10, minHeight: 28, justifyContent: 'center' }}><Text style={{ color: tone.fg, fontSize: 12, fontWeight: '900' }}>{noResponse(sheet) ? 'ما حدا رد' : sheet.status === 'searching' && liveOffers(sheet.id).length === 1 ? 'بانتظار رد السائق' : adminShortStatus[sheet.status] ?? statusLabel(sheet)}</Text></View>} />
+        <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 2, gap: 8, paddingBottom: 28 }}>
+          {storeInfo?.status === 'rejected' ? alert('bad', `${storeNames[sheetStoreId] ?? 'المحل'} رفض الطلب. السبب: ${storeInfo.reason ?? 'ما انكتب سبب'}`) : null}
+          {silentStore ? alert('bad', `${storeNames[sheetStoreId] ?? 'المحل'} ما رد على الطلب من أكتر من 5 دقايق. اتصل فيه.`) : null}
+          {delivered ? alert('ok', 'تم تسليم الطلب') : null}
+          {disputedNow ? <View style={[card, { padding: 14, gap: 6, borderColor: alertTone.warn.line }]}>
+            <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <View style={{ backgroundColor: alertTone.warn.bg, borderRadius: 10, paddingHorizontal: 9, minHeight: 24, justifyContent: 'center' }}><Text style={{ color: alertTone.warn.fg, fontSize: 12, fontWeight: '900' }}>بلاغ مفتوح</Text></View>
+              {dispute ? <Text style={{ flex: 1, color: color.muted, fontSize: 12.5, ...rtlText }}>من {dispute.opened_by === userId ? 'الإدارة' : (dispute.opened_by === sheet.customer_id ? 'الزبون' : 'السائق') + ' ' + nameOf(dispute.opened_by)} · {timeAgo(dispute.created_at)}</Text> : null}
             </View>
-            </>)}
-            {divider}
-            {section('التوصيل إلى', <>
-            <View style={{ direction: 'rtl', flexDirection: 'row', gap: 9, alignItems: 'flex-start' }}>
-              <Text style={{ fontSize: 16 }}>📍</Text>
-              <View style={{ flex: 1, alignItems: 'flex-start' }}>
-                <Text style={{ color: color.text, fontSize: 14.5, fontWeight: '800', lineHeight: 22, textAlign: 'right', writingDirection: 'rtl' }}>{address ? [address.neighborhood, address.label].filter(Boolean).join(' · ') : '—'}</Text>
-                {address && [address.city, address.street, address.building ? 'بناء ' + address.building : '', address.landmark].some(Boolean) ? <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right', writingDirection: 'rtl' }}>{[address.city, address.street, address.building ? 'بناء ' + address.building : '', address.landmark].filter(Boolean).join(' · ')}</Text> : null}
-              </View>
-            </View>
-            </>)}
-            {divider}
-            {section('الشراء من', sheetStoreId ? <View style={{ gap: 6, alignItems: 'flex-start' }}>
-              {sheetStore && sheetStore.orderId === sheet.id ? <>
-            <Text style={{ color: sheetStore.status === 'rejected' ? '#FF8A8A' : color.text, fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>🏪 {sheetStore.name} · {sheetStore.status === 'rejected' ? 'رفض الطلب' : sheetStore.status === 'preparing' ? 'عم يجهّزه' : sheetStore.status === 'ready' ? 'الطلب جاهز' : sheetStore.status === 'picked' ? 'السائق استلم الطلب' : sheet.driver_id ? 'بانتظار رد المحل' : 'ما انبعت للمحل: بانتظار سائق'}</Text>
-              </> : <Text style={{ color: color.text, fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>🏪 {storeNames[sheetStoreId] ?? 'المحل'}</Text>}
-              {storeAreas[sheetStoreId] ? <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>📍 {storeAreas[sheetStoreId]}</Text> : null}
-            {sheet && storeOrders[sheet.id] && storePhones[storeOrders[sheet.id].storeId] ? <Pressable onPress={() => callStore(sheet)} accessibilityRole="button" accessibilityLabel="اتصل بالمحل" style={{ minHeight: 46, borderRadius: 14, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', marginTop: 2, alignSelf: 'stretch' }}><Text style={{ color: color.background, fontSize: 14.5, fontWeight: '900' }}>اتصل بالمحل</Text></Pressable> : null}
-              {sheetStore && sheetStore.orderId === sheet.id ? <>
-            {sheetStore.status === 'rejected' ? <Text selectable style={{ color: color.text, fontSize: 14, lineHeight: 22, textAlign: 'right', writingDirection: 'rtl' }}>السبب: {sheetStore.reason ?? 'ما انكتب سبب'}</Text> : null}
-            {sheetStore.price !== null && sheetStore.status !== 'rejected' ? <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>سعر المحل: <Text style={{ color: color.text, fontWeight: '900' }}>{numberFormatter.format(sheetStore.price)} ل.س</Text>{sheetStore.prep ? ` · تحضير ${sheetStore.prep} دقيقة` : ''}</Text> : null}
-              </> : null}
-            </View> : <Text style={{ color: color.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>أقرب محل للسائق <Text style={{ color: color.muted, fontWeight: '500' }}>(طلب عادي، السائق بيختار المحل)</Text></Text>)}
-            {divider}
-            {section('السائق', sheet.driver_id ? <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11 }}>
-              <View style={{ width: 42, height: 42, borderRadius: 21, borderWidth: 2, borderColor: color.accent, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 19 }}>🛵</Text></View>
-              <View style={{ flex: 1, alignItems: 'flex-start', minWidth: 0 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 17, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{nameOf(sheet.driver_id)}</Text><Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'ltr' }}>{driverPhones[sheet.driver_id] ? ltrPhone(driverPhones[sheet.driver_id]) : 'ما في رقم مسجّل'}</Text></View>
-              {driverPhones[sheet.driver_id] ? <Pressable onPress={() => void Linking.openURL(`tel:${driverPhones[sheet.driver_id!]}`)} accessibilityRole="button" accessibilityLabel="اتصال بالسائق" style={{ minHeight: 44, borderRadius: 13, backgroundColor: color.primary, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.background, fontSize: 14, fontWeight: '900' }}>📞 اتصال</Text></Pressable> : null}
-            </View> : <Text style={{ color: color.muted, fontSize: 13.5, textAlign: 'right', writingDirection: 'rtl' }}>لسا ما انحدد سائق.</Text>)}
-            {divider}
-            {section('الطلب', <>
-            <Text style={{ color: color.text, fontSize: 15, fontWeight: '700', lineHeight: 25, textAlign: 'right', writingDirection: 'rtl' }}>{body}</Text>
-            <AdminImageStrip orderId={sheet.id} />
-            </>)}
-          </View>
-          <DeliveryCountdownChip acceptedAt={sheet.accepted_at} status={sheet.status} audience="admin" />
-          {delivered && <ReceiptButton admin data={{ storeName: storeOrders[sheet.id] ? storeNames[storeOrders[sheet.id].storeId] : undefined, id: sheet.id, createdAt: sheet.created_at, deliveredAt: sheet.delivered_at, deliveryProofPath: sheet.delivery_proof_path, request: sheet.request_text, address: sheet.address_id ? addresses[sheet.address_id] ?? null : null, purchase: sheet.purchase_amount_minor, fee: sheet.delivery_fee_minor, loyaltyDiscount: sheet.loyalty_discount_minor, collected: cashCollected[sheet.id] ?? null, note: deliveryNotes[sheet.id] ?? null, driverName: nameOf(sheet.driver_id), customerName: customerLabel(sheet) }} />}
-          {delivered && <View style={[card, { borderColor: color.accent, gap: 9 }]}>
-            <Text style={{ color: color.accent, fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>✅ تم تسليم الطلب</Text>
-                        
-          </View>}
-          {(sheet.status === 'disputed' || openDisputes[sheet.id]) && <View style={[card, { borderColor: '#C98A2B', gap: 8 }]}>
-            <Text style={{ color: '#F0CC83', fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>⚠️ بلاغ من {dispute ? dispute.opened_by === userId ? 'الإدارة' : (dispute.opened_by === sheet.customer_id ? 'العميل' : 'السائق') + ' ' + nameOf(dispute.opened_by) : '…'}</Text>
             {dispute ? <>
-              <Text style={{ color: color.text, fontSize: 14, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{dispute.reason} · <Text style={{ color: color.muted, fontWeight: '500' }}>{timeAgo(dispute.created_at)}</Text></Text>
-              <Text selectable style={{ color: color.text, fontSize: 14, lineHeight: 23, textAlign: 'right', writingDirection: 'rtl' }}>{dispute.details}</Text>
-              {canConfirmDisputedDelivery ? <Pressable disabled={resolving || !online} onPress={openDeliveryConfirmation} accessibilityRole="button" style={{ minHeight: 48, borderRadius: 12, backgroundColor: '#B7FF30', alignItems: 'center', justifyContent: 'center', opacity: resolving || !online ? 0.55 : 1 }}><Text style={{ color: '#0B1411', fontSize: 15, fontWeight: '900' }}>✅ تأكيد استلام العميل والتسليم</Text></Pressable> : null}
-              {!canConfirmDisputedDelivery && sheet.status !== 'delivering' ? <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right', writingDirection: 'rtl' }}>تأكيد التسليم متاح بعد بدء التوصيل والتأكد من العميل أنه استلم الطلب.</Text> : null}
-              <Pressable disabled={resolving} onPress={keepDisputeOpen} accessibilityRole="button" style={{ minHeight: 42, borderRadius: 12, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center', opacity: resolving ? 0.55 : 1 }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>إبقاء البلاغ مفتوحاً بدون تغيير</Text></Pressable>
-              <Pressable disabled={cancelling || !online} onPress={() => setCancelOpen(true)} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: '#FF8A8A', alignItems: 'center', justifyContent: 'center', opacity: cancelling || !online ? 0.55 : 1 }}><Text style={{ color: '#FF8A8A', fontSize: 14, fontWeight: '900' }}>🚫 إلغاء الطلب مع السبب</Text></Pressable>
-            </> : <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>عم نحمّل تفاصيل البلاغ…</Text>}
-          </View>}
-          {sheet.status === 'searching' && ((declines[sheet.id]?.length ?? 0) > 0 || liveOffers(sheet.id).length > 0 || noResponse(sheet)) && <View style={[card, { gap: 6 }]}>
-            {noResponse(sheet) ? <Text style={{ color: '#F0CC83', fontSize: 13.5, fontWeight: '800', lineHeight: 21, textAlign: 'right', writingDirection: 'rtl' }}>⏰ ما حدا من السائقين رد خلال 10 دقايق. أعد الإرسال للكل أو أسنده لسائق محدد.</Text> : null}
-            {liveOffers(sheet.id).map((offer) => <Text key={offer.driver_id} style={{ color: '#F0CC83', fontSize: 13.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>⏳ {nameOf(offer.driver_id)} · بانتظار رده</Text>)}
-            {(declines[sheet.id] ?? []).map((id) => <Text key={id} style={{ color: '#FF8A8A', fontSize: 13.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>⚠️ {nameOf(id)} · اعتذر</Text>)}
-          </View>}
-          <View style={[card, { gap: 8 }]}>
-            <Pressable onPress={() => setTimelineOpen((value) => !value)} accessibilityRole="button" accessibilityState={{ expanded: timelineOpen }} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 38 }}><Text style={{ color: color.text, fontSize: 14, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>🕘 سجل الطلب</Text><Text style={{ color: color.primary, fontSize: 12.5, fontWeight: '900' }}>{timelineOpen ? 'إخفاء ⌃' : 'عرض ⌄'}</Text></Pressable>
-            {timelineOpen ? (timeline === null ? <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>عم نحمّل السجل…</Text> : timeline.length ? timeline.map((event) => { const detail = event.details ?? {}; const from = typeof detail.previous_status === 'string' ? detail.previous_status : typeof detail.previous_order_status === 'string' ? detail.previous_order_status : ''; const reason = ['admin_cancelled', 'customer_cancelled'].includes(event.event_type) && typeof detail.reason === 'string' ? detail.reason.trim() : ''; return <View key={event.id} style={{ direction: 'rtl', flexDirection: 'row', justifyContent: 'space-between', gap: 8, borderTopWidth: 1, borderTopColor: color.border, paddingTop: 6 }}><View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{eventLabels[event.event_type] ?? event.event_type}{from ? ` (من: ${orderStatus[from] ?? from})` : ''}</Text><Text style={{ color: color.muted, fontSize: 11.5, textAlign: 'right', writingDirection: 'rtl' }}>{event.actor_id ? nameOf(event.actor_id) : 'النظام'}</Text>{reason ? <Text style={{ color: color.muted, fontSize: 12, lineHeight: 18, textAlign: 'right', writingDirection: 'rtl', marginTop: 3 }}>السبب: {reason}</Text> : null}</View><Text style={{ color: color.muted, fontSize: 11.5, textAlign: 'left', writingDirection: 'ltr' }}>{shortDateTimeFormatter.format(new Date(event.created_at))}</Text></View>; }) : <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>ما في أحداث مسجلة.</Text>) : null}
-          </View>
-          {sheet.status !== 'disputed' && !openDisputes[sheet.id] && ['shopping', 'purchased', 'delivering'].includes(sheet.status) && sheet.purchase_amount_minor !== null ? <View style={[card, { gap: 8, borderColor: '#735F32' }]}>
-            <Text style={{ color: color.text, fontSize: 13.5, lineHeight: 21, textAlign: 'right', writingDirection: 'rtl' }}>إذا تأخر السائق بعد الشراء وما عاد يرد، افتح متابعة إدارية لتوقيف الطلب والتحقق من العميل. المتابعة ما تلغي الطلب ولا تمسح مبالغه.</Text>
-            <Pressable disabled={openingAdminReview || !online} onPress={() => void openAdminReview()} accessibilityRole="button" style={{ minHeight: 46, borderRadius: 13, borderWidth: 1, borderColor: '#C98A2B', alignItems: 'center', justifyContent: 'center', opacity: openingAdminReview || !online ? 0.55 : 1 }}><Text style={{ color: '#F0CC83', fontSize: 14, fontWeight: '900' }}>{openingAdminReview ? 'عم نفتح المتابعة…' : '⚠️ فتح متابعة إدارية'}</Text></Pressable>
+              <Text style={{ color: color.text, fontSize: 15, fontWeight: '900', ...rtlText }}>{dispute.reason}</Text>
+              {dispute.details ? <Text selectable style={{ color: color.muted, fontSize: 13.5, lineHeight: 22, ...rtlText }}>{dispute.details}</Text> : null}
+              <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 19, ...rtlText }}>{canConfirmDisputedDelivery ? 'اتصل بالزبون أول. إذا أكّد الاستلام اضغط «أكّد التسليم»، وإذا لا ألغِ مع السبب.' : 'تأكيد التسليم متاح بعد بدء التوصيل والتأكد من الزبون أنه استلم الطلب.'}</Text>
+              <Pressable disabled={resolving} onPress={keepDisputeOpen} accessibilityRole="button" hitSlop={6} style={{ alignSelf: 'flex-start', paddingVertical: 4, opacity: resolving ? 0.55 : 1 }}><Text style={{ color: color.primary, fontSize: 13, fontWeight: '800', ...rtlText }}>إبقاء البلاغ مفتوحاً بدون تغيير</Text></Pressable>
+            </> : <Text style={{ color: color.muted, fontSize: 13, ...rtlText }}>عم نحمّل تفاصيل البلاغ…</Text>}
           </View> : null}
-          {!['delivered', 'settled', 'cancelled'].includes(sheet.status) && sheet.status !== 'disputed' && !openDisputes[sheet.id] && <View style={[card, { gap: 8 }]}>
-            <Pressable disabled={cancelling || !online} onPress={() => setCancelOpen(true)} accessibilityRole="button" style={{ minHeight: 46, borderRadius: 14, borderWidth: 1, borderColor: '#FF8A8A', alignItems: 'center', justifyContent: 'center', opacity: cancelling || !online ? 0.55 : 1 }}><Text style={{ color: '#FF8A8A', fontSize: 14.5, fontWeight: '900' }}>🚫 إلغاء الطلب</Text></Pressable>
-          </View>}
+          {!delivered && !cancelled ? <View style={[card, { paddingHorizontal: 14, paddingVertical: 12, gap: 8 }]}>
+            <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <Text style={{ color: color.text, fontSize: 14.5, fontWeight: '900', ...rtlText }}>وين وصل</Text>
+              {hasCountdown(sheet.status, sheet.accepted_at) ? <DeliveryCountdownChip acceptedAt={sheet.accepted_at} status={sheet.status} audience="admin" /> : <Text style={{ color: color.muted, fontSize: 12.5, ...rtlText }}>{adminStages[Math.min(step, 4)]}</Text>}
+            </View>
+            <View style={{ direction: 'rtl', flexDirection: 'row', gap: 4 }}>{adminStages.map((label, index) => <View key={label} style={{ flex: 1, height: 6, borderRadius: 3, backgroundColor: index < step ? color.primary : index === step ? (light ? '#9CB08F' : '#5E7A3A') : color.raised }} />)}</View>
+            <View style={{ direction: 'rtl', flexDirection: 'row' }}>{adminStages.map((label, index) => <Text key={label} style={{ flex: 1, color: index <= step ? color.text : color.muted, fontSize: 10.5, fontWeight: index === step ? '900' : '500', textAlign: 'center' }}>{label}</Text>)}</View>
+            {sheet.status === 'searching' && noResponse(sheet) ? alert('warn', 'ما حدا من السائقين رد. أعد الإرسال للكل أو أسنده لسائق محدد.') : null}
+            {sheet.status === 'searching' ? liveOffers(sheet.id).map((offer) => <Text key={offer.driver_id} style={{ color: alertTone.warn.fg, fontSize: 13, fontWeight: '800', ...rtlText }}>بانتظار رد {nameOf(offer.driver_id)}</Text>) : null}
+            {sheet.status === 'searching' ? (declines[sheet.id] ?? []).map((id) => <Text key={id} style={{ color: alertTone.bad.fg, fontSize: 13, fontWeight: '800', ...rtlText }}>{nameOf(id)} اعتذر</Text>) : null}
+          </View> : null}
+          {sec('الأطراف')}
+          <View style={card}>
+            {party({ ios: 'person.crop.circle.fill', android: 'person', web: 'person' }, 'الزبون', customerTitle(sheet), <>
+              {addressLine ? subLine(addressLine) : null}
+              {addressMore ? subLine(addressMore) : null}
+              {address?.contact_phone ? subLine(ltrPhone(address.contact_phone), true) : null}
+            </>, address?.contact_phone ? callButton('اتصال بالزبون', () => dial(address.contact_phone!)) : null, true)}
+            {party({ ios: 'storefront', android: 'storefront', web: 'storefront' }, 'الشراء من', sheetStoreId ? storeNames[sheetStoreId] ?? 'المحل' : 'أقرب محل للسائق', sheetStoreId ? <>
+              {storeAreas[sheetStoreId] ? subLine(storeAreas[sheetStoreId]) : null}
+              {storeStatusText ? subLine(storeStatusText, false, storeInfo?.status === 'rejected' ? alertTone.bad.fg : undefined) : null}
+              {storeInfo && storeInfo.price !== null && storeInfo.status !== 'rejected' ? subLine(`سعر المحل ${syp(storeInfo.price)}${storeInfo.prep ? ` · تحضير ${storeInfo.prep} دقيقة` : ''}`) : null}
+            </> : subLine('طلب عادي، السائق بيختار المحل'), sheetStoreId && storePhone ? callButton('اتصل بالمحل', () => callStore(sheet)) : null)}
+            {party({ ios: 'scooter', android: 'two_wheeler', web: 'two_wheeler' }, 'السائق', sheet.driver_id ? nameOf(sheet.driver_id) : 'لسا ما في سائق', sheet.driver_id ? subLine(driverPhone ? ltrPhone(driverPhone) : 'ما في رقم مسجّل', !!driverPhone) : null, driverPhone ? callButton('اتصال بالسائق', () => dial(driverPhone)) : null)}
+          </View>
+          {sec('الطلب')}
+          <View style={[card, { paddingHorizontal: 14, paddingVertical: 12, gap: 10 }]}>
+            <Text selectable style={{ color: color.text, fontSize: 15, fontWeight: '700', lineHeight: 25, ...rtlText }}>{body}</Text>
+            <AdminImageStrip orderId={sheet.id} />
+          </View>
+          {feeAmount !== null || purchase !== null ? <>
+            {sec('الحساب')}
+            <View style={[card, { paddingHorizontal: 14, paddingVertical: 4 }]}>
+              {purchase !== null ? moneyRow('المشتريات', syp(purchase), false, true) : null}
+              {feeAmount !== null ? moneyRow('أجرة التوصيل', syp(feeAmount), false, purchase === null) : null}
+              {discount > 0 ? moneyRow('خصم النقاط', `− ${syp(discount)}`) : null}
+              {purchase !== null ? moneyRow('المطلوب من الزبون', syp(purchase + (feeAmount ?? 0) - discount), true) : null}
+              {delivered && cashCollected[sheet.id] != null ? moneyRow('استلم السائق', syp(cashCollected[sheet.id] as number)) : null}
+            </View>
+          </> : null}
+          {sec('سجل الطلب', timeline && timeline.length > 3 ? <Pressable onPress={() => setTimelineOpen((value) => !value)} accessibilityRole="button" accessibilityState={{ expanded: timelineOpen }} hitSlop={8}><Text style={{ color: color.primary, fontSize: 12.5, fontWeight: '900' }}>{timelineOpen ? 'آخر 3 بس' : `عرض الكل (${timeline.length})`}</Text></Pressable> : null)}
+          <View style={[card, { paddingHorizontal: 14, paddingVertical: 4 }]}>
+            {timeline === null ? <View style={{ paddingVertical: 10, gap: 8 }}><SkeletonBlock width="70%" height={14} /><SkeletonBlock width="55%" height={14} /></View> : timeline.length ? (timelineOpen ? timeline : timeline.slice(0, 3)).map((event, index) => eventLine(event, index === 0)) : <Text style={{ color: color.muted, fontSize: 13, paddingVertical: 10, ...rtlText }}>ما في أحداث مسجّلة.</Text>}
+          </View>
+          {canCancel ? <>
+            {sec('إجراءات أخرى')}
+            <View style={card}>
+              {canReview ? otherRow(openingAdminReview ? 'عم نفتح المتابعة…' : 'فتح متابعة إدارية', 'إذا تأخر السائق بعد الشراء وما عاد يرد: يوقف الطلب مؤقتاً بدون ما يلغيه أو يمسح المبالغ', alertTone.warn.fg, { ios: 'flag', android: 'flag', web: 'flag' }, () => void openAdminReview(), openingAdminReview || !online, true) : null}
+              {otherRow('إلغاء الطلب', 'لازم تكتب السبب، وبيوصل للزبون', alertTone.bad.fg, { ios: 'exclamationmark.triangle.fill', android: 'warning', web: 'warning' }, () => setCancelOpen(true), cancelling || !online, !canReview)}
+            </View>
+          </> : null}
           <CancelReasonSheet target={cancelOpen ? { id: sheet.id, label: `طلب #${sheet.id.slice(0, 6)} · ${sheet.request_text}` } : null} busy={cancelling} warning={sheet.purchase_amount_minor !== null || ['purchased', 'delivering', 'disputed'].includes(sheet.status) ? 'بعد الشراء، يُحفظ سبب الإلغاء وتبقى المشتريات وأجرة السائق للمراجعة اليدوية، ولا تُسجل كتسليم.' : undefined} onClose={() => setCancelOpen(false)} onConfirm={(reason) => void cancelOrder(reason)} />
           <Modal visible={deliveryConfirmOpen && !!sheet && !!dispute} transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => { if (!resolving) setDeliveryConfirmOpen(false); }}>
             <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end' }} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
@@ -3674,7 +3780,6 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
               </View>
             </KeyboardAvoidingView>
           </Modal>
-          {!delivered && !actionable && <View style={card}><Text style={{ color: color.muted, fontSize: 13.5, textAlign: 'right', writingDirection: 'rtl', lineHeight: 22 }}>{sheet.driver_id ? `الطلب مع السائق ${nameOf(sheet.driver_id)} ولا يحتاج إجراء منك.` : 'ما في إجراءات متاحة لهالطلب حالياً.'}</Text></View>}
           <Modal visible={actionable && pricingOpen} transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => setPricingOpen(false)}>
           <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end' }} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
           <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' }} onPress={() => setPricingOpen(false)} accessibilityRole="button" accessibilityLabel="إغلاق" />
@@ -3706,162 +3811,107 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
           </KeyboardAvoidingView>
           </Modal>
         </ScrollView>
-        {actionable && <View style={{ paddingHorizontal: 14, paddingTop: 8, paddingBottom: 12, borderTopWidth: 1, borderTopColor: color.border, backgroundColor: color.background }}>
-          <Pressable onPress={() => setPricingOpen(true)} accessibilityRole="button" style={{ minHeight: 54, borderRadius: 17, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>{sheet.status === 'searching' ? 'إعادة الإرسال أو إسناد سائق ←' : sheet.delivery_quote_set_at ? 'إرسال الطلب للسائقين ←' : 'تحديد الأجرة والإرسال ←'}</Text></Pressable>
-        </View>}
+        {footer.length || receipt ? <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 12, borderTopWidth: 1, borderTopColor: color.border, backgroundColor: color.background }}>
+          {footer}
+          {receipt ? <View style={{ flex: 1 }}>{receipt}</View> : null}
+        </View> : null}
       </KeyboardAvoidingView>
     </SafeAreaView>;
   }
-  const cancelledCount = orders.filter((order) => order.status === 'cancelled').length;
-  const filtersOn = !!filterDriver || filterPeriod !== 'all' || filter !== 'all' || filterSource !== 'all';
-  const clearFilters = () => { setFilter('all'); setFilterDriver(''); setFilterPeriod('all'); setFilterSource('all'); setVisible(25); setFinishedShown(12); };
-  const filterPill = (key: 'driver' | 'period' | 'status', label: string, on: boolean) => <Pressable key={key} onPress={() => setOpenFilter(key)} accessibilityRole="button" accessibilityLabel={label} style={{ flex: 1, minWidth: 0, minHeight: 42, borderRadius: 12, borderWidth: 1, borderColor: on ? color.primary : color.border, backgroundColor: on ? 'rgba(183,255,48,0.14)' : color.surface, direction: 'rtl', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 8 }}>
-    <Text numberOfLines={1} ellipsizeMode="tail" style={{ flexShrink: 1, color: on ? color.primary : color.text, fontSize: 14, fontWeight: on ? '900' : '700' }}>{label}</Text>
-    <Text style={{ color: on ? color.primary : color.muted, fontSize: 10 }}>⌄</Text>
-  </Pressable>;
-  const renderFinished = (order: AdminMobileOrder, index: number) => {
-    const tone = toneForOrder(order); const cancelled = order.status === 'cancelled'; const open = openFinished === order.id;
-    const purchase = order.purchase_amount_minor ?? 0; const collected = cashCollected[order.id] ?? order.cash_collected_minor ?? null;
-    const total = cancelled ? null : collected ?? purchase + order.delivery_fee_minor - order.loyalty_discount_minor;
-    const barColor = cancelled ? adminTone.bad.fg : order.status === 'settled' ? color.primary : adminTone.ok.fg;
-    const parsed = splitPickup(order.request_text);
-    const row = (label: string, value: string, tint?: string) => <View key={label} style={{ direction: 'rtl', flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 }}><Text style={{ color: color.muted, fontSize: 14, textAlign: 'right', writingDirection: 'rtl' }}>{label}</Text><Text style={{ color: tint ?? color.text, fontSize: 14, fontWeight: '900', textAlign: 'left', writingDirection: 'ltr' }}>{value}</Text></View>;
-    return <View key={order.id} style={{ borderTopWidth: index ? 1 : 0, borderTopColor: color.border }}>
-      <Pressable onPress={() => setOpenFinished(open ? null : order.id)} accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={`طلب #${order.id.slice(0, 6)}، ${statusLabel(order)}`} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 12, padding: 13 }}>
-        <View style={{ width: 5, alignSelf: 'stretch', borderRadius: 3, backgroundColor: barColor }} />
-        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-          <Text numberOfLines={1} style={{ color: color.text, fontSize: 16.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{parsed.body}</Text>
-          <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-            <View style={{ backgroundColor: tone.bg, borderRadius: 10, paddingHorizontal: 9, minHeight: 22, justifyContent: 'center' }}><Text style={{ color: tone.fg, fontSize: 12, fontWeight: '900' }}>{statusLabel(order)}</Text></View>
-            <Text numberOfLines={1} style={{ flexShrink: 1, color: color.muted, fontSize: 12.5 }}>{timeAgo(order.created_at)} · #{order.id.slice(0, 6)}{storeOrders[order.id] ? ` · 🏪 ${storeNames[storeOrders[order.id].storeId] ?? 'محل'}` : ''}</Text>
-          </View>
-        </View>
-        <View style={{ alignItems: 'flex-start' }}>{total === null ? <Text style={{ color: color.muted, fontSize: 16, fontWeight: '900' }}>—</Text> : <><Text style={{ color: color.text, fontSize: 16, fontWeight: '900', textAlign: 'left', writingDirection: 'ltr' }}>{numberFormatter.format(total)}</Text><Text style={{ color: color.muted, fontSize: 11.5, textAlign: 'left' }}>ل.س</Text></>}</View>
-      </Pressable>
-      {open ? <View style={{ borderTopWidth: 1, borderTopColor: color.border, backgroundColor: color.background, padding: 14, gap: 12 }}>
-        {!cancelled ? <View style={{ flexDirection: 'row', gap: 4 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{adminStages.map((stage) => <View key={stage} style={{ flex: 1, height: 5, borderRadius: 3, backgroundColor: color.accent }} />)}</View> : null}
-        <View style={{ gap: 7 }}>
-          <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 9 }}><View style={{ width: 11, height: 11, borderRadius: 6, borderWidth: 2, borderColor: color.primary }} /><Text numberOfLines={1} style={{ flex: 1, color: color.text, fontSize: 14.5, textAlign: 'right', writingDirection: 'rtl' }}>من أقرب محل للسائق</Text></View>
-          <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 9 }}><View style={{ width: 11, height: 11, borderRadius: 6, backgroundColor: color.primary }} /><Text numberOfLines={1} style={{ flex: 1, color: color.text, fontSize: 14.5, textAlign: 'right', writingDirection: 'rtl' }}>إلى {order.address_id && addresses[order.address_id] ? `${addresses[order.address_id].neighborhood}، ${addresses[order.address_id].city}` : '—'}</Text></View>
-        </View>
-        <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 14, padding: 10 }}>
-          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-            <Text numberOfLines={1} style={{ color: color.muted, fontSize: 14, textAlign: 'right', writingDirection: 'rtl' }}>العميل · <Text style={{ color: color.text, fontWeight: '900' }}>{customerLabel(order)}</Text></Text>
-            {order.driver_id ? <Text numberOfLines={1} style={{ color: color.muted, fontSize: 14, textAlign: 'right', writingDirection: 'rtl' }}>السائق · <Text style={{ color: color.text, fontWeight: '900' }}>{nameOf(order.driver_id)}</Text></Text> : null}
-            {!cancelled && order.delivered_at ? <Text style={{ color: adminTone.ok.fg, fontSize: 12.5, fontWeight: '700', textAlign: 'right', writingDirection: 'rtl' }}>✓ تسليم {timeAgo(order.delivered_at)}</Text> : null}
-          </View>
-          <AdminImageStrip orderId={order.id} bucket={cancelled ? 'order-images' : 'delivery-proofs'} proofPath={order.delivery_proof_path} size={56} />
-        </View>
-        {!cancelled ? <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 4 }}>
-          {row('المشتريات', order.purchase_amount_minor === null ? '—' : numberFormatter.format(order.purchase_amount_minor) + ' ل.س')}
-          {row('أجرة التوصيل قبل الخصم', numberFormatter.format(order.delivery_fee_minor) + ' ل.س')}
-          {order.loyalty_discount_minor > 0 ? row('خصم نقاط لَبّيك', '− ' + numberFormatter.format(order.loyalty_discount_minor) + ' ل.س') : null}
-          {order.loyalty_discount_minor > 0 ? row('أجرة التوصيل بعد الخصم', numberFormatter.format(order.delivery_fee_minor - order.loyalty_discount_minor) + ' ل.س') : null}
-          {row(collected == null ? 'المطلوب من الزبون' : 'المبلغ المستلم', total === null ? '—' : numberFormatter.format(total) + ' ل.س', color.primary)}
-        </View> : null}
-        <Pressable onPress={() => openSheet(order)} accessibilityRole="button" style={{ minHeight: 46, borderRadius: 14, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 14.5, fontWeight: '900' }}>فتح تفاصيل الطلب</Text></Pressable>
-      </View> : null}
-    </View>;
+  // ---------- the list: three lanes and one line per order ----------
+  const firstItem = (order: AdminMobileOrder) => { const text = splitPickup(order.request_text).body.trim(); return (text.split(/[،,\n]/)[0] || text).trim(); };
+  const areaOf = (order: AdminMobileOrder) => order.address_id && addresses[order.address_id] ? addresses[order.address_id].neighborhood || addresses[order.address_id].city : '';
+  const decisionOf = (order: AdminMobileOrder): { title: string; button: string; tone: { bg: string; fg: string }; act: 'price' | 'send' | 'resend' | 'call' | 'open' } => {
+    const info = storeOrders[order.id];
+    if (openDisputes[order.id] || order.status === 'disputed') return { title: 'بلاغ مفتوح', button: 'افتح', tone: adminTone.warn, act: 'open' };
+    if (storeSilent(order)) return { title: `${info ? storeNames[info.storeId] ?? 'المحل' : 'المحل'} ما رد`, button: 'اتصل', tone: adminTone.bad, act: 'call' };
+    if (order.status === 'requested') return { title: 'بدها أجرة', button: 'سعّر', tone: adminTone.warn, act: 'price' };
+    if (order.status === 'quoted') return { title: 'مسعّرة · ما انبعتت', button: 'أرسل', tone: adminTone.warn, act: 'send' };
+    if (noResponse(order)) return { title: 'ما حدا رد', button: 'أعد الإرسال', tone: adminTone.warn, act: 'resend' };
+    if ((declines[order.id]?.length ?? 0) > 0) return { title: 'سائق اعتذر', button: 'أعد الإرسال', tone: adminTone.warn, act: 'resend' };
+    return { title: statusLabel(order), button: 'افتح', tone: adminTone.warn, act: 'open' };
   };
+  const shortStatus = (order: AdminMobileOrder) => order.status === 'searching' && liveOffers(order.id).length === 1 ? 'بانتظار رد السائق' : adminShortStatus[order.status] ?? statusLabel(order);
+  const queue = activeList.filter((order) => groupOf(order) === 'action').sort((x, y) => Date.parse(x.created_at) - Date.parse(y.created_at));
+  const running = activeList.filter((order) => groupOf(order) !== 'action');
+  const lane = laneChoice ?? (queue.length ? 'q' : 'live');
+  const act = (order: AdminMobileOrder, kind: ReturnType<typeof decisionOf>['act']) => {
+    if (kind === 'call') { callStore(order); return; }
+    openSheet(order);
+    if (kind === 'price' || kind === 'send' || kind === 'resend') setPricingOpen(true);
+  };
+  const box = { backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, overflow: 'hidden' } as const;
+  const dot = (fg: string) => <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: fg }} />;
+  const line = (order: AdminMobileOrder, index: number, title: string, sub: string, end: ReactNode, fg: string, onPress?: () => void) => <Pressable key={order.id} onPress={onPress ?? (() => openSheet(order))} accessibilityRole="button" accessibilityLabel={`طلب ${title}، ${sub}`} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 14, paddingVertical: 12, borderTopWidth: index ? 1 : 0, borderTopColor: color.border }}>
+    {dot(fg)}
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Text numberOfLines={1} style={{ color: color.text, fontSize: 14.5, fontWeight: '900', lineHeight: 20, textAlign: 'right', writingDirection: 'rtl' }}>{title}</Text>
+      <Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, lineHeight: 17, textAlign: 'right', writingDirection: 'rtl' }}>{sub}</Text>
+    </View>
+    {end}
+  </Pressable>;
+  const laneButton = (key: 'q' | 'live' | 'done', label: string, n: number) => { const on = lane === key; const hot = key === 'q' && n > 0; return <Pressable key={key} onPress={() => { setLaneChoice(key); setVisible(25); setFinishedShown(12); }} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={`${label}، ${n}`} style={{ flex: 1, gap: 2, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 18, borderWidth: on ? 2 : 1, borderColor: on ? (color.primary === '#343A32' ? '#3D6B12' : '#B7FF30') : color.border, backgroundColor: color.surface }}>
+    <Text style={{ color: hot ? adminTone.warn.fg : color.text, fontSize: 28, lineHeight: 32, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{n}</Text>
+    <Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{label}</Text>
+  </Pressable>; };
+  const filtersOn = !!filterDriver || filterPeriod !== 'all' || filterSource !== 'all';
+  const clearFilters = () => { setFilterDriver(''); setFilterPeriod('all'); setFilterSource('all'); setVisible(25); setFinishedShown(12); };
+  const filterChip = (key: 'driver' | 'period' | 'source', label: string, on: boolean) => <Pressable key={key} onPress={() => setOpenFilter(key)} accessibilityRole="button" accessibilityLabel={label} style={{ minHeight: 36, paddingHorizontal: 12, borderRadius: 18, borderWidth: 1, borderColor: on ? color.text : color.border, backgroundColor: color.surface, flexDirection: 'row', alignItems: 'center', gap: 5 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 13, fontWeight: on ? '900' : '700' }}>{label}</Text><SymbolView name={{ ios: 'chevron.down', android: 'expand_more', web: 'expand_more' }} tintColor={color.muted} size={14} /></Pressable>;
+  const sourceLabel = filterSource === 'all' ? 'المصدر' : filterSource === 'normal' ? 'طلبات عادية' : filterSource === 'stores' ? 'كل المحلات' : storeNames[filterSource] ?? 'محل';
+  const searchActive = searchOpen || !!search || filtersOn;
+  const totalOf = (order: AdminMobileOrder) => { if (order.status === 'cancelled') return null; const collected = cashCollected[order.id] ?? order.cash_collected_minor ?? null; return collected ?? (order.purchase_amount_minor === null ? null : order.purchase_amount_minor + order.delivery_fee_minor - order.loyalty_discount_minor); };
+  let body: ReactNode;
+  if (loading) body = <View style={box}>{[0, 1, 2, 3].map((item) => <View key={item} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, padding: 14, borderTopWidth: item ? 1 : 0, borderTopColor: color.border }}>{sk(10, 10, { borderRadius: 5 })}<View style={{ flex: 1, gap: 6 }}>{sk('70%', 13, { alignSelf: 'flex-start' })}{sk('45%', 11, { alignSelf: 'flex-start' })}</View>{sk(64, 30, { borderRadius: 12 })}</View>)}</View>;
+  else if (lane === 'q') body = queue.length ? <View style={box}>{queue.slice(0, visible).map((order, index) => {
+    const decision = decisionOf(order);
+    const primary = decision.act !== 'call' && decision.act !== 'open';
+    const button = <Pressable onPress={() => act(order, decision.act)} accessibilityRole="button" accessibilityLabel={`${decision.button}، طلب ${firstItem(order)}`} hitSlop={4} style={{ minHeight: 36, paddingHorizontal: 12, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: primary ? color.primary : color.surface, borderWidth: primary ? 0 : 1, borderColor: color.border }}>{decision.act === 'call' ? <SymbolView name={{ ios: 'phone', android: 'call', web: 'call' }} tintColor={adminTone.ok.fg} size={15} /> : null}<Text style={{ color: primary ? color.background : color.text, fontSize: 13, fontWeight: '900' }}>{decision.button}</Text></Pressable>;
+    return line(order, index, decision.title, `${firstItem(order)} · ${timeAgo(order.created_at)}`, button, decision.tone.fg);
+  })}</View> : <AdminEmpty title="ما في شي بدو قرارك" hint="الطلبات اللي بدها أجرة، أو ما حدا رد عليها، أو فيها بلاغ، بتطلع هون." />;
+  else if (lane === 'live') body = running.length ? <View style={box}>{running.slice(0, visible).map((order, index) => {
+    const tone = toneForOrder(order);
+    const sub = [areaOf(order), order.driver_id ? nameOf(order.driver_id) : '', timeAgo(order.created_at)].filter(Boolean).join(' · ');
+    return line(order, index, firstItem(order), sub, <Text numberOfLines={1} style={{ maxWidth: 120, color: tone.fg, fontSize: 12.5, fontWeight: '900' }}>{shortStatus(order)}</Text>, tone.fg);
+  })}</View> : <AdminEmpty title="ما في طلبات ماشية" hint={search || filtersOn ? 'ما لقينا نتيجة. جرّب تمسح البحث أو الفلاتر.' : 'الطلبات اللي عند السائقين بتطلع هون.'} />;
+  else {
+    const shown = finishedList.slice(0, finishedShown);
+    const groups: { label: string; items: AdminMobileOrder[] }[] = [];
+    for (const order of shown) { const label = dayLabel(order.status === 'cancelled' ? order.created_at : order.delivered_at ?? order.created_at); const last = groups[groups.length - 1]; if (last && last.label === label) last.items.push(order); else groups.push({ label, items: [order] }); }
+    body = shown.length ? <>{groups.map((group) => <View key={group.label} style={{ gap: 6 }}>
+      <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl', paddingHorizontal: 4 }}>{group.label}</Text>
+      <View style={box}>{group.items.map((order, index) => { const cancelled = order.status === 'cancelled'; const total = totalOf(order); return line(order, index, firstItem(order), `${shortStatus(order)} · ${timeAgo(cancelled ? order.created_at : order.delivered_at ?? order.created_at)}`, <Text style={{ color: color.text, fontSize: 14, fontWeight: '900', writingDirection: 'ltr' }}>{total === null ? '—' : numberFormatter.format(total)}</Text>, cancelled ? adminTone.bad.fg : adminTone.ok.fg); })}</View>
+    </View>)}</> : <AdminEmpty title="ما في طلبات خلصت" hint={search || filtersOn ? 'ما لقينا نتيجة. جرّب تمسح البحث أو الفلاتر.' : 'الطلبات المسلّمة والملغية بتطلع هون، مقسومة حسب اليوم.'} />;
+  }
+  const laneSize = lane === 'q' ? queue.length : lane === 'live' ? running.length : 0;
   return <SafeAreaView edges={['top']} style={[style.safe, { flex: 1 }]}>
-    {header}
-    <KeyboardScroll contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 12 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void manualRefresh()} tintColor={color.primary} colors={[color.primary]} progressBackgroundColor={color.surface} />}>
-      <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <View><Text style={{ color: color.text, fontSize: 24, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>الطلبات</Text>{counts.action ? <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl', marginTop: 2 }}>{counts.action} طلب بانتظار إجراء منك</Text> : null}</View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Pressable onPress={() => { if (searchOpen || search) { setSearchOpen(false); setSearch(''); } else setSearchOpen(true); }} accessibilityRole="button" accessibilityLabel="بحث" style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={searchOpen || search ? { ios: 'xmark', android: 'close', web: 'close' } : { ios: 'magnifyingglass', android: 'search', web: 'search' }} tintColor={color.primary} size={18} /></Pressable>
-          <Pressable disabled={refreshing} onPress={() => void manualRefresh()} accessibilityRole="button" style={[pill(false), refreshing && { opacity: 0.6 }]}><Text style={{ color: color.primary, fontSize: 12, fontWeight: '800' }}>{refreshing ? 'لحظة…' : '↻ تحديث'}</Text></Pressable>
+    <AdminHeader title="الطلبات" actions={<AdminIconButton label={searchActive ? 'إغلاق البحث والفلاتر' : 'بحث وفلترة'} symbol={searchActive ? { ios: 'xmark', android: 'close', web: 'close' } : { ios: 'magnifyingglass', android: 'search', web: 'search' }} onPress={() => { if (searchActive) { setSearchOpen(false); setSearch(''); clearFilters(); } else setSearchOpen(true); }} />} />
+    <KeyboardScroll contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 2, paddingBottom: 112, gap: 12 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void manualRefresh()} tintColor={color.primary} colors={[color.primary]} progressBackgroundColor={color.surface} />}>
+      {searchActive ? <View style={{ gap: 8 }}>
+        <TextInput value={search} autoFocus={searchOpen && !search} onChangeText={(value) => { setSearch(value); setVisible(25); setFinishedShown(12); }} placeholder="ابحث برقم الطلب أو النص أو اسم الزبون" placeholderTextColor={color.muted} style={[input, { textAlign: 'right' }]} accessibilityLabel="بحث في الطلبات" />
+        <View style={{ direction: 'rtl', flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+          {filterChip('period', filterPeriod === 'all' ? 'الفترة' : adminPeriodLabels[filterPeriod], filterPeriod !== 'all')}
+          {filterChip('driver', filterDriver ? nameOf(filterDriver).split(' ')[0] : 'السائق', !!filterDriver)}
+          {sourceChips.stores.length ? filterChip('source', sourceLabel, filterSource !== 'all') : null}
+          {filtersOn ? <Pressable onPress={clearFilters} accessibilityRole="button" hitSlop={6} style={{ minHeight: 36, paddingHorizontal: 8, justifyContent: 'center' }}><Text style={{ color: color.primary, fontSize: 13, fontWeight: '900' }}>مسح الفلاتر</Text></Pressable> : null}
         </View>
+      </View> : null}
+      <View accessibilityRole="tablist" style={{ direction: 'rtl', flexDirection: 'row', gap: 8 }}>
+        {laneButton('q', 'بدها قرارك', queue.length)}
+        {laneButton('live', 'ماشية', running.length)}
+        {laneButton('done', 'خلصت', finishedList.length)}
       </View>
-      {searchOpen || search ? <TextInput value={search} autoFocus={searchOpen && !search} onChangeText={(value) => { setSearch(value); setVisible(25); }} placeholder="ابحث برقم الطلب أو النص أو اسم العميل" placeholderTextColor={color.muted} style={input} accessibilityLabel="بحث في الطلبات" /> : null}
-      {counts.action > 0 && !search ? <View accessibilityRole="summary" style={{ backgroundColor: adminTone.warn.bg, borderColor: adminTone.warn.fg, borderWidth: 1, borderRadius: 22, padding: 14, gap: 10 }}>
-        <Pressable onPress={() => { setFilter(filter === 'action' ? 'all' : 'action'); setVisible(25); }} accessibilityRole="button" style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 36 }}>
-          <View style={{ backgroundColor: adminTone.warn.fg, borderRadius: 15, minWidth: 30, height: 30, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.background, fontSize: 15, fontWeight: '900' }}>{counts.action}</Text></View>
-          <Text style={{ flex: 1, color: adminTone.warn.fg, fontSize: 16, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{counts.action === 1 ? 'طلب يحتاج إجراءك' : 'طلبات تحتاج إجراءك'}</Text>
-          <Text style={{ color: adminTone.warn.fg, fontSize: 13.5, fontWeight: '900' }}>{filter === 'action' ? 'عرض الكل' : counts.action > actionRows.length ? 'عرض الكل ›' : ''}</Text>
-        </Pressable>
-        {actionRows.map(({ order, title, hint, tone, callable }) => <View key={order.id} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: color.surface, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10 }}>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ color: tone.fg, fontSize: 14, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{title}</Text>
-            <Text numberOfLines={1} style={{ color: color.muted, fontSize: 12, textAlign: 'right', writingDirection: 'rtl' }}>#{order.id.slice(0, 6)} · {hint}</Text>
-          </View>
-          {callable ? <Pressable onPress={() => callStore(order)} accessibilityRole="button" accessibilityLabel="اتصل بالمحل" style={{ minHeight: 40, paddingHorizontal: 14, borderRadius: 13, borderWidth: 1, borderColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.primary, fontSize: 13.5, fontWeight: '900' }}>اتصل</Text></Pressable> : null}
-          <Pressable onPress={() => openSheet(order)} accessibilityRole="button" accessibilityLabel={`افتح الطلب ${order.id.slice(0, 6)}`} style={{ minHeight: 40, paddingHorizontal: 16, borderRadius: 13, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.background, fontSize: 13.5, fontWeight: '900' }}>افتح</Text></Pressable>
-        </View>)}
-      </View> : null}
-      {!search && orders.length ? <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8 }}>
-        {([['الكل', orders.length, color.text], ['محلات', orders.filter((o) => storeOrders[o.id]).length, color.text], ['محل ما رد', orders.filter(storeSilent).length, adminTone.bad.fg], ['تحتاج إجراء', counts.action, adminTone.warn.fg]] as [string, number, string][]).map(([label, n, fg]) => <View key={label} style={{ flex: 1, backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 14, paddingVertical: 9, alignItems: 'center' }}><Text style={{ color: fg, fontSize: 20, fontWeight: '900' }}>{n}</Text><Text style={{ color: color.muted, fontSize: 11.5, fontWeight: '700' }}>{label}</Text></View>)}
-      </View> : null}
-      <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8 }}>
-        {filterPill('status', filter === 'all' ? 'الحالة' : adminStatusLabels[filter], filter !== 'all')}
-        {filterPill('period', filterPeriod === 'all' ? 'الفترة' : adminPeriodLabels[filterPeriod], filterPeriod !== 'all')}
-        {filterPill('driver', filterDriver ? nameOf(filterDriver).split(' ')[0] : 'السائق', !!filterDriver)}
-      </View>
-      {sourceChips.stores.length ? <View style={{ gap: 10 }}>
-        <View accessibilityRole="tablist" style={{ direction: 'rtl', flexDirection: 'row', backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, padding: 4, gap: 4 }}>
-          {([['all', 'الكل', orders.length], ['stores', 'محلات', orders.length - sourceChips.normal], ['normal', 'عادي', sourceChips.normal]] as [string, string, number][]).map(([key, label, count]) => { const on = key === 'stores' ? filterSource !== 'all' && filterSource !== 'normal' : filterSource === key; return <Pressable key={key} onPress={() => { setFilterSource(key); setVisible(25); setFinishedShown(12); }} accessibilityRole="tab" accessibilityState={{ selected: on }} style={{ flex: 1, minHeight: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? color.primary : 'transparent' }}><Text style={{ color: on ? color.background : color.text, fontSize: 14, fontWeight: '900' }}>{label} <Text style={{ color: on ? color.background : color.muted, fontWeight: '700' }}>{count}</Text></Text></Pressable>; })}
-        </View>
-        {filterSource !== 'all' && filterSource !== 'normal' ? <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8 }}>
-          {(() => {
-            const live = orders.filter((order) => storeOrders[order.id] && (filterSource === 'stores' || storeOrders[order.id].storeId === filterSource) && !isFinished(order));
-            const tiles: [string, number, { bg: string; fg: string }][] = [['ما رد', live.filter(storeSilent).length, adminTone.bad], ['بانتظار', live.filter((o) => storeOrders[o.id].status === 'new' && !!o.driver_id && !storeSilent(o)).length, adminTone.warn], ['يجهّز', live.filter((o) => storeOrders[o.id].status === 'preparing').length, adminTone.warn], ['جاهز', live.filter((o) => ['ready', 'picked'].includes(storeOrders[o.id].status ?? '')).length, adminTone.ok]];
-            return tiles.map(([label, count, tone]) => <View key={label} style={{ flex: 1, backgroundColor: tone.bg, borderRadius: 16, paddingVertical: 9, alignItems: 'center' }}><Text style={{ color: tone.fg, fontSize: 21, fontWeight: '900' }}>{count}</Text><Text style={{ color: tone.fg, fontSize: 11.5, fontWeight: '800' }}>{label}</Text></View>);
-          })()}
-        </View> : null}
-        {filterSource !== 'all' && filterSource !== 'normal' ? <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ direction: 'rtl', flexDirection: 'row', gap: 8, paddingVertical: 2 }}>
-          {([['stores', `كل المحلات`], ...sourceChips.stores.map(([id, count]) => [id, `${storeNames[id] ?? 'محل'} · ${count}`])] as [string, string][]).map(([key, label]) => { const on = filterSource === key; return <Pressable key={key} onPress={() => { setFilterSource(key); setVisible(25); setFinishedShown(12); }} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ minHeight: 38, paddingHorizontal: 14, borderRadius: 19, borderWidth: 1, borderColor: on ? color.primary : color.border, backgroundColor: on ? color.raised : color.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: on ? color.primary : color.text, fontSize: 13, fontWeight: on ? '900' : '700' }}>{label}</Text></Pressable>; })}
-        </ScrollView> : null}
-      </View> : null}
-      {filtersOn ? <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><Text style={{ color: color.muted, fontSize: 13, textAlign: 'right' }}><Text style={{ color: color.text, fontWeight: '900' }}>{list.length}</Text> طلب</Text><Pressable onPress={clearFilters} hitSlop={8} accessibilityRole="button"><Text style={{ color: color.primary, fontSize: 13, fontWeight: '900' }}>مسح الفلاتر</Text></Pressable></View> : null}
+      {body}
+      {lane !== 'done' && laneSize > visible ? <Pressable onPress={() => setVisible((value) => value + 25)} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>عرض المزيد ({laneSize - visible})</Text></Pressable> : null}
+      {lane === 'done' && finishedList.length > finishedShown ? <Pressable onPress={() => setFinishedShown((value) => value + 25)} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>عرض المزيد ({finishedList.length - finishedShown})</Text></Pressable> : null}
       {openFilter === 'driver' ? <FilterSheet title="السائق" value={filterDriver} options={[{ key: '', label: 'كل السائقين', sub: String(orders.filter((order) => order.driver_id).length) }, ...Object.keys(driverCounts).map((id) => ({ key: id, label: nameOf(id), sub: String(driverCounts[id]), initial: nameOf(id).slice(0, 1) }))]} onSelect={(key) => { setFilterDriver(key); setVisible(25); setFinishedShown(12); }} onClose={() => setOpenFilter(null)} /> : null}
       {openFilter === 'period' ? <FilterSheet title="الفترة" value={filterPeriod} options={(Object.keys(adminPeriodLabels) as AdminPeriod[]).map((key) => ({ key, label: adminPeriodLabels[key] }))} onSelect={(key) => { setFilterPeriod(key as AdminPeriod); setVisible(25); setFinishedShown(12); }} onClose={() => setOpenFilter(null)} /> : null}
-      {openFilter === 'status' ? <FilterSheet title="الحالة" value={filter} options={[{ key: 'all', label: adminStatusLabels.all, sub: String(orders.length) }, { key: 'action', label: adminStatusLabels.action, sub: String(counts.action) }, { key: 'active', label: adminStatusLabels.active, sub: String(counts.active + counts.searching) }, { key: 'done', label: adminStatusLabels.done, sub: String(counts.done) }, { key: 'cancelled', label: adminStatusLabels.cancelled, sub: String(cancelledCount) }]} onSelect={(key) => { setFilter(key as AdminFilter); setVisible(25); setFinishedShown(12); }} onClose={() => setOpenFilter(null)} /> : null}
-      {loading ? [0, 1, 2].map((item) => <SkeletonCard key={item} style={{ gap: 12 }}><View style={[skRow, { justifyContent: 'space-between' }]}>{sk(90, 26, { borderRadius: 13 })}{sk(70, 12)}</View>{sk('90%', 12, { alignSelf: 'flex-start' })}{sk('60%', 12, { alignSelf: 'flex-start' })}<View style={[skRow, { justifyContent: 'space-between' }]}>{sk(110, 12)}{sk(80, 36, { borderRadius: 12 })}</View></SkeletonCard>)
-        : list.length ? <>
-          {activeList.length && finishedList.length ? <Text style={{ color: color.muted, fontSize: 14, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>جارية · <Text style={{ color: color.text }}>{activeList.length}</Text></Text> : null}
-          {activeList.slice(0, visible).map((order) => {
-            const tone = toneForOrder(order); const hasReport = !!openDisputes[order.id] || order.status === 'disputed'; const needs = groupOf(order) === 'action' && ['requested', 'quoted', 'searching'].includes(order.status); const declinedNames = (declines[order.id] ?? []).map((id) => nameOf(id)); const pendingOffers = liveOffers(order.id); const silent = noResponse(order); const delayLabel = order.status === 'shopping' && order.shopping_admin_alerted_at ? 'متأخر بالتسوّق' : order.status === 'delivering' && order.delivery_admin_alerted_at ? 'متأخر بالتوصيل' : null;
-            return <Pressable key={order.id} onPress={() => openSheet(order)} accessibilityRole="button" accessibilityLabel={`طلب #${order.id.slice(0, 6)}، ${orderStatus[order.status] ?? order.status}`} style={{ backgroundColor: color.surface, borderColor: needs || hasReport ? '#C98A2B' : color.border, borderWidth: 1, borderRadius: 20, padding: 14, gap: 9 }}>
-                      <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <View style={{ backgroundColor: tone.bg, borderRadius: 12, paddingHorizontal: 10, minHeight: 26, justifyContent: 'center' }}><Text style={{ color: tone.fg, fontSize: 12, fontWeight: '900' }}>{statusLabel(order)}</Text></View>
-                <Text style={{ color: color.muted, fontSize: 11.5 }}>{timeAgo(order.created_at)} · #{order.id.slice(0, 6)}</Text>
-              </View>
-              {(() => { const tag = storeTag(order); return tag ? <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 8 }}><View style={{ flexShrink: 1, backgroundColor: tag.bg, borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5 }}><Text numberOfLines={1} style={{ color: tag.fg, fontSize: 12, fontWeight: '900' }}>{tag.text}</Text></View>{storePhones[storeOrders[order.id]?.storeId ?? ''] ? <Pressable onPress={() => callStore(order)} accessibilityRole="button" accessibilityLabel="اتصل بالمحل" hitSlop={6} style={{ minHeight: 30, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.primary, fontSize: 12, fontWeight: '900' }}>اتصل بالمحل</Text></Pressable> : null}</View> : null; })()}
-              {delayLabel ? <View style={{ alignSelf: 'flex-end', backgroundColor: '#451E21', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 5 }}><Text style={{ color: '#FF8A8A', fontSize: 11.5, fontWeight: '900' }}>{delayLabel}</Text></View> : null}
-              <View style={{ direction: 'rtl', flexDirection: 'row', gap: 11, alignItems: 'flex-start' }}>
-                <AdminOrderThumb orderId={order.id} bucket={adminStatusGroup(order.status) === 'done' ? 'delivery-proofs' : 'order-images'} proofPath={order.delivery_proof_path} />
-                <Text numberOfLines={3} style={{ flex: 1, color: color.text, fontSize: 15, fontWeight: '800', lineHeight: 23, textAlign: 'right', writingDirection: 'rtl' }}>{splitPickup(order.request_text).body}</Text>
-              </View>
-              <View style={{ gap: 6 }}>
-                <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 8 }}><View style={{ width: 10, height: 10, borderRadius: 5, borderWidth: 2, borderColor: color.primary }} /><Text numberOfLines={1} style={{ flex: 1, color: color.text, fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{storeOrders[order.id] ? `من ${storeNames[storeOrders[order.id].storeId] ?? 'المحل'}${storeAreas[storeOrders[order.id].storeId] ? ' · ' + storeAreas[storeOrders[order.id].storeId] : ''}` : 'من أقرب محل للسائق'}</Text></View>
-                <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 8 }}><View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: color.primary }} /><Text numberOfLines={1} style={{ flex: 1, color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>إلى {order.address_id && addresses[order.address_id] ? `${addresses[order.address_id].neighborhood}، ${addresses[order.address_id].city}` : '—'}</Text></View>
-              </View>
-              {order.status !== 'cancelled' ? <View style={{ direction: 'rtl', flexDirection: 'row', gap: 4 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{adminStages.map((stage, step) => { const doneSteps = adminDoneSteps[order.status] ?? 0; return <View key={stage} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: step < doneSteps ? color.accent : step === doneSteps ? color.primary : color.raised }} />; })}</View> : null}
-              <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, flex: 1, textAlign: 'right', writingDirection: 'rtl' }}>👤 {customerLabel(order)}</Text>
-                <Text style={{ color: color.primary, fontSize: 13, fontWeight: '900', textAlign: 'left', writingDirection: 'ltr' }}>{order.delivery_quote_set_at ? numberFormatter.format(order.delivery_fee_minor) + ' ل.س' : 'بلا أجرة'}</Text>
-              </View>
-              {order.driver_id ? <Text numberOfLines={1} style={{ color: adminStatusGroup(order.status) === 'done' ? color.accent : color.muted, fontSize: 12.5, fontWeight: adminStatusGroup(order.status) === 'done' ? '800' : '400', textAlign: 'right', writingDirection: 'rtl' }}>{adminStatusGroup(order.status) === 'done' ? `✅ سلّمه ${nameOf(order.driver_id)}${order.delivered_at ? ' · ' + timeAgo(order.delivered_at) : ''}${(cashCollected[order.id] ?? null) !== null ? ' · استلم ' + numberFormatter.format(cashCollected[order.id] as number) : ''}` : `🛵 ${nameOf(order.driver_id)}${driverPhones[order.driver_id] ? ' · ' + ltrPhone(driverPhones[order.driver_id]) : ''}`}</Text> : null}
-              {hasReport ? <View style={{ backgroundColor: 'rgba(240,204,131,0.12)', borderRadius: 12, paddingHorizontal: 11, paddingVertical: 8 }}><Text style={{ color: '#F0CC83', fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>⚠️ بلاغ مفتوح على هالطلب</Text></View> : null}
-              {declinedNames.length ? <View style={{ backgroundColor: 'rgba(255,138,138,0.12)', borderRadius: 12, paddingHorizontal: 11, paddingVertical: 8 }}><Text style={{ color: '#FF8A8A', fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>⚠️ اعتذر {declinedNames.length} ({declinedNames.join('، ')})</Text></View> : null}
-              {silent ? <View style={{ backgroundColor: 'rgba(240,204,131,0.12)', borderRadius: 12, paddingHorizontal: 11, paddingVertical: 8 }}><Text style={{ color: '#F0CC83', fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>⏰ ما حدا من السائقين رد من {Math.floor((clock - Date.parse(order.delivery_quote_set_at ?? order.created_at)) / 60000)} دقيقة. أعد الإرسال للكل أو أسنده لسائق.</Text></View> : null}
-              {order.status === 'searching' && pendingOffers.length ? <View style={{ backgroundColor: 'rgba(240,204,131,0.12)', borderRadius: 12, paddingHorizontal: 11, paddingVertical: 8 }}><Text style={{ color: '#F0CC83', fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{pendingOffers.length === 1 ? `⏳ ${nameOf(pendingOffers[0].driver_id)} · باقي ${minutesLeft(pendingOffers[0].expires_at)} د للرد` : `⏳ بانتظار رد ${pendingOffers.length} سائقين`}</Text></View> : null}
-              {['delivered', 'settled'].includes(order.status) ? <ReceiptButton admin compact data={{ storeName: storeOrders[order.id] ? storeNames[storeOrders[order.id].storeId] : undefined, id: order.id, createdAt: order.created_at, deliveredAt: order.delivered_at, deliveryProofPath: order.delivery_proof_path, request: order.request_text, address: order.address_id ? addresses[order.address_id] ?? null : null, purchase: order.purchase_amount_minor, fee: order.delivery_fee_minor, loyaltyDiscount: order.loyalty_discount_minor, collected: cashCollected[order.id] ?? null, note: deliveryNotes[order.id] ?? null, driverName: nameOf(order.driver_id), customerName: customerLabel(order) }} /> : null}
-              {needs ? <View style={{ minHeight: 42, borderRadius: 14, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.background, fontSize: 14, fontWeight: '900' }}>{order.status === 'searching' ? 'إعادة الإرسال أو إسناد سائق ←' : order.delivery_quote_set_at ? 'إرسال الطلب للسائقين ←' : 'تحديد الأجرة وإرسال ←'}</Text></View> : null}
-            </Pressable>;
-          })}
-          {finishedList.length ? <>
-            {(() => { const shown = finishedList.slice(0, finishedShown); const groups: { label: string; items: AdminMobileOrder[] }[] = []; for (const order of shown) { const label = dayLabel(order.status === 'cancelled' ? order.created_at : order.delivered_at ?? order.created_at); const last = groups[groups.length - 1]; if (last && last.label === label) last.items.push(order); else groups.push({ label, items: [order] }); } return groups.map((group) => <View key={`${group.label}-${group.items[0].id}`} style={{ gap: 6 }}>
-              <Text style={{ color: color.muted, fontSize: 13, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl', paddingHorizontal: 2 }}>{group.label}</Text>
-              <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, overflow: 'hidden' }}>{group.items.map((order, index) => renderFinished(order, index))}</View>
-            </View>); })()}
-            {finishedList.length > finishedShown ? <Pressable onPress={() => setFinishedShown((value) => value + 25)} accessibilityRole="button" style={{ minHeight: 46, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 14, fontWeight: '800' }}>عرض المزيد ({finishedList.length - finishedShown})</Text></Pressable> : null}
-          </> : null}
-          {activeList.length > visible && <Pressable onPress={() => setVisible((value) => value + 25)} accessibilityRole="button" style={[pill(false), { alignSelf: 'center', justifyContent: 'center' }]}><Text style={{ color: color.primary, fontSize: 13, fontWeight: '800' }}>عرض المزيد ({activeList.length - visible})</Text></Pressable>}
-        </> : <View style={{ alignItems: 'center', padding: 34, gap: 8 }}><Text style={{ color: color.text, fontSize: 17, fontWeight: '900' }}>ما في طلبات هون</Text><Text style={{ color: color.muted, fontSize: 13.5, textAlign: 'center' }}>{search ? 'ما لقينا نتيجة لبحثك.' : 'لما تنضاف طلبات بهالتصنيف بتظهر هون.'}</Text></View>}
+      {openFilter === 'source' ? <FilterSheet title="المصدر" value={filterSource} options={[{ key: 'all', label: 'كل الطلبات', sub: String(orders.length) }, { key: 'normal', label: 'طلبات عادية', sub: String(sourceChips.normal) }, { key: 'stores', label: 'كل المحلات', sub: String(orders.length - sourceChips.normal) }, ...sourceChips.stores.map(([id, n]) => ({ key: id, label: storeNames[id] ?? 'محل', sub: String(n) }))]} onSelect={(key) => { setFilterSource(key); setVisible(25); setFinishedShown(12); }} onClose={() => setOpenFilter(null)} /> : null}
     </KeyboardScroll>
   </SafeAreaView>;
 }
+
+// Short status words in the admin's terms (who is doing what), for the one-line order rows.
+const adminShortStatus: Record<string, string> = { requested: 'بدها أجرة', quoted: 'مسعّر · بلا سائق', searching: 'عم ندوّر سائق', accepted: 'قبلها السائق', assigned: 'قبلها السائق', shopping: 'عم يشتري', awaiting_approval: 'بانتظار موافقة الزبون', purchased: 'اشترى', delivering: 'بالطريق للزبون', disputed: 'فيه بلاغ', delivered: 'تسلّم', settled: 'تسوّى', cancelled: 'ملغي' };
 
 /** The fixed message customers see while the offer is off (the DB column is kept for compatibility). */
 const OFFER_COMING_SOON = 'ترقبوا عروضاً جديدة قريباً.';
