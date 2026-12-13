@@ -177,7 +177,6 @@ function StoresList({ stores, loading, failed, online, theme, onOpenStore, onRef
         </View>
         <Sym ios="chevron.down" android="expand_more" size={19} color={theme === 'dark' ? LIME : p.accent} />
       </Pressable>
-      <Text style={{ color: p.muted, fontSize: 11.5, textAlign: 'right', marginTop: 2 }}>اضغط لاختيار نوع المتجر</Text>
     </> : <View style={{ height: 8 }} />}
     {!stores ? (loading ? <View style={{ gap: 12 }}>{[0, 1].map((i) => <View key={i} style={{ height: 190, borderRadius: 22, backgroundColor: p.raised, opacity: 0.6 }} />)}</View>
       : <View style={{ padding: 20, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border, alignItems: 'center', gap: 10 }}>
@@ -185,7 +184,7 @@ function StoresList({ stores, loading, failed, online, theme, onOpenStore, onRef
           <Pressable onPress={onRefresh} accessibilityRole="button" style={{ height: 42, paddingHorizontal: 18, borderRadius: 13, backgroundColor: LIME, justifyContent: 'center' }}><Text style={{ color: INK, fontSize: 14, fontWeight: '900' }}>إعادة المحاولة</Text></Pressable></View>)
       : <>
         {failed ? <Text style={{ color: p.muted, fontSize: 11.5, marginBottom: 4 }}>ما قدرنا نحدّث المتاجر هلأ. عم نعرض آخر نسخة.</Text> : null}
-        <Text style={{ color: p.muted, fontSize: 12, fontWeight: '700', marginTop: 4 }}>{list.length} {list.length === 1 ? 'محل' : 'محلات'}</Text>
+        <Text style={{ color: p.muted, fontSize: 12, fontWeight: '700', marginTop: 10 }}>{list.length} {list.length === 1 ? 'محل' : 'محلات'}</Text>
         {list.length === 0 ? <View style={{ padding: 20, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border }}><Text style={{ color: p.muted, fontSize: 13.5, lineHeight: 22, textAlign: 'center' }}>{stores.length ? 'ما لقينا محل بهالاسم. جرّب كلمة تانية، أو اطلب من أي مكان من الرئيسية.' : 'المتاجر قريباً. ترقبوا محلات شريكة بعروضها.'}</Text></View>
           : list.map((store) => <StoreCard key={store.id} store={store} p={p} theme={theme} now={now} onPress={() => onOpenStore(store.id)} />)}
         <Pressable onPress={onAnywhere} accessibilityRole="button" style={{ marginTop: 14, padding: 14, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
