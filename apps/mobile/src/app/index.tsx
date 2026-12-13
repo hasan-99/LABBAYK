@@ -1,5 +1,5 @@
 import { Children, Component, Fragment, createContext, isValidElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { confirmDialog } from '@/components/ConfirmDialog';
+import { confirmDialog, setConfirmTheme } from '@/components/ConfirmDialog';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import type { Metadata } from 'expo-router/server';
 import { AccessibilityInfo, ActivityIndicator, Animated, AppState, BackHandler, Easing, KeyboardAvoidingView, Linking, Modal, Platform, RefreshControl, ScrollView, Share, StyleSheet, Switch, TextInput, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from 'react-native';
@@ -228,6 +228,8 @@ function KeyboardScroll({ children, onScroll, ...props }: ScrollViewProps & { re
 }
 
 const confirmAction = (title: string, message: string, confirmLabel: string) => confirmDialog(title, message, confirmLabel, { danger: true });
+/** For confirmations that are not destructive (a payment, approving a driver, confirming a delivery): lime, not red. */
+const confirmPositive = (title: string, message: string, confirmLabel: string) => confirmDialog(title, message, confirmLabel);
 
 // One shared pulse for every skeleton block: a loading screen has 20–40 blocks, and one animation
 // per block kept the UI thread busy on cheap phones exactly while data was arriving.
@@ -1961,26 +1963,30 @@ function FilterSheet({ title, options, value, onSelect, onClose }: { title: stri
   </Modal>;
 }
 
-function CancelReasonSheet({ target, busy, warning, onClose, onConfirm }: { target: { id: string; label: string } | null; busy: boolean; warning?: string; onClose: () => void; onConfirm: (reason: string) => void }) {
+function CancelReasonSheet({ target, busy, warning, quickReasons, onClose, onConfirm }: { target: { id: string; label: string } | null; busy: boolean; warning?: string; quickReasons?: string[]; onClose: () => void; onConfirm: (reason: string) => void }) {
+  const { colors: color } = useMobileTheme();
+  const light = color.primary === '#343A32';
   const [reason, setReason] = useState('');
   const [focused, setFocused] = useState(false);
   const targetId = target?.id;
   useEffect(() => { if (targetId) setReason(''); }, [targetId]);
   const ready = reason.trim().length >= 5;
+  const danger = light ? '#B42318' : '#FF8A8A';
   return <Modal visible={!!target} transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => { if (!busy) onClose(); }}>
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
       <Pressable style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.6)' }} onPress={() => { if (!busy) onClose(); }} accessibilityLabel="إغلاق">
-        <Pressable onPress={() => {}} style={{ backgroundColor: '#18241F', borderTopLeftRadius: 30, borderTopRightRadius: 30, borderWidth: 1, borderColor: '#2B3C34', paddingHorizontal: 18, paddingTop: 12, paddingBottom: 26, maxHeight: '90%' }}>
+        <Pressable onPress={() => {}} style={{ backgroundColor: color.surface, borderTopLeftRadius: 30, borderTopRightRadius: 30, borderWidth: 1, borderColor: color.border, paddingHorizontal: 18, paddingTop: 12, paddingBottom: 26, maxHeight: '90%' }}>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 10, paddingBottom: 8 }}>
-          <View style={{ width: 44, height: 5, borderRadius: 3, backgroundColor: '#3A4B43', alignSelf: 'center', marginBottom: 6 }} />
-          <Text style={{ color: '#FFFFFF', fontSize: 23, fontWeight: '900', textAlign: 'right' }}>إلغاء الطلب</Text>
-          <Text numberOfLines={1} style={{ color: '#9DB3A8', fontSize: 14, textAlign: 'right' }}>{target?.label}</Text>
-          <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '900', textAlign: 'right', marginTop: 4 }}>اكتب سبب الإلغاء <Text style={{ color: '#FF8A8A' }}>*</Text></Text>
-          <TextInput value={reason} onChangeText={setReason} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} multiline editable={!busy} maxLength={300} placeholder="اكتب السبب هون…" placeholderTextColor="#6B7C73" style={{ minHeight: 96, borderRadius: 16, borderWidth: 1, borderColor: ready || focused ? '#B7FF30' : '#3A4B43', backgroundColor: '#0E1613', color: '#FFFFFF', paddingHorizontal: 12, paddingTop: 12, paddingBottom: 12, textAlign: 'right', textAlignVertical: 'top', fontSize: 15 }} accessibilityLabel="سبب الإلغاء" />
-          <Text style={{ color: '#6B7C73', fontSize: 12, textAlign: 'right' }}>{ready ? ' ' : 'السبب إجباري (5 أحرف على الأقل)'}</Text>
-          {warning ? <View style={{ backgroundColor: '#2A2216', borderColor: '#5A4620', borderWidth: 1, borderRadius: 14, padding: 10 }}><Text style={{ color: '#F5C062', fontSize: 13, textAlign: 'right', lineHeight: 20 }}>{warning}</Text></View> : null}
-          <Pressable disabled={!ready || busy} onPress={() => onConfirm(reason.trim())} accessibilityRole="button" style={{ minHeight: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: ready ? '#E5484D' : '#2A3430', marginTop: 4 }}><Text style={{ color: ready ? '#FFFFFF' : '#6B7C73', fontSize: 18, fontWeight: '900' }}>{busy ? 'لحظة…' : 'تأكيد الإلغاء'}</Text></Pressable>
-          <Pressable disabled={busy} onPress={onClose} accessibilityRole="button" style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#B7FF30', fontSize: 16, fontWeight: '900' }}>رجوع، لا تلغي</Text></Pressable>
+          <View style={{ width: 44, height: 5, borderRadius: 3, backgroundColor: color.border, alignSelf: 'center', marginBottom: 6 }} />
+          <Text style={{ color: quickReasons ? danger : color.text, fontSize: 23, fontWeight: '900', textAlign: 'right' }}>إلغاء الطلب</Text>
+          <Text numberOfLines={1} style={{ color: color.muted, fontSize: 14, textAlign: 'right' }}>{target?.label}</Text>
+          <Text style={{ color: color.text, fontSize: 14, fontWeight: '900', textAlign: 'right', marginTop: 4 }}>{quickReasons ? 'ليش عم تلغيه؟ (بيوصل للزبون)' : 'اكتب سبب الإلغاء'} <Text style={{ color: danger }}>*</Text></Text>
+          {quickReasons ? <View style={{ direction: 'rtl', flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{quickReasons.map((item) => { const on = reason.trim() === item; return <Pressable key={item} disabled={busy} onPress={() => setReason(item)} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ minHeight: 36, paddingHorizontal: 12, borderRadius: 18, borderWidth: 1, borderColor: on ? color.primary : color.border, backgroundColor: on ? color.primary : color.raised, justifyContent: 'center' }}><Text style={{ color: on ? color.background : color.text, fontSize: 13, fontWeight: '800' }}>{item}</Text></Pressable>; })}</View> : null}
+          <TextInput value={reason} onChangeText={setReason} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} multiline editable={!busy} maxLength={300} placeholder={quickReasons ? 'اكتب السبب هون… (5 أحرف عالأقل)' : 'اكتب السبب هون…'} placeholderTextColor={color.muted} style={{ minHeight: 96, borderRadius: 16, borderWidth: 1, borderColor: ready || focused ? color.primary : color.border, backgroundColor: color.raised, color: color.text, paddingHorizontal: 12, paddingTop: 12, paddingBottom: 12, textAlign: 'right', textAlignVertical: 'top', fontSize: 15 }} accessibilityLabel="سبب الإلغاء" />
+          <Text style={{ color: color.muted, fontSize: 12, textAlign: 'right' }}>{ready ? ' ' : 'السبب إجباري (5 أحرف على الأقل)'}</Text>
+          {warning ? <View style={{ backgroundColor: light ? '#FFF3D6' : '#2A2216', borderColor: light ? '#E9C77A' : '#5A4620', borderWidth: 1, borderRadius: 14, padding: 10 }}><Text style={{ color: light ? '#7A5200' : '#F5C062', fontSize: 13, textAlign: 'right', lineHeight: 20 }}>{warning}</Text></View> : null}
+          <Pressable disabled={!ready || busy} onPress={() => onConfirm(reason.trim())} accessibilityRole="button" style={{ minHeight: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: ready ? '#E5484D' : color.raised, marginTop: 4 }}><Text style={{ color: ready ? '#FFFFFF' : color.muted, fontSize: 18, fontWeight: '900' }}>{busy ? 'لحظة…' : 'تأكيد الإلغاء'}</Text></Pressable>
+          <Pressable disabled={busy} onPress={onClose} accessibilityRole="button" style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: light ? '#365600' : '#B7FF30', fontSize: 16, fontWeight: '900' }}>رجوع، لا تلغي</Text></Pressable>
           </ScrollView>
         </Pressable>
       </Pressable>
@@ -2540,6 +2546,7 @@ const APPLICANT_VEHICLE: Record<string, string> = { none: 'ما عنده وسي�
 // One applicant's details, opened from «طلبات الانضمام». Loaded on open only (the list stays light).
 function AdminApplicantSheet({ applicantId, name, avatar, working, online, onReview, onClose }: { applicantId: string; name: string; avatar: ReactNode; working: boolean; online: boolean; onReview: (approved: boolean) => Promise<boolean>; onClose: () => void }) {
   const { colors: color } = useMobileTheme();
+  const adminTone = useAdminTone();
   const insets = useSafeAreaInsets();
   const [details, setDetails] = useState<AdminApplicantDetails | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -2685,7 +2692,7 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
   const statusOf = (row: AdminDriverRow): { label: string; tone: keyof typeof adminTone | 'mute' } => row.review_status === 'suspended' ? { label: 'موقوف مؤقتاً', tone: 'bad' } : row.review_status === 'rejected' ? { label: 'مرفوض', tone: 'mute' } : !row.is_online ? { label: 'غير متصل', tone: 'mute' } : busyDrivers[row.user_id] ? { label: 'عنده طلب', tone: 'warn' } : { label: 'متاح', tone: 'ok' };
   const avatar = (id: string) => <View style={{ width: 40, height: 40, borderRadius: 20, overflow: 'hidden', borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}>{avatarUrls[id] ? <Image source={avatarSource(avatarUrls[id], avatarPaths[id] ?? null)} cachePolicy="memory-disk" style={{ width: '100%', height: '100%' }} contentFit="cover" accessibilityLabel={`صورة ${nameOf(id)}`} /> : <Text style={{ color: color.primary, fontSize: 16, fontWeight: '900' }}>{nameOf(id).slice(0, 1)}</Text>}</View>;
   const approveInline = async (id: string) => {
-    if (!(await confirmAction('اعتماد السائق؟', `${nameOf(id)} رح يصير سائق ويقدر يستقبل طلبات.`, 'اعتماد'))) return;
+    if (!(await confirmPositive('اعتماد السائق؟', `${nameOf(id)} رح يصير سائق ويقدر يستقبل طلبات.`, 'اعتماد'))) return;
     await review(id, true);
   };
   const smallButton = (label: string, onPress: () => void, primary: boolean, disabled: boolean) => <Pressable disabled={disabled} onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={4} style={({ pressed }) => ({ minHeight: 36, paddingHorizontal: 12, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: primary ? color.primary : color.surface, borderWidth: primary ? 0 : 1, borderColor: primary ? color.primary : color.border, opacity: disabled ? 0.55 : pressed ? 0.75 : 1 })}><Text style={{ color: primary ? color.background : tone.bad.fg, fontSize: 13, fontWeight: '900' }}>{label.split('،')[0]}</Text></Pressable>;
@@ -2778,7 +2785,7 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
     if (!supabase || !topUp) return;
     const value = Number(amount);
     if (!Number.isSafeInteger(value) || value < 1 || reason.trim().length < 5) { setMessage('أدخل مبلغاً صحيحاً وسبباً من 5 أحرف على الأقل.'); return; }
-    if (!(await confirmAction('تأكيد الدفعة؟', 'أكدت استلام دفعة العمولة نقداً من السائق؟ رح تتسجل لتخفيض المبلغ المستحق عليه.', 'تأكيد'))) return;
+    if (!(await confirmPositive('تأكيد الدفعة؟', 'أكدت استلام دفعة العمولة نقداً من السائق؟ رح تتسجل لتخفيض المبلغ المستحق عليه.', 'تأكيد'))) return;
     const fingerprint = `${topUp.id}|${value}|${reason.trim()}`;
     if (keys.current['topup-fp'] !== fingerprint) { keys.current['topup-fp'] = fingerprint; keys.current['topup'] = newRequestKey(); }
     setWorking('topup');
@@ -2958,6 +2965,7 @@ type AdminReportsData = { reports: AdminReport[]; orderMap: Record<string, Admin
 // Resolved reports, for looking back. Open ones wait in the orders tab under «بدها قرارك».
 function AdminReportsPage({ userId, onBack }: { userId: string; onBack: () => void }) {
   const { colors: color } = useMobileTheme();
+  const adminTone = useAdminTone();
   const online = useInternetAvailable();
   const [, setMessage] = useToastMessage();
   const memoryKey = cacheKey(userId, 'admin-reports');
@@ -3088,7 +3096,7 @@ function AdminLoyaltyPage({ onBack }: { onBack: () => void }) {
   const save = async () => {
     if (!supabase || !saved || !ready) return;
     const turningOff = saved.enabled && !enabled;
-    const ok = await confirmAction(enabled ? (saved.enabled ? 'حفظ التغييرات؟' : 'تفعيل العرض؟') : 'إيقاف العرض؟', enabled ? 'الزبائن بيقدروا يكسبوا نقاط ويستخدموها.' : 'ما بتنحسب نقاط جديدة وما بيقدر الزبائن يستخدموا نقاطهم. الطلبات الجارية ما بتتأثر.', turningOff ? 'إيقاف' : 'تأكيد');
+    const ok = await (enabled ? confirmPositive : confirmAction)(enabled ? (saved.enabled ? 'حفظ التغييرات؟' : 'تفعيل العرض؟') : 'إيقاف العرض؟', enabled ? 'الزبائن بيقدروا يكسبوا نقاط ويستخدموها.' : 'ما بتنحسب نقاط جديدة وما بيقدر الزبائن يستخدموا نقاطهم. الطلبات الجارية ما بتتأثر.', turningOff ? 'إيقاف' : 'تأكيد');
     if (!ok) return;
     setSaving(true);
     const { error } = await supabase.rpc('set_loyalty_offer', { p_enabled: enabled, p_coming_soon_text: OFFER_COMING_SOON, p_reason: reason.trim() });
@@ -3139,6 +3147,7 @@ function AdminGroup({ title, end, children }: { title?: string; end?: ReactNode;
 /** «حسابي والإعدادات»: opened from the «م» circle on every tab. */
 function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnread, onOpen, onBack }: { email: string; theme: 'dark' | 'light'; onToggleTheme: () => void; onSignOut: () => void; feedbackUnread: number; onOpen: (page: AdminPage) => void; onBack: () => void }) {
   const { colors: color } = useMobileTheme();
+  const adminTone = useAdminTone();
   const [loyalty, setLoyalty] = useState<boolean | null>(null);
   useEffect(() => {
     if (!supabase) return;
@@ -3265,6 +3274,7 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
 function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFocusHandled }: { userId: string; active: boolean; onBadge: AdminBadgeSetter; onDetail: (open: boolean) => void; focusOrderId: string | null; onFocusHandled: () => void }) {
   const insets = useSafeAreaInsets();
   const { colors: color, styles: style } = useMobileTheme();
+  const adminTone = useAdminTone();
   const online = useInternetAvailable();
   const [, setMessage] = useToastMessage();
   const [orders, setOrders] = useState<AdminMobileOrder[]>([]);
@@ -3594,7 +3604,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     const amount = Number(deliveryCashAmount.replace(/[,٬\s]/g, ''));
     if (!Number.isSafeInteger(amount) || amount < 0 || amount > 100000000) { setMessage('أدخل المبلغ الذي استلمه السائق من العميل بشكل صحيح.'); return; }
     if (deliveryVerificationNote.trim().length < 5) { setMessage('اكتب كيف تأكدت من استلام العميل للطلب.'); return; }
-    if (!(await confirmAction('تأكيد تسليم الطلب؟', `سيُسجّل الطلب كمسدّد وتُحتسب عمولة الشركة على السائق. تأكدت من العميل أن الطلب وصل، وأن المبلغ المستلم هو ${numberFormatter.format(amount)} ل.س؟`, 'تأكيد التسليم والتسوية'))) return;
+    if (!(await confirmPositive('تأكيد تسليم الطلب؟', `سيُسجّل الطلب كمسدّد وتُحتسب عمولة الشركة على السائق. تأكدت من العميل أن الطلب وصل، وأن المبلغ المستلم هو ${numberFormatter.format(amount)} ل.س؟`, 'تأكيد التسليم والتسوية'))) return;
     setResolving(true);
     const { error } = await supabase.rpc('admin_confirm_disputed_order_delivery', {
       p_dispute_id: dispute.id,
@@ -3762,7 +3772,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
               {otherRow('إلغاء الطلب', 'لازم تكتب السبب، وبيوصل للزبون', alertTone.bad.fg, { ios: 'exclamationmark.triangle.fill', android: 'warning', web: 'warning' }, () => setCancelOpen(true), cancelling || !online, !canReview)}
             </View>
           </> : null}
-          <CancelReasonSheet target={cancelOpen ? { id: sheet.id, label: `طلب #${sheet.id.slice(0, 6)} · ${sheet.request_text}` } : null} busy={cancelling} warning={sheet.purchase_amount_minor !== null || ['purchased', 'delivering', 'disputed'].includes(sheet.status) ? 'بعد الشراء، يُحفظ سبب الإلغاء وتبقى المشتريات وأجرة السائق للمراجعة اليدوية، ولا تُسجل كتسليم.' : undefined} onClose={() => setCancelOpen(false)} onConfirm={(reason) => void cancelOrder(reason)} />
+          <CancelReasonSheet quickReasons={['الزبون طلب الإلغاء', 'ما في سائق', 'المحل سكّر']} target={cancelOpen ? { id: sheet.id, label: `#${sheet.id.slice(0, 6)} · ${sheet.request_text}` } : null} busy={cancelling} warning={sheet.purchase_amount_minor !== null || ['purchased', 'delivering', 'disputed'].includes(sheet.status) ? 'السائق اشترى. المبالغ بتضل للمراجعة اليدوية وما بتنسجل كتسليم.' : undefined} onClose={() => setCancelOpen(false)} onConfirm={(reason) => void cancelOrder(reason)} />
           <Modal visible={deliveryConfirmOpen && !!sheet && !!dispute} transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => { if (!resolving) setDeliveryConfirmOpen(false); }}>
             <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end' }} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
               <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' }} onPress={() => { if (!resolving) setDeliveryConfirmOpen(false); }} accessibilityRole="button" accessibilityLabel="إغلاق" />
@@ -3785,27 +3795,27 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
           <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' }} onPress={() => setPricingOpen(false)} accessibilityRole="button" accessibilityLabel="إغلاق" />
           <View style={{ backgroundColor: color.surface, borderTopLeftRadius: 26, borderTopRightRadius: 26, borderTopWidth: 1, borderColor: color.border, maxHeight: '88%' }}>
           <View style={{ alignSelf: 'center', width: 42, height: 4, borderRadius: 2, backgroundColor: color.border, marginTop: 10 }} />
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 6 }}><Text style={{ color: color.text, fontSize: 19, fontWeight: '900' }}>تسعير وإرسال</Text><Pressable onPress={() => setPricingOpen(false)} accessibilityRole="button" accessibilityLabel="إغلاق" style={{ width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 18 }}>✕</Text></Pressable></View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 6 }}><View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 19, fontWeight: '900' }}>سعّر وأرسل</Text><Text numberOfLines={1} style={{ color: color.muted, fontSize: 13 }}>طلب #{sheet.id.slice(0, 6)} · {customerTitle(sheet)}{addressLine ? ` · ${addressLine.split(' · ')[0]}` : ''}</Text></View><Pressable onPress={() => setPricingOpen(false)} accessibilityRole="button" accessibilityLabel="إغلاق" style={{ width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 18 }}>✕</Text></Pressable></View>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 10 }}>
             <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'left' }}>أجرة التوصيل</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, borderRadius: 13, paddingHorizontal: 8 }}>
-              <Pressable onPress={() => setFee(String(Math.max(0, (Number(fee) || 0) - 1000)))} accessibilityRole="button" accessibilityLabel="نقّص ألف" style={{ width: 44, height: 44, borderRadius: 12, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 22, fontWeight: '900' }}>−</Text></Pressable>
-              <TextInput value={fee} onChangeText={(value) => setFee(value.replace(/\D/g, '').slice(0, 9))} keyboardType="number-pad" placeholder="مثال: 15000" placeholderTextColor={color.muted} style={{ flex: 1, minHeight: 50, color: color.primary, fontSize: 20, fontWeight: '900', textAlign: 'left' }} accessibilityLabel="أجرة التوصيل" />
-              <Text style={{ color: color.muted, fontSize: 13, fontWeight: '700' }}>ل.س</Text>
               <Pressable onPress={() => setFee(String(Math.min(100000000, (Number(fee) || 0) + 1000)))} accessibilityRole="button" accessibilityLabel="زِد ألف" style={{ width: 44, height: 44, borderRadius: 12, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 22, fontWeight: '900' }}>+</Text></Pressable>
+              <TextInput value={fee} onChangeText={(value) => setFee(value.replace(/\D/g, '').slice(0, 9))} keyboardType="number-pad" placeholder="مثال: 15000" placeholderTextColor={color.muted} style={{ flex: 1, minWidth: 0, width: '100%', minHeight: 50, color: color.primary, fontSize: 20, fontWeight: '900', textAlign: 'left' }} accessibilityLabel="أجرة التوصيل" />
+              <Text style={{ color: color.muted, fontSize: 13, fontWeight: '700' }}>ل.س</Text>
+              <Pressable onPress={() => setFee(String(Math.max(0, (Number(fee) || 0) - 1000)))} accessibilityRole="button" accessibilityLabel="نقّص ألف" style={{ width: 44, height: 44, borderRadius: 12, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 22, fontWeight: '900' }}>−</Text></Pressable>
             </View>
             <View style={{ flexDirection: 'row', gap: 6 }}>{[10000, 15000, 20000, 25000].map((amount) => <Pressable key={amount} onPress={() => setFee(String(amount))} accessibilityRole="button" style={{ flex: 1, minHeight: 38, borderRadius: 10, borderWidth: 1, borderColor: fee === String(amount) ? color.primary : color.border, backgroundColor: fee === String(amount) ? color.raised : color.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: fee === String(amount) ? color.primary : color.muted, fontSize: 12.5, fontWeight: '800' }}>{numberFormatter.format(amount)}</Text></Pressable>)}</View>
             <View style={{ height: 1, backgroundColor: color.border, marginVertical: 2 }} />
-            <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'left' }}>إرسال إلى</Text>
+            <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'left' }}>لمين نبعتو؟</Text>
             <View style={{ flexDirection: 'row', gap: 7 }}>
-              <Pressable onPress={() => setMode('all')} accessibilityRole="radio" accessibilityState={{ selected: mode === 'all' }} style={segment(mode === 'all')}><Text style={{ color: mode === 'all' ? color.background : color.text, fontSize: 13.5, fontWeight: '800' }}>كل المتاحين ({drivers.length})</Text></Pressable>
+              <Pressable onPress={() => setMode('all')} accessibilityRole="radio" accessibilityState={{ selected: mode === 'all' }} style={segment(mode === 'all')}><Text style={{ color: mode === 'all' ? color.background : color.text, fontSize: 13.5, fontWeight: '800' }}>كل المتاحين · {drivers.length}</Text></Pressable>
               <Pressable onPress={() => setMode('driver')} accessibilityRole="radio" accessibilityState={{ selected: mode === 'driver' }} style={segment(mode === 'driver')}><Text style={{ color: mode === 'driver' ? color.background : color.text, fontSize: 13.5, fontWeight: '800' }}>سائق محدد</Text></Pressable>
             </View>
-            {mode === 'driver' && (drivers.length ? <View style={{ gap: 6 }}>{drivers.map((driver) => { const on = driverId === driver.user_id; return <Pressable key={driver.user_id} onPress={() => setDriverId(driver.user_id)} accessibilityRole="radio" accessibilityState={{ selected: on }} style={{ flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 46, paddingHorizontal: 11, borderRadius: 12, borderWidth: 1, borderColor: on ? color.primary : color.border, backgroundColor: on ? color.raised : color.surface }}><Text style={{ fontSize: 15 }}>{on ? '✅' : '🛵'}</Text><Text style={{ flex: 1, color: color.text, fontSize: 13.5, fontWeight: '800', textAlign: 'left' }}>{nameOf(driver.user_id)}</Text><Text style={{ color: color.muted, fontSize: 12 }}>{driver.vehicle_description || 'بدون وصف'}</Text></Pressable>; })}</View> : <Text style={{ color: '#F0CC83', fontSize: 13, textAlign: 'left' }}>ما في سائق متاح حالياً. فيك ترسل للجميع لما يتوفر سائق.</Text>)}
-          <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'left' }}>{(() => { const tier = sheet?.loyalty_discount_tier_points ?? 0; const pct = tier === 5 ? 40 : tier === 4 ? 30 : tier === 3 ? 20 : 0; const f = Number(fee) || 0; const disc = pct > 0 ? Math.min(f, Math.floor(f * pct / 100 + 0.5)) : 0; return pct > 0 ? `الزبون استخدم نقاطه: خصم ${pct}% من الأجرة${f > 0 ? ` = ${numberFormatter.format(disc)} ل.س، فبيدفع من الأجرة ${numberFormatter.format(f - disc)} ل.س` : ''}. عمولة لَبّيك بتنحسب على الأجرة كاملة.` : `الزبون بيدفع ثمن المشتريات + أجرة التوصيل${f > 0 ? ` (${numberFormatter.format(f)} ل.س)` : ''}.`; })()}</Text>
+            {mode === 'driver' && (drivers.length ? <View style={{ gap: 6 }}>{drivers.map((driver) => { const on = driverId === driver.user_id; return <Pressable key={driver.user_id} onPress={() => setDriverId(driver.user_id)} accessibilityRole="radio" accessibilityState={{ selected: on }} style={{ flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 46, paddingHorizontal: 11, borderRadius: 12, borderWidth: 1, borderColor: on ? color.primary : color.border, backgroundColor: on ? color.raised : color.surface }}><View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: on ? color.primary : color.border, alignItems: 'center', justifyContent: 'center' }}>{on ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: color.primary }} /> : null}</View><View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 14, fontWeight: '900' }}>{nameOf(driver.user_id)}</Text><Text style={{ color: color.muted, fontSize: 12 }}>{driver.vehicle_description || 'بدون وصف'} · متصل</Text></View></Pressable>; })}</View> : <Text style={{ color: '#F0CC83', fontSize: 13, textAlign: 'left' }}>ما في سائق متاح حالياً. فيك ترسل للجميع لما يتوفر سائق.</Text>)}
+          <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'left' }}>{(() => { const tier = sheet?.loyalty_discount_tier_points ?? 0; const pct = tier === 5 ? 40 : tier === 4 ? 30 : tier === 3 ? 20 : 0; const f = Number(fee) || 0; const disc = pct > 0 ? Math.min(f, Math.floor(f * pct / 100 + 0.5)) : 0; const who = mode === 'driver' ? (chosenDriver ? `بيوصل العرض لـ${nameOf(chosenDriver.user_id)} بس، وعنده 10 دقايق يرد.` : 'اختار السائق اللي بدك تبعتلو.') : 'بيوصل العرض لكل السائقين المتاحين، وأول واحد بيقبل بياخدو.'; return (pct > 0 ? `الزبون استخدم نقاطه: خصم ${pct}% من الأجرة${f > 0 ? ` = ${numberFormatter.format(disc)} ل.س، فبيدفع من الأجرة ${numberFormatter.format(f - disc)} ل.س` : ''}. عمولة لَبّيك بتنحسب على الأجرة كاملة.` : `الزبون بيدفع ثمن المشتريات + ${f > 0 ? `${numberFormatter.format(f)} ل.س ` : ''}أجرة توصيل.`) + '\n' + who; })()}</Text>
           </ScrollView>
           <View style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 18 + insets.bottom, borderTopWidth: 1, borderTopColor: color.border }}>
-            <Pressable disabled={busy || !online} onPress={() => void priceAndRoute()} accessibilityRole="button" style={{ minHeight: 54, borderRadius: 17, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', opacity: busy || !online ? 0.55 : 1 }}><Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>{busy ? 'عم نحفظ ونرسل…' : mode === 'driver' ? (chosenDriver ? `تحديد الأجرة وإسناد ${nameOf(chosenDriver.user_id)}` : 'تحديد الأجرة وإسناد السائق') : 'تحديد الأجرة وإرسال للجميع'}</Text></Pressable>
+            <Pressable disabled={busy || !online} onPress={() => void priceAndRoute()} accessibilityRole="button" style={{ minHeight: 54, borderRadius: 17, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', opacity: busy || !online ? 0.55 : 1 }}><Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>{busy ? 'عم نحفظ ونرسل…' : mode === 'driver' ? (chosenDriver ? `سعّر وأسند لـ${nameOf(chosenDriver.user_id)}` : 'سعّر وأسند للسائق') : 'سعّر وأرسل للكل'}</Text></Pressable>
           </View>
           </View>
           </KeyboardAvoidingView>
@@ -5026,7 +5036,7 @@ function EdgeSwipeBack({ enabled, onBack, children }: { enabled: boolean; onBack
   const reset = () => { start.current = null; if (active.current) { active.current = false; Animated.timing(progress, { toValue: 0, duration: 140, useNativeDriver: true }).start(); } };
   const shift = progress.interpolate({ inputRange: [0, 1], outputRange: side === 'left' ? [-46, 10] : [46, -10] });
   return <View
-    style={{ flex: 1 }}
+    style={{ flex: 1, overflow: 'hidden' }}
     onTouchStart={(event) => {
       const touch = event.nativeEvent.touches[0];
       if (!enabled || event.nativeEvent.touches.length !== 1 || !touch) { start.current = null; return; }
@@ -5077,6 +5087,7 @@ export default function HomeScreen() {
   const colors = theme === 'light' ? lightPalette : tokens.color;
   const styles = useMemo(() => stylesForTheme(styleDefinitions as unknown as Record<string, Record<string, unknown>>, theme), [theme]);
   const themeContext = useMemo(() => ({ colors, styles }), [colors, styles]);
+  useEffect(() => { setConfirmTheme(theme); }, [theme]);
   const applyTheme = useCallback((nextTheme: 'dark' | 'light') => {
     setTheme(nextTheme);
     void AsyncStorage.setItem(mobileThemeKey, nextTheme).catch(() => {});

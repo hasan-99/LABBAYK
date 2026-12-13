@@ -169,8 +169,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
   const addBtn = (label: string, onPress: () => void) => <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={4} style={{ width: 42, height: 42, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}><Sym name="add" color={p.text} /></Pressable>;
   const listHeader = onBack ? { headerActionLeft: true, headerAction: backBtn(onBack) } : { headerAction: addBtn('إضافة محل', () => setView({ kind: 'store', id: null, tab: 'info' })) };
   const bigBtn = (label: string, onPress: () => void, disabled = false) => <Pressable disabled={disabled || busy} onPress={onPress} accessibilityRole="button" style={{ minHeight: 54, borderRadius: 18, backgroundColor: p.accent, alignItems: 'center', justifyContent: 'center', opacity: disabled || busy ? 0.45 : 1 }}>{busy ? <ActivityIndicator color={p.onAccent} /> : <Text style={{ color: p.onAccent, fontSize: 16, fontWeight: '900' }}>{label}</Text>}</Pressable>;
-  const trash = (label: string, onPress: () => void) => <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={4} style={{ width: 42, height: 42, borderRadius: 13, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg, alignItems: 'center', justifyContent: 'center' }}><Sym name="delete" size={19} color={p.danger} /></Pressable>;
-  const pencil = (label: string, onPress: () => void) => <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={4} style={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center' }}><Sym name="edit" size={19} color={p.muted} /></Pressable>;
+  const outlineAdd = (label: string, onPress: () => void) => <Pressable disabled={busy} onPress={onPress} accessibilityRole="button" style={({ pressed }) => ({ ...rtl, flexDirection: 'row', gap: 7, minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : pressed ? 0.75 : 1 })}><Sym name="add" size={19} color={p.text} /><Text style={{ color: p.text, fontSize: 15, fontWeight: '900' }}>{label}</Text></Pressable>;
   const chip = (label: string, tone: 'ok' | 'gold' | 'mute') => <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: tone === 'ok' ? p.okBg : tone === 'gold' ? p.goldBg : p.raised }}><Text style={{ color: tone === 'ok' ? p.okFg : tone === 'gold' ? p.goldFg : p.muted, fontSize: 11.5, fontWeight: '800' }}>{label}</Text></View>;
   const box = { borderRadius: 19, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, overflow: 'hidden' } as const;
   const tile = (emoji: string, color?: string) => <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: color ?? p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 23 }}>{emoji}</Text></View>;
@@ -279,19 +278,18 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
       {!store && tab === 'info' ? <StoreForm key="new" p={p} busy={busy} initial={null} phoneInitial="" phoneSupported={contactsSupported} onSave={(v, logo, phone) => saveStore(v, logo, phone, toList)} /> : null}
 
       {store && tab === 'items' ? <>
-        {bigBtn('إضافة صنف +', () => setSheet({ kind: 'item', id: null }))}
+        {outlineAdd('إضافة صنف', () => setSheet({ kind: 'item', id: null }))}
         {itemsLoading ? (itemsFailed === store.id
           ? <Pressable onPress={() => void loadItems(store.id)} accessibilityRole="button" style={{ padding: 14, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface }}><Text style={{ color: p.text, textAlign: 'center', fontWeight: '800' }}>ما قدرنا نحمّل الأصناف. اضغط لإعادة المحاولة</Text></Pressable>
           : <View style={{ alignItems: 'center', padding: 20, gap: 8 }}><ActivityIndicator color={p.accent} /><Text style={{ color: p.muted, fontSize: 12.5 }}>عم نحمّل أصناف المحل…</Text></View>)
           : groups.length === 0 ? <Text style={{ color: p.muted, textAlign: 'center', lineHeight: 22 }}>ما في أصناف. أضف أول صنف.</Text> : null}
         {groups.map((g) => <View key={g.category} style={{ gap: 8 }}>
           <Text style={{ color: p.text, fontSize: 14, fontWeight: '900', textAlign: 'right' }}>{g.category}</Text>
-          <View style={box}>{g.rows.map((item, index) => <View key={item.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
+          <View style={box}>{g.rows.map((item, index) => <Pressable key={item.id} onPress={() => setSheet({ kind: 'item', id: item.id })} accessibilityRole="button" accessibilityLabel={`تعديل ${item.name}`} style={({ pressed }) => ({ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: index ? 1 : 0, borderTopColor: p.border, opacity: pressed ? 0.75 : 1 })}>
             {tile(item.emoji)}
-          <View style={{ flex: 1, minWidth: 0, gap: 4 }}><Text style={{ color: p.text, fontSize: 15, fontWeight: '900' }}>{item.name}</Text><Text style={{ color: p.muted, fontSize: 11.5 }}>{item.unit}{item.fixed_price_minor ? ` · ${amountLabel(item.fixed_price_minor)}` : ''}{item.description ? ` · ${item.description}` : ''}</Text>{myOffers.some((o) => o.item_id === item.id) ? <View style={{ flexDirection: 'row' }}>{chip('🎁 عليه عرض', 'gold')}</View> : null}</View>
-            {trash(`حذف ${item.name}`, () => void del(`حذف ${item.name}؟`, 'العروض المربوطة بهذا الصنف رح تنحذف كمان.', () => supabase!.from('store_items').delete().eq('id', item.id), 'انحذف الصنف.'))}
-            {pencil(`تعديل ${item.name}`, () => setSheet({ kind: 'item', id: item.id }))}
-          </View>)}</View>
+            <View style={{ flex: 1, minWidth: 0, gap: 3 }}><Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{item.name}</Text><Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{item.unit}{item.fixed_price_minor ? ` · ${amountLabel(item.fixed_price_minor)}` : ''}{item.description ? ` · ${item.description}` : ''}</Text>{myOffers.some((o) => o.item_id === item.id) ? <View style={{ flexDirection: 'row' }}>{chip('🎁 عليه عرض', 'gold')}</View> : null}</View>
+            <Sym name="chevron_left" size={18} color={p.muted} />
+          </Pressable>)}</View>
         </View>)}
         {hiddenItems > 0 ? <Pressable onPress={showMoreItems} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 13.5, fontWeight: '800' }}>عرض باقي الأصناف ({hiddenItems})</Text></Pressable> : null}
         <OnScrollEnd onEnd={showMoreItems} enabled={hiddenItems > 0} />
@@ -299,23 +297,25 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
       </> : null}
 
       {store && tab === 'offers' ? <>
-        {bigBtn('عرض جديد +', () => itemsLoading ? toast('لحظة، عم نحمّل أصناف المحل.') : myItems.length ? setSheet({ kind: 'offer', id: null }) : toast('أضف صنف أولاً حتى تربط العرض فيه.'))}
+        {outlineAdd('عرض جديد', () => itemsLoading ? toast('لحظة، عم نحمّل أصناف المحل.') : myItems.length ? setSheet({ kind: 'offer', id: null }) : toast('أضف صنف أولاً حتى تربط العرض فيه.'))}
         {myOffers.length === 0 ? <Text style={{ color: p.muted, textAlign: 'center', lineHeight: 22 }}>ما في عروض. العرض بيرتبط بصنف وكمية، والهدية بتنكتب بنص الطلب.</Text> : null}
-        {myOffers.length ? <View style={box}>{myOffers.map((offer, index) => { const item = myItems.find((i) => i.id === offer.item_id); const ended = isEnded(offer.ends_at); return <View key={offer.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
-          {tile(offer.emoji)}
-          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-            <Text style={{ color: p.text, fontSize: 14.5, fontWeight: '900', lineHeight: 22 }}>اطلب {offer.need > 1 ? `${offer.need} × ` : ''}{item?.name ?? '—'} وخد {offer.reward}</Text>
-            <Text style={{ color: ended ? p.danger : p.muted, fontSize: 11.5 }}>{untilLabel(offer.ends_at)}</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{chip(item?.name ?? '—', 'mute')}{ended ? chip('منتهي', 'mute') : <Pressable onPress={() => void run(() => supabase!.from('store_offers').update({ active: !offer.active }).eq('id', offer.id), offer.active ? 'العرض موقوف.' : 'العرض فعّال.')} accessibilityRole="button" accessibilityLabel={offer.active ? 'إيقاف العرض' : 'تفعيل العرض'} hitSlop={6}>{chip(offer.active ? 'فعّال' : 'موقوف', offer.active ? 'ok' : 'mute')}</Pressable>}</View>
-          </View>
-          {trash('حذف العرض', () => void del('حذف العرض؟', 'ما فينا نرجّعه.', () => supabase!.from('store_offers').delete().eq('id', offer.id), 'انحذف العرض.'))}
-          {pencil('تعديل العرض', () => setSheet({ kind: 'offer', id: offer.id }))}
+        {myOffers.length ? <View style={box}>{myOffers.map((offer, index) => { const item = myItems.find((i) => i.id === offer.item_id); const ended = isEnded(offer.ends_at); return <View key={offer.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
+          <Pressable onPress={() => setSheet({ kind: 'offer', id: offer.id })} accessibilityRole="button" accessibilityLabel="تعديل العرض" style={({ pressed }) => ({ flex: 1, minWidth: 0, ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, opacity: pressed ? 0.75 : 1 })}>
+            {tile(offer.emoji)}
+            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+              <Text style={{ color: p.text, fontSize: 14.5, fontWeight: '900', lineHeight: 22, textAlign: 'right' }}>اطلب {offer.need > 1 ? `${offer.need} × ` : ''}{item?.name ?? '—'} وخد {offer.reward}</Text>
+              <Text style={{ color: ended ? p.danger : p.muted, fontSize: 12, textAlign: 'right' }}>{ended ? 'منتهي' : untilLabel(offer.ends_at)}</Text>
+            </View>
+          </Pressable>
+          {ended ? chip('منتهي', 'mute') : <Switch value={offer.active} disabled={busy} onValueChange={(v) => void run(() => supabase!.from('store_offers').update({ active: v }).eq('id', offer.id), v ? 'العرض فعّال.' : 'العرض موقوف.')} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={offer.active ? 'إيقاف العرض' : 'تفعيل العرض'} />}
         </View>; })}</View> : null}
       </> : null}
 
       {store && sheet?.kind === 'item' ? <ItemSheet p={p} busy={busy} fixedPriceRequired={isFixedMenuStore(store.kind)} initial={sheet.id ? myItems.find((i) => i.id === sheet.id) ?? null : null} categories={[...new Set(myItems.map((i) => i.category))]} onClose={() => setSheet(null)}
+        onDelete={sheet.id ? () => { const item = myItems.find((i) => i.id === sheet.id); if (item) void del(`حذف ${item.name}؟`, 'العروض المربوطة بهذا الصنف رح تنحذف كمان.', () => supabase!.from('store_items').delete().eq('id', item.id), 'انحذف الصنف.', () => setSheet(null)); } : undefined}
         onSave={(v) => void run(() => sheet.id ? supabase!.from('store_items').update(v).eq('id', sheet.id) : supabase!.from('store_items').insert({ ...v, store_id: store.id, sort_order: myItems.length }), 'انحفظ الصنف.', () => setSheet(null))} /> : null}
       {store && sheet?.kind === 'offer' ? <OfferSheet p={p} busy={busy} items={myItems} initial={sheet.id ? offers.find((o) => o.id === sheet.id) ?? null : null} onClose={() => setSheet(null)}
+        onDelete={sheet.id ? () => { const id = sheet.id as string; void del('حذف العرض؟', 'ما فينا نرجّعه.', () => supabase!.from('store_offers').delete().eq('id', id), 'انحذف العرض.', () => setSheet(null)); } : undefined}
         onSave={(v) => void run(() => sheet.id ? supabase!.from('store_offers').update(v).eq('id', sheet.id) : supabase!.from('store_offers').insert({ ...v, store_id: store.id, active: true }), 'انحفظ العرض.', () => setSheet(null))} /> : null}
     </Shell>;
   }
@@ -342,6 +342,9 @@ function Sheet_({ p, title, onClose, children }: { p: Palette; title: string; on
       </View>
     </KeyboardAvoidingView>
   </Modal>;
+}
+function DeleteBtn({ p, label, onPress, disabled }: { p: Palette; label: string; onPress: () => void; disabled: boolean }) {
+  return <Pressable disabled={disabled} onPress={onPress} accessibilityRole="button" style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 48, borderRadius: 16, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg, opacity: disabled ? 0.5 : 1 }}><Sym name="delete" size={18} color={p.danger} /><Text style={{ color: p.danger, fontSize: 14.5, fontWeight: '900' }}>{label}</Text></Pressable>;
 }
 function SaveBtn({ p, label, onPress, disabled, busy }: { p: Palette; label: string; onPress: () => void; disabled: boolean; busy: boolean }) {
   return <Pressable disabled={disabled || busy} onPress={onPress} accessibilityRole="button" style={{ minHeight: 54, borderRadius: 18, backgroundColor: p.accent, alignItems: 'center', justifyContent: 'center', opacity: disabled || busy ? 0.45 : 1 }}>{busy ? <ActivityIndicator color={p.onAccent} /> : <Text style={{ color: p.onAccent, fontSize: 16, fontWeight: '900' }}>{label}</Text>}</Pressable>;
@@ -440,7 +443,7 @@ const CATEGORY_GROUPS: { title: string; match: RegExp }[] = [
   { title: 'مشروبات', match: /قهوة|بن|شاي|متة|مشروبات/i },
   { title: 'مونة ومستلزمات', match: /مونة|مرطبانات|عسل|دبس|طحينة|حلويات|خبز|ناشفة|زيوت|خلّ|خل |صلصات/i },
 ];
-function ItemSheet({ p, busy, fixedPriceRequired, initial, categories, onSave, onClose }: { p: Palette; busy: boolean; fixedPriceRequired: boolean; initial: AItem | null; categories: string[]; onSave: (v: ItemValues) => void; onClose: () => void }) {
+function ItemSheet({ p, busy, fixedPriceRequired, initial, categories, onSave, onClose, onDelete }: { p: Palette; busy: boolean; fixedPriceRequired: boolean; initial: AItem | null; categories: string[]; onSave: (v: ItemValues) => void; onClose: () => void; onDelete?: () => void }) {
   const [category, setCategory] = useState(initial?.category ?? categories[0] ?? '');
   const [customUnit, setCustomUnit] = useState(!!initial?.unit && !ITEM_UNITS.includes(initial.unit));
   const [categoryQuery, setCategoryQuery] = useState('');
@@ -480,11 +483,12 @@ function ItemSheet({ p, busy, fixedPriceRequired, initial, categories, onSave, o
     <Field p={p} label="وصف قصير (اختياري)" value={description} onChange={setDescription} max={80} />
     <Field p={p} label="إيموجي" value={emoji} onChange={setEmoji} max={8} />
     <SaveBtn p={p} label="حفظ" disabled={!valid} busy={busy} onPress={() => onSave({ category: category.trim(), name: name.trim(), unit: unit.trim(), description: description.trim() || null, emoji: emoji.trim(), fixed_price_minor: fixedPrice })} />
+    {onDelete ? <DeleteBtn p={p} label="حذف الصنف" onPress={onDelete} disabled={busy} /> : null}
   </Sheet_>;
 }
 
 type OfferValues = { item_id: string; need: number; reward: string; emoji: string; ends_at?: string | null };
-function OfferSheet({ p, busy, items, initial, onSave, onClose }: { p: Palette; busy: boolean; items: AItem[]; initial: AOffer | null; onSave: (v: OfferValues) => void; onClose: () => void }) {
+function OfferSheet({ p, busy, items, initial, onSave, onClose, onDelete }: { p: Palette; busy: boolean; items: AItem[]; initial: AOffer | null; onSave: (v: OfferValues) => void; onClose: () => void; onDelete?: () => void }) {
   const [itemId, setItemId] = useState(initial?.item_id ?? items[0]?.id ?? '');
   const [need, setNeed] = useState(initial?.need ?? 2);
   const [reward, setReward] = useState(initial?.reward ?? '');
@@ -501,6 +505,7 @@ function OfferSheet({ p, busy, items, initial, onSave, onClose }: { p: Palette; 
     <Chips p={p} label="مدة العرض" options={options} value={duration} onChange={setDuration} />
     <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right' }}>الزبون بيشوف: «اطلب {need > 1 ? `${need} × ` : ''}{item?.name ?? '…'} وخد {reward || '…'}». الهدية بتنكتب بنص الطلب وعلى حساب المحل.</Text>
     <SaveBtn p={p} label="حفظ العرض" disabled={!itemId || !reward.trim()} busy={busy} onPress={() => { const base = { item_id: itemId, need, reward: reward.trim(), emoji: emoji.trim() || '🎁' }; onSave(duration === 'keep' ? base : { ...base, ends_at: endsIn(DURATIONS.find((d) => d.key === duration)?.days ?? null) }); }} />
+    {onDelete ? <DeleteBtn p={p} label="حذف العرض" onPress={onDelete} disabled={busy} /> : null}
   </Sheet_>;
 }
 

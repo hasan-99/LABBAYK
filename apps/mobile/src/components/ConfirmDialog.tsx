@@ -21,10 +21,13 @@ let queue: Request[] = [];
 let current: Request | null = null;
 const show = (request: Request | null) => { current = request; listener?.(request); };
 const next = () => show(queue.shift() ?? null);
+// The app's current theme, so dialogs opened without an explicit theme match the screen behind them.
+let appTheme: Theme = 'dark';
+export function setConfirmTheme(theme: Theme) { appTheme = theme; }
 
 export function confirmDialog(title: string, message: string, confirmLabel: string, options: ConfirmOptions = {}): Promise<boolean> {
   return new Promise((resolve) => {
-    const request: Request = { title, message, confirmLabel, cancelLabel: options.cancelLabel ?? 'رجوع', danger: options.danger ?? false, theme: options.theme ?? 'dark', resolve };
+    const request: Request = { title, message, confirmLabel, cancelLabel: options.cancelLabel ?? 'رجوع', danger: options.danger ?? false, theme: options.theme ?? appTheme, resolve };
     if (current) queue.push(request); else show(request);
   });
 }
