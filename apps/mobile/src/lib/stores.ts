@@ -7,7 +7,9 @@ export type StoreIcon = 'storefront' | 'restaurant' | 'bakery_dining' | 'shoppin
 
 export type StoreItem = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; imageUri?: string | null; sortOrder: number; soldOutUntil: string | null; fixedPriceMinor?: number | null };
 export type StoreOffer = { id: string; itemId: string; need: number; reward: string; emoji: string; endsAt: string | null };
-export type Store = { id: string; name: string; kind: StoreKind; area: string; openHour: number; closeHour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logoUri: string | null; pausedUntil: string | null; items: StoreItem[]; offers: StoreOffer[] };
+export type Store = { id: string; name: string; kind: StoreKind; area: string; openHour: number; closeHour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logoUri: string | null; pausedUntil: string | null; items: StoreItem[]; offers: StoreOffer[];
+  /** The menu is loaded per store when it is opened: false until its items arrived once (from the server or the saved copy). Undefined = items came with the store. */
+  itemsReady?: boolean; itemsFailed?: boolean };
 export type Cart = Record<string, number>; // item id -> total quantity, what offers count
 /** One thing the customer picked: «by amount» (SYP to spend) or «by weight» (grams), plus how many of that selection. The shop sets prices. */
 export type StoreMode = 'amount' | 'weight' | 'fixed' | 'request';
@@ -187,13 +189,20 @@ export const stripOrderBlock = (request: string, block: string) => block && requ
 // ---------- Search ----------
 const TASHKEEL = /[ً-ْٰـ]/g;
 export const normalizeArabic = (text: string) => text.replace(TASHKEEL, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').toLowerCase().trim();
-export function filterStores(stores: Store[], kind: StoreKind | 'all', query: string): Store[] {
+/** itemMatches: stores the server found an item in (menus are not all on the phone). */
+export function filterStores(stores: Store[], kind: StoreKind | 'all', query: string, itemMatches?: ReadonlySet<string>): Store[] {
   const q = normalizeArabic(query);
-  return stores.filter((store) => (kind === 'all' || store.kind === kind) && (!q || normalizeArabic([store.name, kindLabel(store.kind), store.area, ...store.tags, ...store.items.map((i) => i.name)].join(' ')).includes(q)));
+  return stores.filter((store) => (kind === 'all' || store.kind === kind) && (!q || itemMatches?.has(store.id) || normalizeArabic([store.name, kindLabel(store.kind), store.area, ...store.tags, ...store.items.map((i) => i.name)].join(' ')).includes(q)));
+}
+/** A database ILIKE pattern for a search word that matches the spelling variants normalizeArabic folds (ا/أ/إ/آ, ي/ى, ه/ة). */
+export function arabicLikePattern(query: string): string | null {
+  const q = normalizeArabic(query).replace(/[%_*\\,()]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (q.length < 2) return null;
+  return `%${q.replace(/[ايه]/g, '_')}%`;
 }
 
 // ---------- Rows from the database ----------
-type ItemRow = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; image_path?: string | null; sort_order: number; sold_out_until?: string | null; fixed_price_minor?: number | null; created_at?: string };
+export type ItemRow = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; image_path?: string | null; sort_order: number; sold_out_until?: string | null; fixed_price_minor?: number | null; created_at?: string };
 type OfferRow = { id: string; item_id: string; need: number; reward: string; emoji: string; ends_at: string | null; created_at?: string };
 export type StoreRow = { id: string; name: string; kind: string; area: string; open_hour: number; close_hour: number; tags: string[] | null; icon: string; tone: string; logo_path?: string | null; paused_until?: string | null; sort_order?: number; created_at?: string; store_items?: ItemRow[] | null; store_offers?: OfferRow[] | null };
 const KIND_KEYS = new Set<string>(STORE_KINDS.map((k) => k.key));
@@ -206,11 +215,14 @@ export function mapStoreRows(rows: StoreRow[], logoUrl: (path: string) => string
     kind: (KIND_KEYS.has(row.kind) ? row.kind : 'other') as StoreKind,
     icon: (ICON_KEYS.has(row.icon) ? row.icon : 'storefront') as StoreIcon,
     tone: (STORE_TONES as string[]).includes(row.tone) ? (row.tone as StoreTone) : 'lime',
-    items: [...(row.store_items ?? [])].sort((a, b) => a.sort_order - b.sort_order || (a.created_at ?? '').localeCompare(b.created_at ?? ''))
-      .map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, imageUri: i.image_path ? itemImageUrl(i.image_path) || null : null, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until ?? null, fixedPriceMinor: i.fixed_price_minor ?? null })),
+    items: mapItemRows(row.store_items ?? [], itemImageUrl),
     offers: [...(row.store_offers ?? [])].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
       .map((o) => ({ id: o.id, itemId: o.item_id, need: o.need, reward: o.reward, emoji: o.emoji, endsAt: o.ends_at })),
   }));
+}
+export function mapItemRows(rows: ItemRow[], itemImageUrl: (path: string) => string = () => ''): StoreItem[] {
+  return [...rows].sort((a, b) => a.sort_order - b.sort_order || (a.created_at ?? '').localeCompare(b.created_at ?? ''))
+    .map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, imageUri: i.image_path ? itemImageUrl(i.image_path) || null : null, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until ?? null, fixedPriceMinor: i.fixed_price_minor ?? null }));
 }
 /** Items grouped by category, keeping the order the admin gave them. */
 export function groupItems(items: StoreItem[]): { category: string; items: StoreItem[] }[] {

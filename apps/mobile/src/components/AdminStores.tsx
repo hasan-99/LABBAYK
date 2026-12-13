@@ -9,6 +9,7 @@ import { sfName } from '@/lib/sf-symbols';
 import { AppText as Text } from '@/components/AppText';
 import { useAppToast } from '@/components/Toast';
 import { supabase } from '@/lib/supabase';
+import { OnScrollEnd } from '@/lib/scroll-end';
 import { HOUR_OPTIONS, MAX_FIXED_PRICE, STORE_ICONS, STORE_KINDS, STORE_TONES, STORE_TONE_COLORS, amountLabel, formatHour, hoursLabel, isFixedMenuStore, kindLabel, parseWhole, untilLabel, type StoreIcon, type StoreKind, type StoreTone } from '@/lib/stores';
 
 // Admin: manage partner stores, items and offers from the phone, inside the admin «المزيد» tab
@@ -43,15 +44,26 @@ const rtl = { direction: 'rtl' } as const;
 const logoUrl = (path: string | null) => (path && supabase ? supabase.storage.from('store-logos').getPublicUrl(path).data.publicUrl : null);
 type LogoChange = { draft: { uri: string; mimeType: string; extension: string } | null; remove: boolean };
 
+// The overview (stores with their item counts, offers, owners, phones) is one load; a store's items are loaded
+// only when that store is opened, instead of every item of every store at once.
 async function fetchAll() {
   if (!supabase) return null;
   const storeColumns = (columns: string) => supabase!.from('stores').select(columns).order('sort_order').order('created_at');
-  const [s, i, o] = await Promise.all([
-    storeColumns('id,name,kind,area,open_hour,close_hour,tags,icon,tone,logo_path,visible,sort_order').then((r) => r.error ? storeColumns('id,name,kind,area,open_hour,close_hour,tags,icon,tone,visible,sort_order') : r),
-    supabase.from('store_items').select('id,store_id,category,name,unit,description,emoji,sort_order,fixed_price_minor').order('sort_order').order('created_at'),
+  const base = 'id,name,kind,area,open_hour,close_hour,tags,icon,tone,logo_path,visible,sort_order';
+  const [s, o] = await Promise.all([
+    (async () => {
+      // the item count comes counted by the server, not as the items themselves
+      let result = await storeColumns(`${base},store_items(count)`);
+      if (result.error) result = await storeColumns(base);
+      if (result.error) result = await storeColumns(base.replace('logo_path,', ''));
+      return result;
+    })(),
     supabase.from('store_offers').select('id,store_id,item_id,need,reward,emoji,ends_at,active').order('created_at', { ascending: false }),
   ]);
-  if (s.error || i.error || o.error) return null;
+  if (s.error || o.error) return null;
+  const rows = (s.data ?? []) as unknown as (AStore & { store_items?: { count: number }[] })[];
+  const itemCounts: Record<string, number | null> = Object.fromEntries(rows.map((row) => [row.id, Array.isArray(row.store_items) ? row.store_items[0]?.count ?? 0 : null]));
+  const stores = rows.map(({ store_items: _counted, ...store }) => store as AStore);
   // Owners: older databases lack the table, then every store simply shows without an owner section.
   let ow = await supabase.from('store_owners').select('store_id,user_id,phone');
   // Before the owner-phone migration the column is missing: read without it.
@@ -66,17 +78,33 @@ async function fetchAll() {
   // Store phone numbers (administrators only); older databases lack the table, then the phone field is hidden.
   const ct = await supabase.from('store_contacts').select('store_id,phone');
   const contacts: Record<string, string> = ct.error ? {} : Object.fromEntries((ct.data ?? []).map((r) => [r.store_id, r.phone]));
-  return { stores: s.data as unknown as AStore[], items: i.data as unknown as AItem[], offers: o.data as unknown as AOffer[], owners, ownersSupported: !!ownerRows, contacts, contactsSupported: !ct.error };
+  return { stores, itemCounts, offers: o.data as unknown as AOffer[], owners, ownersSupported: !!ownerRows, contacts, contactsSupported: !ct.error };
+}
+async function fetchStoreItems(storeId: string): Promise<AItem[] | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase.from('store_items').select('id,store_id,category,name,unit,description,emoji,sort_order,fixed_price_minor').eq('store_id', storeId).order('sort_order').order('created_at');
+  return error ? null : (data as unknown as AItem[]);
+}
+/** Only the three numbers of the «المزيد» card: no items, no owners. */
+async function fetchCounts() {
+  if (!supabase) return null;
+  const [s, o] = await Promise.all([
+    supabase.from('stores').select('visible'),
+    supabase.from('store_offers').select('active,ends_at').eq('active', true),
+  ]);
+  if (s.error || o.error) return null;
+  return { stores: s.data.length, hidden: s.data.filter((row) => !row.visible).length, offers: o.data.filter((row) => !isEnded(row.ends_at)).length };
 }
 
 // ---------------------------------------------------------------------------------------------
 // «المزيد» card: counts + the button that opens the stores page.
+const ITEMS_STEP = 60;
 export function AdminStoresCard({ theme, onOpen, refreshKey = 0 }: { theme: 'dark' | 'light'; onOpen: () => void; refreshKey?: number }) {
   const p = palettes[theme];
   const [counts, setCounts] = useState<{ stores: number; offers: number; hidden: number } | null>(null);
   useEffect(() => {
     let live = true;
-    void fetchAll().then((all) => { if (live && all) setCounts({ stores: all.stores.length, offers: all.offers.filter((o) => o.active && !isEnded(o.ends_at)).length, hidden: all.stores.filter((s) => !s.visible).length }); });
+    void fetchCounts().then((next) => { if (live && next) setCounts(next); });
     return () => { live = false; };
   }, [refreshKey]);
   const stat = (value: number | null, label: string) => <View style={{ flex: 1, alignItems: 'center', gap: 2, paddingVertical: 10, borderRadius: 14, backgroundColor: p.raised }}><Text style={{ color: p.text, fontSize: 22, fontWeight: '900' }}>{value ?? '—'}</Text><Text style={{ color: p.muted, fontSize: 11.5 }}>{label}</Text></View>;
@@ -98,18 +126,31 @@ type Sheet = { kind: 'item'; id: string | null } | { kind: 'offer'; id: string |
 export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'light'; Shell: ComponentType<ShellProps>; onBack: () => void }) {
   const p = palettes[theme];
   const toast = useAppToast();
-  const [data, setData] = useState<{ stores: AStore[]; items: AItem[]; offers: AOffer[]; owners: AOwner[]; ownersSupported: boolean; contacts: Record<string, string>; contactsSupported: boolean } | null>(null);
+  const [data, setData] = useState<{ stores: AStore[]; itemCounts: Record<string, number | null>; offers: AOffer[]; owners: AOwner[]; ownersSupported: boolean; contacts: Record<string, string>; contactsSupported: boolean } | null>(null);
+  // items of the stores opened so far (loaded when a store page opens)
+  const [itemsByStore, setItemsByStore] = useState<Record<string, AItem[]>>({});
+  const [itemsFailed, setItemsFailed] = useState<string | null>(null);
+  // A store with hundreds of items: draw 60 rows, then 60 more each time the admin scrolls near the end.
+  const [itemsShown, setItemsShown] = useState<{ id: string; count: number }>({ id: '', count: ITEMS_STEP });
   const [failed, setFailed] = useState(false);
   const [view, setView] = useState<PageView>({ kind: 'list' });
   const [sheet, setSheet] = useState<Sheet>(null);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  const load = useCallback(async () => {
-    const all = await fetchAll();
-    if (all) { setData(all); setFailed(false); } else setFailed(true);
+  const openStoreId = view.kind === 'store' ? view.id : null;
+  const loadItems = useCallback(async (storeId: string) => {
+    const rows = await fetchStoreItems(storeId);
+    if (rows) { setItemsByStore((current) => ({ ...current, [storeId]: rows })); setItemsFailed((current) => (current === storeId ? null : current)); }
+    else setItemsFailed(storeId);
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  const load = useCallback(async () => {
+    const [all] = await Promise.all([fetchAll(), openStoreId ? loadItems(openStoreId) : undefined]);
+    if (all) { setData(all); setFailed(false); } else setFailed(true);
+  }, [loadItems, openStoreId]);
+  useEffect(() => { void Promise.resolve().then(load); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // a store's items load when its page opens (and again on return, in the background)
+  useEffect(() => { if (openStoreId) void Promise.resolve().then(() => loadItems(openStoreId)); }, [loadItems, openStoreId]);
   const refresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
 
   const run = async (action: () => Write, ok: string, after?: () => void) => {
@@ -135,7 +176,7 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
       <View style={{ alignItems: 'center', padding: 30, gap: 12 }}>{failed ? <><Text style={{ color: p.muted, textAlign: 'center', lineHeight: 22 }}>ما قدرنا نحمّل المتاجر. إذا ما انطبقت هجرة المتاجر على قاعدة البيانات بعد، لازم تتطبّق أولاً.</Text><Pressable onPress={() => void load()} accessibilityRole="button" style={{ paddingHorizontal: 18, minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontWeight: '800' }}>إعادة المحاولة</Text></Pressable></> : <ActivityIndicator color={p.accent} />}</View>
     </Shell>;
   }
-  const { stores, items, offers, owners, ownersSupported, contacts, contactsSupported } = data;
+  const { stores, itemCounts, offers, owners, ownersSupported, contacts, contactsSupported } = data;
   const ownersOf = (storeId: string) => owners.filter((o) => o.store_id === storeId);
   // A store can only be shown to customers once someone owns it: orders have to reach somebody.
   const needsOwner = (storeId: string) => ownersSupported && ownersOf(storeId).length === 0;
@@ -155,7 +196,7 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
             <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
               <Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900' }}>{store.name}</Text>
               <Text style={{ color: p.muted, fontSize: 11.5 }}>{kindLabel(store.kind)} · {store.area}</Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{chip(store.visible ? 'ظاهر' : 'مخفي', store.visible ? 'ok' : 'mute')}{needsOwner(store.id) ? chip('بدون صاحب', 'gold') : null}{activeCount(store.id) ? chip(`🎁 ${activeCount(store.id)} عروض`, 'gold') : chip('بدون عروض', 'mute')}{chip(`${items.filter((i) => i.store_id === store.id).length} أصناف`, 'mute')}</View>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{chip(store.visible ? 'ظاهر' : 'مخفي', store.visible ? 'ok' : 'mute')}{needsOwner(store.id) ? chip('بدون صاحب', 'gold') : null}{activeCount(store.id) ? chip(`🎁 ${activeCount(store.id)} عروض`, 'gold') : chip('بدون عروض', 'mute')}{itemCounts[store.id] === null ? null : chip(`${itemsByStore[store.id]?.length ?? itemCounts[store.id] ?? 0} أصناف`, 'mute')}</View>
             </View>
           </Pressable>
           <Switch value={store.visible} disabled={busy || (needsOwner(store.id) && !store.visible)} onValueChange={(v) => void run(() => supabase!.from('stores').update({ visible: v }).eq('id', store.id), v ? 'صار المحل ظاهر للزبائن.' : 'انخفى المحل عن الزبائن.')} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={`إظهار ${store.name}`} style={{ marginTop: 1 }} />
@@ -166,15 +207,19 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
   } else {
     // ---------- store page ----------
     const store = view.id ? stores.find((s) => s.id === view.id) ?? null : null;
-    const myItems = store ? items.filter((i) => i.store_id === store.id) : [];
+    const myItems = store ? itemsByStore[store.id] ?? [] : [];
+    const itemsLoading = !!store && !itemsByStore[store.id];
     const myOffers = store ? offers.filter((o) => o.store_id === store.id) : [];
     const tabs: { key: 'info' | 'items' | 'offers'; label: string }[] = [{ key: 'info', label: 'معلومات' }, { key: 'items', label: 'الأصناف' }, { key: 'offers', label: 'العروض' }];
     const tab = store ? view.tab : 'info';
     const toList = () => setView({ kind: 'list' });
+    const shownCount = store && itemsShown.id === store.id ? itemsShown.count : ITEMS_STEP;
     const groups: { category: string; rows: AItem[] }[] = [];
-    for (const item of myItems) { const g = groups.find((x) => x.category === item.category); if (g) g.rows.push(item); else groups.push({ category: item.category, rows: [item] }); }
+    for (const item of myItems.slice(0, shownCount)) { const g = groups.find((x) => x.category === item.category); if (g) g.rows.push(item); else groups.push({ category: item.category, rows: [item] }); }
+    const hiddenItems = Math.max(0, myItems.length - shownCount);
+    const showMoreItems = () => { if (store) setItemsShown({ id: store.id, count: shownCount + ITEMS_STEP }); };
     content = <Shell title={store?.name ?? 'محل جديد'} subtitle={store ? `${kindLabel(store.kind)} · ${store.area}` : 'اكتب معلومات المحل وبعدين أضف أصنافه'} headerActionLeft headerAction={backBtn(toList)} onRefresh={() => void refresh()} refreshing={refreshing}>
-      {store ? <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{chip(store.visible ? 'ظاهر للزبائن' : 'مخفي', store.visible ? 'ok' : 'mute')}{needsOwner(store.id) ? chip('بدون صاحب', 'gold') : null}{chip(`${myItems.length} أصناف`, 'mute')}{activeCount(store.id) ? chip(`🎁 ${activeCount(store.id)} عروض فعّالة`, 'gold') : null}</View> : null}
+      {store ? <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{chip(store.visible ? 'ظاهر للزبائن' : 'مخفي', store.visible ? 'ok' : 'mute')}{needsOwner(store.id) ? chip('بدون صاحب', 'gold') : null}{chip(`${itemsByStore[store.id]?.length ?? itemCounts[store.id] ?? 0} أصناف`, 'mute')}{activeCount(store.id) ? chip(`🎁 ${activeCount(store.id)} عروض فعّالة`, 'gold') : null}</View> : null}
       <View style={{ ...rtl, flexDirection: 'row', padding: 4, borderRadius: 18, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, opacity: store ? 1 : 0.5 }}>
         {tabs.map((t) => { const on = tab === t.key; return <Pressable key={t.key} disabled={!store} onPress={() => store && setView({ kind: 'store', id: store.id, tab: t.key })} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ flex: 1, minHeight: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? p.accent : 'transparent' }}><Text style={{ color: on ? p.onAccent : p.muted, fontSize: 14, fontWeight: '900' }}>{t.label}</Text></Pressable>; })}
       </View>
@@ -210,7 +255,10 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
 
       {store && tab === 'items' ? <>
         {bigBtn('إضافة صنف +', () => setSheet({ kind: 'item', id: null }))}
-        {groups.length === 0 ? <Text style={{ color: p.muted, textAlign: 'center', lineHeight: 22 }}>ما في أصناف. أضف أول صنف.</Text> : null}
+        {itemsLoading ? (itemsFailed === store.id
+          ? <Pressable onPress={() => void loadItems(store.id)} accessibilityRole="button" style={{ padding: 14, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface }}><Text style={{ color: p.text, textAlign: 'center', fontWeight: '800' }}>ما قدرنا نحمّل الأصناف. اضغط لإعادة المحاولة</Text></Pressable>
+          : <View style={{ alignItems: 'center', padding: 20, gap: 8 }}><ActivityIndicator color={p.accent} /><Text style={{ color: p.muted, fontSize: 12.5 }}>عم نحمّل أصناف المحل…</Text></View>)
+          : groups.length === 0 ? <Text style={{ color: p.muted, textAlign: 'center', lineHeight: 22 }}>ما في أصناف. أضف أول صنف.</Text> : null}
         {groups.map((g) => <View key={g.category} style={{ gap: 8 }}>
           <Text style={{ color: p.text, fontSize: 14, fontWeight: '900', textAlign: 'right' }}>{g.category}</Text>
           <View style={box}>{g.rows.map((item, index) => <View key={item.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
@@ -220,11 +268,13 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
             {pencil(`تعديل ${item.name}`, () => setSheet({ kind: 'item', id: item.id }))}
           </View>)}</View>
         </View>)}
+        {hiddenItems > 0 ? <Pressable onPress={showMoreItems} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 13.5, fontWeight: '800' }}>عرض باقي الأصناف ({hiddenItems})</Text></Pressable> : null}
+        <OnScrollEnd onEnd={showMoreItems} enabled={hiddenItems > 0} />
         <View style={{ ...rtl, flexDirection: 'row', gap: 8, padding: 12, borderRadius: 14, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border }}><Sym name="info" size={16} color={p.muted} /><Text style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 19 }}>{isFixedMenuStore(store.kind) ? 'أصناف المطعم والعصرونية لازم يكون لها سعر ثابت. الزبون يختار الصنف والكمية، والطلبات الخاصة توصل للمحل كنص.' : 'فينا نحدد سعر ثابت للوجبات والقطع. الأصناف بدون سعر بتضل بالوزن أو بالمبلغ، وصاحب المحل بيأكد السعر النهائي للطلب.'}</Text></View>
       </> : null}
 
       {store && tab === 'offers' ? <>
-        {bigBtn('عرض جديد +', () => myItems.length ? setSheet({ kind: 'offer', id: null }) : toast('أضف صنف أولاً حتى تربط العرض فيه.'))}
+        {bigBtn('عرض جديد +', () => itemsLoading ? toast('لحظة، عم نحمّل أصناف المحل.') : myItems.length ? setSheet({ kind: 'offer', id: null }) : toast('أضف صنف أولاً حتى تربط العرض فيه.'))}
         {myOffers.length === 0 ? <Text style={{ color: p.muted, textAlign: 'center', lineHeight: 22 }}>ما في عروض. العرض بيرتبط بصنف وكمية، والهدية بتنكتب بنص الطلب.</Text> : null}
         {myOffers.length ? <View style={box}>{myOffers.map((offer, index) => { const item = myItems.find((i) => i.id === offer.item_id); const ended = isEnded(offer.ends_at); return <View key={offer.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
           {tile(offer.emoji)}
@@ -238,7 +288,7 @@ export function AdminStoresPage({ theme, Shell, onBack }: { theme: 'dark' | 'lig
         </View>; })}</View> : null}
       </> : null}
 
-      {store && sheet?.kind === 'item' ? <ItemSheet p={p} busy={busy} fixedPriceRequired={isFixedMenuStore(store.kind)} initial={sheet.id ? items.find((i) => i.id === sheet.id) ?? null : null} categories={[...new Set(myItems.map((i) => i.category))]} onClose={() => setSheet(null)}
+      {store && sheet?.kind === 'item' ? <ItemSheet p={p} busy={busy} fixedPriceRequired={isFixedMenuStore(store.kind)} initial={sheet.id ? myItems.find((i) => i.id === sheet.id) ?? null : null} categories={[...new Set(myItems.map((i) => i.category))]} onClose={() => setSheet(null)}
         onSave={(v) => void run(() => sheet.id ? supabase!.from('store_items').update(v).eq('id', sheet.id) : supabase!.from('store_items').insert({ ...v, store_id: store.id, sort_order: myItems.length }), 'انحفظ الصنف.', () => setSheet(null))} /> : null}
       {store && sheet?.kind === 'offer' ? <OfferSheet p={p} busy={busy} items={myItems} initial={sheet.id ? offers.find((o) => o.id === sheet.id) ?? null : null} onClose={() => setSheet(null)}
         onSave={(v) => void run(() => sheet.id ? supabase!.from('store_offers').update(v).eq('id', sheet.id) : supabase!.from('store_offers').insert({ ...v, store_id: store.id, active: true }), 'انحفظ العرض.', () => setSheet(null))} /> : null}

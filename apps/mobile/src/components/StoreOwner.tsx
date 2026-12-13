@@ -12,6 +12,7 @@ import { useAppToast } from '@/components/Toast';
 import { supabase } from '@/lib/supabase';
 import { cacheKey, createRefreshScheduler, readMemory, readPersisted, writePersisted } from '@/lib/data-cache';
 import { isSchemaError } from '@/lib/postgrest-errors';
+import { ScrollEndProvider, useOnScrollEnd, useScrollEndHub } from '@/lib/scroll-end';
 import { storeItemImageUrl, storeLogoUrl } from '@/lib/stores-data';
 import { shrinkPhoto, type ShrunkPhoto } from '@/lib/image-compress';
 import { launchPhotoPicker } from '@/lib/photo-picker';
@@ -205,6 +206,8 @@ export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSig
   const [lastOkAt, setLastOkAt] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  // the page's ScrollView tells long lists (history, menu) when the owner nears the bottom
+  const scrollEnd = useScrollEndHub();
   const [retrying, setRetrying] = useState(false);
   const [storeId, setStoreId] = useState<string | null>(null);
   const [sheet, setSheet] = useState<Sheet>(null);
@@ -562,11 +565,11 @@ export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSig
       <Btn p={p} label="تسجيل الخروج" tone="quiet" onPress={onSignOut} />
     </View>;
   } else {
-    body = <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pullToRefresh} tintColor={p.accent} />} contentContainerStyle={{ ...rtl, paddingHorizontal: 18, paddingBottom: 24, gap: 12 }}>
+    body = <ScrollView onScroll={scrollEnd.onScroll} scrollEventThrottle={100} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pullToRefresh} tintColor={p.accent} />} contentContainerStyle={{ ...rtl, paddingHorizontal: 18, paddingBottom: 24, gap: 12 }}><ScrollEndProvider hub={scrollEnd}>
       {data.stores.length > 1 ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, flexDirection: 'row' }}>{data.stores.map((s) => <Chip key={s.id} p={p} label={s.name} on={s.id === store.id} onPress={() => setStoreId(s.id)} />)}</ScrollView> : null}
       <View style={{ padding: 10, borderRadius: 14, backgroundColor: statusLine.bg }}><Text style={{ color: statusLine.fg, fontSize: 12, textAlign: 'right' }}>{statusLine.text}</Text></View>
       {activeTab === 'orders' && newCount ? <View accessibilityRole="alert" style={{ padding: 12, borderRadius: 16, backgroundColor: p.accent }}><Text style={{ color: p.onAccent, fontSize: 14.5, fontWeight: '900', textAlign: 'center' }}>🔔 {newCount === 1 ? 'في طلب بانتظار ردّك' : `في ${newCount} طلبات بانتظار ردّك`}</Text></View> : null}
-      {historyOpened ? <View style={{ display: activeTab === 'history' ? 'flex' : 'none' }}><HistoryTab p={p} userId={userId} reloadSignal={historySignal} /></View> : null}
+      {historyOpened ? <View style={{ display: activeTab === 'history' ? 'flex' : 'none' }}><HistoryTab p={p} userId={userId} reloadSignal={historySignal} active={activeTab === 'history'} /></View> : null}
       {activeTab === 'orders' ? <OrdersTab p={p} orders={orders} now={now} busy={busy} paused={pausedNow} canWrite={canWrite} onSheet={setSheet}
         onReady={async (order) => { if (await ask('الطلب جاهز؟', `رح نبلّغ السائق والزبون إنو طلب #${order.order_id.slice(0, 6)} جاهز للاستلام.`, 'جاهز')) void run(`ready-${order.order_id}`, () => supabase!.rpc('store_mark_order_ready', { p_order_id: order.order_id }), 'الطلب جاهز وبلّغنا السائق والزبون', { onDone: () => patchOrder(order.order_id, { store_status: 'ready' }) }); }}
         />
@@ -628,7 +631,7 @@ export function StoreOwnerWorkspace({ userId, email, theme, onToggleTheme, onSig
             }}
             onPause={(kind) => { const until = pauseUntil(kind); void run('pause', () => supabase!.rpc('store_set_paused', { p_store_id: store.id, p_until: until }), 'وقّفنا استقبال الطلبات. الزباين بيشوفوا المحل معلّق', { catalog: true, onDone: () => updateData((current) => current && { ...current, stores: current.stores.map((s) => s.id === store.id ? { ...s, paused_until: until } : s) }) }); }}
             onResume={() => void run('pause', () => supabase!.rpc('store_set_paused', { p_store_id: store.id, p_until: null }), 'رجع المحل يستقبل طلبات', { catalog: true, onDone: () => updateData((current) => current && { ...current, stores: current.stores.map((s) => s.id === store.id ? { ...s, paused_until: null } : s) }) })} />}
-    </ScrollView>;
+    </ScrollEndProvider></ScrollView>;
   }
 
   const tabs: { key: 'orders' | 'menu' | 'history' | 'store'; label: string; icon: AndroidSymbol; badge?: number }[] = [
@@ -667,7 +670,7 @@ const freshSales = (value: SalesSummary | null | undefined) => value && value.da
 // Set once the database answers that store_sales_summary does not exist yet: totals then come from the loaded list.
 let salesFunctionMissing = false;
 // Stays mounted once opened (hidden while another tab shows), so going back to it does not reload it.
-function HistoryTab({ p, userId, reloadSignal }: { p: Palette; userId: string; reloadSignal: number }) {
+function HistoryTab({ p, userId, reloadSignal, active }: { p: Palette; userId: string; reloadSignal: number; active: boolean }) {
   const historyCacheKey = cacheKey(userId, 'store-owner-history');
   const [rows, setRows] = useState<OOrder[]>(() => freshCacheEntry(readMemory<OOrder[]>(historyCacheKey))?.value ?? []);
   const [updatedAt, setUpdatedAt] = useState<number | null>(() => freshCacheEntry(readMemory<OOrder[]>(historyCacheKey))?.at ?? null);
@@ -752,6 +755,9 @@ function HistoryTab({ p, userId, reloadSignal }: { p: Palette; userId: string; r
   </View>;
   // yesterday's saved totals are not shown as today's
   const serverSales = sales && sales.day === dayKey(new Date().toISOString()) ? sales : null;
+  // scrolling to the end loads the next page (the «أقدم» button stays for short lists)
+  const loadOlder = useCallback(() => { const last = rows[rows.length - 1]; if (last) void load(last.created_at); }, [rows, load]);
+  useOnScrollEnd(loadOlder, active && more && !loading && rows.length > 0);
   return <View style={{ gap: 14, paddingBottom: 10 }}>
     {updatedAt ? <Text style={{ color: p.muted, fontSize: 11.5, textAlign: 'right' }}>{serverHistoryCurrent ? 'آخر تحديث للسجل' : 'سجل محفوظ'} · {new Date(updatedAt).toLocaleTimeString('ar', { hour: 'numeric', minute: '2-digit' })}{loading ? ' · عم نحدّث…' : ''}</Text> : null}
     <View style={{ flexDirection: 'row', gap: 10 }}>{tile('اليوم', view.todayRows, serverSales && { total: serverSales.todayTotal, count: serverSales.todayCount })}{tile('آخر 7 أيام', view.weekRows, serverSales && { total: serverSales.weekTotal, count: serverSales.weekCount })}</View>
@@ -778,7 +784,7 @@ function HistoryTab({ p, userId, reloadSignal }: { p: Palette; userId: string; r
       })}
     </View>)}
     {loading ? <ActivityIndicator color={p.accent} /> : null}
-    {more && !loading ? <Pressable onPress={() => void load(rows[rows.length - 1].created_at)} accessibilityRole="button" style={{ minHeight: 48, borderRadius: 15, borderWidth: 1, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontWeight: '900' }}>أقدم</Text></Pressable> : null}
+    {more && !loading && rows.length ? <Pressable onPress={loadOlder} accessibilityRole="button" style={{ minHeight: 48, borderRadius: 15, borderWidth: 1, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontWeight: '900' }}>أقدم</Text></Pressable> : null}
   </View>;
 }
 
@@ -920,6 +926,7 @@ const MenuRow = memo(function MenuRow({ p, item, out, first, canWrite, toggling,
     </View>
   </View>;
 });
+const MENU_STEP = 60;
 function MenuTab({ p, items, now, busy, canWrite, fixedPriceRequired, onToggle, onSaveItem, onDeleteItem }: { p: Palette; items: OItem[]; now: Date; busy: Busy; canWrite: boolean; fixedPriceRequired: boolean; onToggle: (item: OItem, available: boolean) => void; onSaveItem: (initial: OItem | null, newId: string, values: ItemDraft, imageDraft: ShrunkPhoto | null, removeImage: boolean) => Promise<boolean>; onDeleteItem: (item: OItem) => void }) {
   const [editing, setEditing] = useState<OItem | null | undefined>(undefined);
   const groups = useMemo(() => {
@@ -928,18 +935,31 @@ function MenuTab({ p, items, now, busy, canWrite, fixedPriceRequired, onToggle, 
   }, [items]);
   const categories = useMemo(() => [...new Set(items.map((item) => item.category))], [items]);
   const onEdit = useCallback((item: OItem) => setEditing(item), []);
+  // A long menu draws MENU_STEP rows first and the next ones as the owner scrolls down, so opening the
+  // tab with hundreds of items does not freeze the phone. Search for a row stays a scroll away.
+  const [shownCount, setShownCount] = useState(MENU_STEP);
+  const shownGroups = useMemo(() => {
+    let left = shownCount;
+    const out: { category: string; items: MenuEntry[] }[] = [];
+    for (const group of groups) { if (left <= 0) break; out.push({ category: group.category, items: group.items.slice(0, left) }); left -= group.items.length; }
+    return out;
+  }, [groups, shownCount]);
+  const hiddenCount = Math.max(0, items.length - shownCount);
+  const showMore = useCallback(() => setShownCount((count) => count + MENU_STEP), []);
+  useOnScrollEnd(showMore, hiddenCount > 0);
   const saving = editing !== undefined && busy.has(editing ? `save-item-${editing.id}` : 'add-item');
   return <>
     <View>
       <Pressable disabled={!canWrite} onPress={() => setEditing(null)} accessibilityRole="button" accessibilityLabel="إضافة صنف جديد" accessibilityState={{ disabled: !canWrite }} style={{ minHeight: 48, alignSelf: 'flex-start', paddingHorizontal: 16, borderRadius: 15, backgroundColor: p.accent, justifyContent: 'center', opacity: !canWrite ? 0.5 : 1 }}><Text style={{ color: p.onAccent, fontSize: 14, fontWeight: '900' }}>＋ إضافة صنف</Text></Pressable>
     </View>
     {!items.length ? <View style={{ alignItems: 'center', gap: 8, paddingVertical: 36 }}><Text style={{ fontSize: 44 }}>🍽️</Text><Text style={{ color: p.text, fontSize: 16, fontWeight: '900' }}>القائمة فاضية</Text><Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'center' }}>اضغط «＋ صنف» لتضيف أول صنف لمتجرك.</Text></View> : null}
-    {groups.map((group) => <View key={group.category} style={{ gap: 2 }}>
+    {shownGroups.map((group) => <View key={group.category} style={{ gap: 2 }}>
       <Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right', marginTop: 8, marginBottom: 4 }}>{group.category}</Text>
       <View style={{ backgroundColor: p.surface, borderRadius: 18, borderWidth: 1, borderColor: p.border, overflow: 'hidden' }}>
         {group.items.map((item, index) => <MenuRow key={item.id} p={p} item={item} out={isSoldOut(item, now)} first={index === 0} canWrite={canWrite} toggling={busy.has(`item-${item.id}`)} deleting={busy.has(`delete-item-${item.id}`)} onToggle={onToggle} onEdit={onEdit} onDelete={onDeleteItem} />)}
       </View>
     </View>)}
+    {hiddenCount > 0 ? <Pressable onPress={showMore} accessibilityRole="button" style={{ minHeight: 46, borderRadius: 15, borderWidth: 1, borderColor: p.border, alignItems: 'center', justifyContent: 'center', marginTop: 4 }}><Text style={{ color: p.text, fontWeight: '900' }}>عرض باقي الأصناف ({hiddenCount})</Text></Pressable> : null}
     {editing !== undefined ? <OwnerItemSheet key={editing?.id ?? 'new-item'} p={p} busy={saving} offline={!canWrite} fixedPriceRequired={fixedPriceRequired} initial={editing} categories={categories} onClose={() => setEditing(undefined)} onSave={(newId, values, imageDraft, removeImage) => { void onSaveItem(editing, newId, values, imageDraft, removeImage).then((saved) => { if (saved) setEditing(undefined); }); }} /> : null}
   </>;
 }

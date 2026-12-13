@@ -1241,6 +1241,41 @@ export type Database = {
           user_id: string
         }[]
       }
+      driver_history_summary: {
+        Args: { p_today_start: string; p_week_start: string }
+        Returns: {
+          today_count: number; today_fees: number; today_cash: number; today_cash_count: number
+          week_count: number; week_fees: number; week_cash: number; week_cash_count: number
+          all_count: number; all_fees: number; all_cash: number; all_cash_count: number
+        }[]
+      }
+      admin_user_names: {
+        Args: { p_ids: string[] }
+        Returns: { user_id: string; name: string; display_name: string; email: string }[]
+      }
+      admin_user_counts: {
+        Args: never
+        Returns: { total_users: number; pending_drivers: number; suspended_users: number }[]
+      }
+      admin_search_users: {
+        Args: {
+          p_query?: string | null
+          p_before_created_at?: string | null
+          p_before_id?: string | null
+          p_limit?: number
+        }
+        Returns: {
+          account_suspended: boolean
+          created_at: string
+          display_name: string
+          driver_status: Database["public"]["Enums"]["driver_review_status"] | null
+          email: string
+          email_confirmed: boolean
+          last_sign_in_at: string | null
+          roles: string[]
+          user_id: string
+        }[]
+      }
       admin_update_user_profile: {
         Args: {
           p_display_name: string

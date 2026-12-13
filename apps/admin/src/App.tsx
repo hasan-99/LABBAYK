@@ -16,6 +16,7 @@ import './toast.css'
 import './theme.css'
 import './skeleton.css'
 import { ToastProvider, useToastMessage } from './toast'
+import { loadUserCounts, lookUpAccounts, searchDirectory, type UserCounts } from './lib/user-directory'
 
 const nav = ['نظرة عامة', 'الطلبات', 'السائقون', 'المستخدمون', 'التسعير', 'العروض', 'التسويات', 'التنبيهات', 'الدعم والنزاعات', 'الإعدادات']
 const numberFormatter = new Intl.NumberFormat('en-US')
@@ -291,14 +292,14 @@ function DriversPanel({ userId }: { userId: string }) {
   const refresh = useCallback(async () => {
     if (!supabase) return
     if (!hasLoaded.current) setLoading(true)
-    const [drivers, codes, directory] = await Promise.all([
+    const [drivers, codes] = await Promise.all([
       supabase.from('driver_profiles').select('user_id,review_status,vehicle_description,created_at,is_online').order('created_at', { ascending: false }),
       supabase.from('driver_invites').select('id,expires_at,redeemed_at,revoked_at,created_at').order('created_at', { ascending: false }).limit(30),
-      supabase.rpc('admin_list_users'),
     ])
-    if (drivers.error || codes.error || directory.error) setMessage('ما قدرنا نحمّل بيانات السائقين والدعوات.')
+    // Names and emails only for these drivers, not the whole user directory.
+    const usersById = drivers.error ? null : await lookUpAccounts((drivers.data ?? []).map((driver) => driver.user_id))
+    if (drivers.error || codes.error || !usersById) setMessage('ما قدرنا نحمّل بيانات السائقين والدعوات.')
     else {
-      const usersById = new Map((directory.data ?? []).map((entry) => [entry.user_id, entry]))
       setApplications((drivers.data ?? []).map((driver) => {
         const account = usersById.get(driver.user_id)
         return { ...driver, email: account?.email ?? '', display_name: account?.display_name ?? '' }
@@ -678,6 +679,16 @@ function UsersPanel({ onOpen, layout = 'cards' }: { onOpen: (section: string) =>
   const [message, setMessage] = useToastMessage()
   const [query, setQuery] = useState('')
   const [visibleLimit, setVisibleLimit] = useState(50)
+  // Server paging: 50 accounts at a time, searched on the server (paged=false only on an old database,
+  // where the newest 500 come at once and the search runs in the browser as before).
+  const [paged, setPaged] = useState(true)
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [searchedQuery, setSearchedQuery] = useState('')
+  const [counts, setCounts] = useState<UserCounts | null>(null)
+  const requestId = useRef(0)
+  const usersRef = useRef<AdminDirectoryUser[]>([])
+  const searchedRef = useRef('')
   const [editingUser, setEditingUser] = useState<string | null>(null)
   const [displayName, setDisplayName] = useState('')
   const [vehicleDescription, setVehicleDescription] = useState('')
@@ -689,22 +700,58 @@ function UsersPanel({ onOpen, layout = 'cards' }: { onOpen: (section: string) =>
   const editingUserRef = useRef<string | null>(null)
   const hasLoaded = useRef(false)
 
-  const refresh = useCallback(async () => {
+  // keepCount: after an edit, reload as many rows as are shown so the list does not jump back to page one.
+  const loadFirstPage = useCallback(async (search: string, keepCount = false) => {
     if (!supabase) return
+    const id = ++requestId.current
     if (!hasLoaded.current) setLoading(true)
-    const { data, error } = await supabase.rpc('admin_list_users')
-    if (error) setMessage('ما قدرنا نحمّل الحسابات. تأكد من جلسة المدير وحاول مرة ثانية.')
-    else { setUsers(data ?? []); setMessage(''); hasLoaded.current = true }
+    const size = keepCount ? Math.min(Math.max(50, usersRef.current.length), 199) : 50
+    const page = await searchDirectory(search, null, size)
+    if (id !== requestId.current) return
+    if (!page) setMessage('ما قدرنا نحمّل الحسابات. تأكد من جلسة المدير وحاول مرة ثانية.')
+    else {
+      usersRef.current = page.rows; searchedRef.current = search
+      setUsers(page.rows); setHasMore(page.hasMore); setPaged(page.paged); setSearchedQuery(search); setMessage(''); hasLoaded.current = true
+    }
     setLoading(false)
   }, [setMessage])
+  const refresh = useCallback(async () => {
+    await Promise.all([
+      loadFirstPage(searchedRef.current, true),
+      loadUserCounts().then((next) => { if (next) setCounts(next) }),
+    ])
+  }, [loadFirstPage])
   useEffect(() => { void refresh() }, [refresh])
+  // Search on the server a moment after the admin stops typing.
+  useEffect(() => {
+    const search = query.trim()
+    if (!paged || search === searchedRef.current) return
+    const timer = setTimeout(() => { void loadFirstPage(search) }, 300)
+    return () => clearTimeout(timer)
+  }, [query, paged, loadFirstPage])
+  const loadMore = async () => {
+    const last = usersRef.current[usersRef.current.length - 1]
+    if (!last || loadingMore) return
+    const id = requestId.current
+    setLoadingMore(true)
+    const page = await searchDirectory(searchedRef.current, last)
+    setLoadingMore(false)
+    if (id !== requestId.current) return
+    if (!page) { setMessage('ما قدرنا نحمّل المزيد. جرّب مرة ثانية.'); return }
+    const seen = new Set(usersRef.current.map((account) => account.user_id))
+    usersRef.current = [...usersRef.current, ...page.rows.filter((account) => !seen.has(account.user_id))]
+    setUsers(usersRef.current); setHasMore(page.hasMore)
+  }
 
   const normalizedQuery = query.trim().toLocaleLowerCase()
-  const matchingUsers = useMemo(() => users.filter((account) =>
+  const matchingUsers = useMemo(() => paged ? users : users.filter((account) =>
     [account.email, account.display_name, account.user_id, ...account.roles]
       .some((value) => value.toLocaleLowerCase().includes(normalizedQuery)),
-  ), [normalizedQuery, users])
-  const visibleUsers = matchingUsers.slice(0, visibleLimit)
+  ), [normalizedQuery, users, paged])
+  const visibleUsers = paged ? users : matchingUsers.slice(0, visibleLimit)
+  const searching = paged && query.trim() !== searchedQuery
+  const noMatch = paged ? !!searchedQuery : users.length > 0
+  const totalUsers = counts?.total ?? users.length
   const roleLabels: Record<string, string> = {
     customer: 'عميل', driver_pending: 'طلب سائق', driver: 'سائق', super_admin: 'مدير',
   }
@@ -774,15 +821,15 @@ function UsersPanel({ onOpen, layout = 'cards' }: { onOpen: (section: string) =>
     setEditingUser(null); setMessage('تم حفظ الملف وتسجيل التغيير في سجل الإدارة.'); await refresh()
   }
 
-  const pendingDriverCount = users.filter((account) => account.driver_status === 'pending').length
-  const suspendedCount = users.filter((account) => account.account_suspended).length
+  const pendingDriverCount = counts?.pendingDrivers ?? users.filter((account) => account.driver_status === 'pending').length
+  const suspendedCount = counts?.suspended ?? users.filter((account) => account.account_suspended).length
   const accountType = (account: AdminDirectoryUser) => account.roles.includes('super_admin') ? 'المدير' : account.driver_status || account.roles.includes('driver') || account.roles.includes('driver_pending') ? 'السائق' : account.roles.includes('customer') ? 'العميل' : 'المستخدم'
   const roleStyle = (role: string) => role === 'super_admin' ? 'admin' : role === 'driver' ? 'driver' : role === 'driver_pending' ? 'pending' : 'customer'
   const lastLogin = (date: string | null) => date ? mediumDateFormatter.format(new Date(date)) : 'لم يسجّل دخول بعد'
 
   return <div className={`users-page${layout === 'table' ? ' users-page-table' : ''}`} dir="rtl">
     <section className="users-overview" aria-label="ملخص الحسابات">
-      <article className="users-overview-main"><span>إدارة الحسابات</span><strong>{users.length}</strong><small>حساب مسجّل</small></article>
+      <article className="users-overview-main"><span>إدارة الحسابات</span><strong>{totalUsers}</strong><small>حساب مسجّل</small></article>
       <article className="users-overview-stat"><span>طلبات سائقين للمراجعة</span><strong>{pendingDriverCount}</strong></article>
       <article className="users-overview-stat"><span>حسابات موقوفة</span><strong>{suspendedCount}</strong></article>
     </section>
@@ -793,6 +840,7 @@ function UsersPanel({ onOpen, layout = 'cards' }: { onOpen: (section: string) =>
         <button className="refresh-button users-refresh" onClick={() => void refresh()} aria-label="تحديث الحسابات">تحديث</button>
       </div>
       <label className="user-search">ابحث بالاسم أو البريد أو رقم الحساب<input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setVisibleLimit(50) }} placeholder="name@example.com" /></label>
+      {searching && <p className="user-result-count" role="status">عم نبحث…</p>}
       {message && <p className="error-line" role="alert">{message}</p>}
       {loading ? <LoadingSkeleton rows={4}/> : visibleUsers.length ? layout === 'table' ? <div className="users-table-wrap"><table className="users-table"><caption className="users-table-caption">المستخدمون وأدوارهم وحالة حساباتهم وإجراءات الإدارة</caption><thead><tr><th scope="col">المستخدم</th><th scope="col">الدور</th><th scope="col">الحالة</th><th scope="col">آخر دخول</th><th scope="col">الإجراءات</th></tr></thead>{visibleUsers.map((account) => <tbody key={account.user_id}><tr className="users-table-row"><td data-label="المستخدم"><div className="users-account"><strong>{account.display_name || account.email || 'حساب بدون اسم'}</strong><span dir="ltr">{account.email || 'ما في بريد مرتبط'}</span><small dir="ltr">ID · {account.user_id.slice(0, 8)}…</small></div></td><td data-label="الدور"><div className="users-role-list">{account.roles.map((role) => <span className={`users-role role-${roleStyle(role)}`} key={role}>{roleLabels[role] ?? role}</span>)}</div></td><td data-label="الحالة"><div className="users-state-list"><span className={`users-state ${account.account_suspended ? 'state-suspended' : 'state-active'}`}>{account.account_suspended ? 'موقوف' : 'فعّال'}</span><span className={`users-state ${account.email_confirmed ? 'state-confirmed' : 'state-unconfirmed'}`}>{account.email_confirmed ? 'البريد مؤكّد' : 'البريد غير مؤكّد'}</span>{account.driver_status && <span className={`users-state state-driver-${account.driver_status}`}>السائق: {driverLabels[account.driver_status] ?? account.driver_status}</span>}</div></td><td data-label="آخر دخول"><span className="users-last-login">{lastLogin(account.last_sign_in_at)}</span></td><td data-label="الإجراءات"><div className="users-actions">{account.driver_status === 'pending' && <button className="users-review-action" onClick={() => onOpen('السائقون')}>مراجعة طلب السائق</button>}<button className="secondary-button user-edit-button" onClick={() => toggleEdit(account)}>{editingUser === account.user_id ? 'إغلاق التعديل' : `تعديل ${accountType(account)}`}</button>{account.roles.includes('super_admin') ? <span className="users-protected-action">صلاحية المدير محمية</span> : <button className="secondary-button user-access-button" disabled={accessBusyUser === account.user_id} onClick={() => void changeAccountAccess(account)}>{accessBusyUser === account.user_id ? 'عم نحدّث…' : account.account_suspended ? 'إعادة التفعيل' : 'إيقاف الحساب'}</button>}</div></td></tr>{editingUser === account.user_id && <tr className="users-edit-row"><td colSpan={5}><form className="user-edit-form" onSubmit={(event) => void saveProfile(event, account)}><label>اسم المستخدم<input value={displayName} onChange={(event) => setDisplayName(event.target.value)} maxLength={120} required /></label>{account.driver_status && <label>وصف المركبة<input value={vehicleDescription} onChange={(event) => setVehicleDescription(event.target.value)} maxLength={160} placeholder={loadingVehicle ? 'عم نحمّل…' : 'اختياري'} disabled={loadingVehicle||vehicleLoadFailed} /></label>}<label>سبب التعديل<input value={editReason} onChange={(event) => setEditReason(event.target.value)} minLength={5} maxLength={500} required /></label><button className="primary-button" disabled={savingUser||loadingVehicle||vehicleLoadFailed}>{savingUser ? 'عم نحفظ…' : loadingVehicle ? 'عم نحمّل بيانات المركبة…' : vehicleLoadFailed ? 'تعذّر تحميل المركبة' : 'حفظ التغييرات'}</button></form></td></tr>}</tbody>)}</table></div> : <div className="users-directory-list">
         {visibleUsers.map((account) => <article className="user-account-card" key={account.user_id}>
@@ -804,8 +852,10 @@ function UsersPanel({ onOpen, layout = 'cards' }: { onOpen: (section: string) =>
           <div className="users-actions">{account.driver_status === 'pending' && <button className="users-review-action" onClick={() => onOpen('السائقون')}>مراجعة طلب السائق</button>}<button className="secondary-button user-edit-button" onClick={() => toggleEdit(account)}>{editingUser === account.user_id ? 'إغلاق التعديل' : `تعديل ${accountType(account)}`}</button>{account.roles.includes('super_admin') ? <span className="users-protected-action">صلاحية المدير محمية</span> : <button className="secondary-button user-access-button" disabled={accessBusyUser === account.user_id} onClick={() => void changeAccountAccess(account)}>{accessBusyUser === account.user_id ? 'عم نحدّث…' : account.account_suspended ? 'إعادة التفعيل' : 'إيقاف الحساب'}</button>}</div>
           {editingUser === account.user_id && <form className="user-edit-form" onSubmit={(event) => void saveProfile(event, account)}><label>اسم المستخدم<input value={displayName} onChange={(event) => setDisplayName(event.target.value)} maxLength={120} required /></label>{account.driver_status && <label>وصف المركبة<input value={vehicleDescription} onChange={(event) => setVehicleDescription(event.target.value)} maxLength={160} placeholder={loadingVehicle ? 'عم نحمّل…' : 'اختياري'} disabled={loadingVehicle||vehicleLoadFailed} /></label>}<label>سبب التعديل<input value={editReason} onChange={(event) => setEditReason(event.target.value)} minLength={5} maxLength={500} required /></label><button className="primary-button" disabled={savingUser||loadingVehicle||vehicleLoadFailed}>{savingUser ? 'عم نحفظ…' : loadingVehicle ? 'عم نحمّل بيانات المركبة…' : vehicleLoadFailed ? 'تعذّر تحميل المركبة' : 'حفظ التغييرات'}</button></form>}
         </article>)}
-      </div> : <div className="users-empty"><strong>{users.length ? 'ما لقينا حساب يطابق البحث' : 'ما في حسابات بعد'}</strong><p>{users.length ? 'جرّب جزءاً أقصر من الاسم أو البريد.' : 'الحسابات الجديدة رح تظهر هون بعد التسجيل.'}</p></div>}
-      {!loading && <><p className="user-result-count">عرض {visibleUsers.length} من {matchingUsers.length} نتيجة · إجمالي {users.length} حساب (حتى 500)</p>{visibleUsers.length < matchingUsers.length && <button className="secondary-button" onClick={() => setVisibleLimit((current) => Math.min(current + 50, matchingUsers.length))}>عرض 50 مستخدماً إضافياً</button>}</>}
+      </div> : <div className="users-empty"><strong>{noMatch ? 'ما لقينا حساب يطابق البحث' : 'ما في حسابات بعد'}</strong><p>{noMatch ? 'جرّب جزءاً أقصر من الاسم أو البريد.' : 'الحسابات الجديدة رح تظهر هون بعد التسجيل.'}</p></div>}
+      {!loading && (paged
+        ? <><p className="user-result-count">عرض {users.length}{searchedQuery ? ' نتيجة' : ` من ${totalUsers} حساب`}{hasMore ? ' · في غيرهم' : ''}</p>{hasMore && <button className="secondary-button" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? 'لحظة…' : 'عرض 50 مستخدماً إضافياً'}</button>}</>
+        : <><p className="user-result-count">عرض {visibleUsers.length} من {matchingUsers.length} نتيجة · إجمالي {users.length} حساب (حتى 500)</p>{visibleUsers.length < matchingUsers.length && <button className="secondary-button" onClick={() => setVisibleLimit((current) => Math.min(current + 50, matchingUsers.length))}>عرض 50 مستخدماً إضافياً</button>}</>)}
     </section>
   </div>
 }

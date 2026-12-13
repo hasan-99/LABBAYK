@@ -110,6 +110,17 @@ assert.deepEqual(m.filterStores(stores, 'all', 'لَوز').map((s) => s.id), ['s
 assert.deepEqual(m.filterStores(stores, 'all', 'سمنه').map((s) => s.id), ['s1'], 'ة and ه are treated the same');
 assert.equal(m.filterStores(stores, 'bakery', '').length, 0);
 assert.equal(m.filterStores(stores, 'all', 'لا يوجد').length, 0);
+// menus are loaded per store: a store the server found the item in counts even without its menu on the phone
+assert.deepEqual(m.filterStores(stores, 'all', 'زعتر', new Set(['s2'])).map((s) => s.id), ['s2'], 'server item matches count');
+assert.deepEqual(m.filterStores(stores, 'restaurant', 'زعتر', new Set(['s1'])).map((s) => s.id), [], 'the kind filter still applies');
+assert.equal(m.arabicLikePattern('ا'), null, 'one letter does not search');
+assert.equal(m.arabicLikePattern('  '), null);
+assert.equal(m.arabicLikePattern('سمنة'), '%سمن_%', 'ة/ه match either spelling');
+assert.equal(m.arabicLikePattern('أرز'), '%_رز%', 'every alef form matches');
+assert.equal(m.arabicLikePattern('50%_off'), '%50 off%', 'wildcards typed by the person are not wildcards');
+const items = m.mapItemRows([{ id: 'b', category: 'c', name: 'ب', unit: 'u', description: null, emoji: 'e', sort_order: 2 }, { id: 'a', category: 'c', name: 'أ', unit: 'u', description: null, emoji: 'e', sort_order: 1, image_path: 'x.jpg' }], (path) => `https://cdn/${path}`);
+assert.deepEqual(items.map((i) => i.id), ['a', 'b'], 'menu rows keep the admin order');
+assert.equal(items[0].imageUri, 'https://cdn/x.jpg');
 
 // ---------- database rows ----------
 const mapped = m.mapStoreRows([{ id: 'x', name: 'محل', kind: 'weird', area: 'دمشق', open_hour: 8, close_hour: 20, tags: null, icon: 'rocket', tone: 'pink',

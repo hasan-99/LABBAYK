@@ -1,9 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import { AccessibilityInfo, Animated, Easing, Keyboard, Modal, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { Pressable } from '@/components/PressableFeedback';
+import { useItemSearch } from '@/lib/stores-data';
 import { Image } from 'expo-image';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { AppText as Text } from '@/components/AppText';
+import { useOnScrollEnd } from '@/lib/scroll-end';
 import {
   AMOUNT_PRESETS, MAX_AMOUNT, MAX_LINE_QTY, MAX_WEIGHT_GRAMS, PRICE_BY_SHOP, STORE_KINDS, WEIGHT_PRESETS, activeOffers, amountLabel, earnedOffers, isFixedMenuStore, linesCount, lineValueLabel, parseWhole, qtyByItem, requestedAmount, weightLabel, filterStores, groupItems, normalizeArabic, acceptsOrders, hoursLabel, isOpenNow, isPaused, isSoldOut, pauseEndLabel, itemOf, kindLabel, offerProgress, opensLabel, perkText, untilLabel,
   type Cart, type Store, type StoreIcon, type StoreKind, type StoreLine, type StoreMode, type StoreOffer, type StoreTone,
@@ -131,6 +133,8 @@ type FlowProps = {
   lines: StoreLine[]; onAddLine: (store: Store, itemId: string, mode: StoreMode, value: number, qty: number) => void;
   onAddCustomLine: (store: Store, name: string, note: string, mode: Exclude<StoreMode, 'fixed'>, value: number, qty: number) => void;
   onRefresh: () => void; onAnywhere: () => void;
+  /** Loads the opened store's menu (menus are not part of the store list). */
+  onLoadItems?: (storeId: string, force?: boolean) => void;
   scrollRef?: RefObject<ComponentRef<typeof ScrollView> | null>;
   focusItemId?: string | null;
 };
@@ -149,7 +153,9 @@ function StoresList({ stores, loading, failed, online, theme, onOpenStore, onRef
   const [filterOpen, setFilterOpen] = useState(false);
   const [query, setQuery] = useState('');
   const kinds = STORE_KINDS.filter((k) => (stores ?? []).some((s) => s.kind === k.key));
-  const list = filterStores(stores ?? [], kind, query);
+  // menus are loaded per store: the server tells which stores have an item with this name
+  const itemMatches = useItemSearch(query);
+  const list = filterStores(stores ?? [], kind, query, itemMatches);
   const filterOptions = [
     { key: 'all' as const, label: 'كل أنواع المتاجر', count: stores?.length ?? 0 },
     ...kinds.map((k) => ({ key: k.key, label: k.plural, count: (stores ?? []).filter((store) => store.kind === k.key).length })),
@@ -328,8 +334,11 @@ const StoreItemRow = memo(function StoreItemRow({ item, store, open, now, offers
   return before.length === after.length && before.every((line, index) => line === after[index]);
 });
 
-function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, onOpenStore, scrollRef, focusItemId }: FlowProps & { store: Store }) {
+function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, onOpenStore, onLoadItems, scrollRef, focusItemId }: FlowProps & { store: Store }) {
   const p = palettes[theme];
+  // the menu arrives with the store page (saved copy first, then the server when it is older than a few minutes)
+  useEffect(() => { onLoadItems?.(store.id); }, [onLoadItems, store.id]);
+  const menuPending = store.itemsReady === false;
   const cart = useMemo(() => qtyByItem(lines), [lines]);
   const isFixedMenu = isFixedMenuStore(store.kind);
   const [pickId, setPickId] = useState<string | null>(null);
@@ -341,7 +350,9 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   const [customOpen, setCustomOpen] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   // Mount only the first rows so the store opens instantly; the rest follow right after the transition.
-  const [renderAll, setRenderAll] = useState(false);
+  // Items drawn so far: 8 for the first paint, 40 right after, then 40 more each time the customer
+  // scrolls near the end (a shop with hundreds of items used to draw all of them at once).
+  const [renderLimit, setRenderLimit] = useState(8);
   const [flash] = useState(() => new Animated.Value(0));
   const rowRefs = useRef<Record<string, View | null>>({});
   const registerRow = useCallback((id: string, node: View | null) => { rowRefs.current[id] = node; }, []);
@@ -378,16 +389,20 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   };
   const normalizedQuery = normalizeArabic(query);
   const groups = useMemo(() => groupItems(store.items.filter((item) => !isSoldOut(item, now))).map((group) => ({ ...group, items: group.items.filter((item) => (!isFixedMenu || item.fixedPriceMinor != null) && (!normalizedQuery || normalizeArabic(item.name).includes(normalizedQuery))) })).filter((group) => group.items.length > 0), [isFixedMenu, normalizedQuery, now, store.items]);
-  const fullRender = renderAll || !!normalizedQuery || !!focusItemId;
+  const fullRender = !!normalizedQuery || !!focusItemId;
+  const totalShownItems = useMemo(() => groups.reduce((sum, group) => sum + group.items.length, 0), [groups]);
   const shownGroups = useMemo(() => {
     if (fullRender) return groups;
-    let left = 8;
+    let left = renderLimit;
     return groups.map((group) => { const items = group.items.slice(0, Math.max(0, left)); left -= items.length; return { ...group, items }; }).filter((group) => group.items.length > 0);
-  }, [fullRender, groups]);
+  }, [fullRender, groups, renderLimit]);
+  const itemsHidden = fullRender ? 0 : Math.max(0, totalShownItems - renderLimit);
+  const showMoreItems = useCallback(() => setRenderLimit((count) => Math.max(count, 40) + 40), []);
+  useOnScrollEnd(showMoreItems, itemsHidden > 0 && tab !== 'info');
   const reduce = useReduceMotion();
 
   useEffect(() => {
-    const timer = setTimeout(() => setRenderAll(true), 250);
+    const timer = setTimeout(() => setRenderLimit((count) => Math.max(count, 40)), 250);
     return () => clearTimeout(timer);
   }, []);
   useEffect(() => {
@@ -397,7 +412,10 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   }, []);
 
   const goToItem = (itemId: string) => {
-    setSheet(false); setTab('menu'); setFlashId(itemId); setRenderAll(true);
+    setSheet(false); setTab('menu'); setFlashId(itemId);
+    // draw the menu down to that item (and a few after it) so the scroll can reach it
+    const index = groups.flatMap((group) => group.items).findIndex((item) => item.id === itemId);
+    setRenderLimit((count) => index < 0 ? Number.MAX_SAFE_INTEGER : Math.max(count, index + 20));
     flash.setValue(1); Animated.timing(flash, { toValue: 0, duration: reduce ? 400 : 1500, useNativeDriver: false }).start(() => setFlashId(null));
     setTimeout(() => {
       const node = rowRefs.current[itemId]; const inner = (scrollRef?.current as unknown as { getInnerViewRef?: () => View | null } | null)?.getInnerViewRef?.();
@@ -465,13 +483,17 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
         </Pressable>
       </View>
       {customOpen ? <CustomItemForm p={p} theme={theme} restaurant={isFixedMenu} initialName={query.trim()} onCancel={() => setCustomOpen(false)} onAdd={(name, note, mode, value, qty) => { onAddCustomLine(store, name, note, mode, value, qty); setCustomOpen(false); setQuery(''); }} /> : null}
-      {groups.length === 0 && !normalizedQuery ? <View style={{ marginTop: 14, padding: 16, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border, gap: 10 }}><Text style={{ color: p.muted, fontSize: 13.5, lineHeight: 22, textAlign: 'center' }}>{isFixedMenu ? 'المنيو قيد التجهيز. فيك تبعت طلبك الخاص من الزر فوق.' : 'ما أضفنا أصنافاً لهالمحل لسا؛ فيك تكتب الصنف اللي بدك ياه من الزر فوق.'}</Text></View>
+      {menuPending ? (store.itemsFailed
+        ? <View style={{ marginTop: 14, padding: 16, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border, gap: 10, alignItems: 'center' }}><Text style={{ color: p.muted, fontSize: 13.5, lineHeight: 22, textAlign: 'center' }}>{online ? 'ما قدرنا نحمّل أصناف المحل.' : 'تحتاج اتصال لتحميل أصناف هالمحل أول مرة.'}</Text><Pressable onPress={() => onLoadItems?.(store.id, true)} accessibilityRole="button" style={{ height: 42, paddingHorizontal: 18, borderRadius: 13, backgroundColor: LIME, justifyContent: 'center' }}><Text style={{ color: INK, fontSize: 14, fontWeight: '900' }}>إعادة المحاولة</Text></Pressable></View>
+        : <View accessibilityLabel="عم نحمّل أصناف المحل" style={{ marginTop: 16, gap: 10 }}>{[0, 1, 2, 3].map((i) => <View key={i} style={{ height: 64, borderRadius: 16, backgroundColor: p.raised, opacity: 0.6 }} />)}</View>)
+      : groups.length === 0 && !normalizedQuery ? <View style={{ marginTop: 14, padding: 16, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border, gap: 10 }}><Text style={{ color: p.muted, fontSize: 13.5, lineHeight: 22, textAlign: 'center' }}>{isFixedMenu ? 'المنيو قيد التجهيز. فيك تبعت طلبك الخاص من الزر فوق.' : 'ما أضفنا أصنافاً لهالمحل لسا؛ فيك تكتب الصنف اللي بدك ياه من الزر فوق.'}</Text></View>
         : shownGroups.map((group) => <View key={group.category}>
           <Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900', marginTop: 18, marginBottom: 2 }}>{group.category}</Text>
           {group.items.map((item) => {
             return <StoreItemRow key={item.id} item={item} store={store} open={open} now={now} offers={offers} cart={cart} lines={lines} picked={pickId === item.id} flashing={flashId === item.id} flash={flash} registerRow={registerRow} setPickId={setPickId} onAddLine={addLine} p={p} theme={theme} />;
           })}
         </View>)}
+      {!menuPending && itemsHidden > 0 ? <Pressable onPress={showMoreItems} accessibilityRole="button" style={{ marginTop: 12, minHeight: 46, borderRadius: 15, borderWidth: 1, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 13.5, fontWeight: '800' }}>عرض باقي الأصناف ({itemsHidden})</Text></Pressable> : null}
       {normalizedQuery && groups.length === 0 ? <View style={{ marginTop: 14, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, gap: 9 }}>
         <Text style={{ color: p.text, fontSize: 13.5, lineHeight: 21, textAlign: 'right' }}>ما لقينا «{query.trim()}» ضمن أصناف {store.name}.</Text>
       </View> : null}
