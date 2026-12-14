@@ -2330,6 +2330,19 @@ function knownAdminNames(): Record<string, string> {
 /** Manual refresh: names already loaded are looked up again (and waited for) on the next loadAdminNames. */
 function invalidateAdminNames() { adminNamesForcedAt = Date.now(); }
 
+// Names read straight from profiles (an admin can read every profile). Used when the name functions
+// fail, so lists show people's names instead of «#cc9c02». Accounts without a display name stay unnamed.
+async function namesFromProfiles(ids: string[]): Promise<void> {
+  if (!supabase || !ids.length) return;
+  const chunks: string[][] = [];
+  for (let index = 0; index < ids.length; index += 100) chunks.push(ids.slice(index, index + 100));
+  const results = await Promise.all(chunks.map((chunk) => supabase!.from('profiles').select('id,display_name').in('id', chunk)));
+  if (results.some((result) => result.error)) return;
+  const at = Date.now();
+  for (const id of ids) adminNames.set(id, { name: '', at });
+  for (const result of results) for (const row of result.data ?? []) adminNames.set(row.id, { name: row.display_name?.trim() ?? '', at });
+}
+
 async function lookUpAdminNames(ids: string[]): Promise<void> {
   if (!supabase || !ids.length) return;
   if (adminNamesFunction !== 'missing') {
@@ -2345,8 +2358,8 @@ async function lookUpAdminNames(ids: string[]): Promise<void> {
       for (const result of results) for (const row of result.data ?? []) adminNames.set(row.user_id, { name: row.name, at });
       return;
     }
-    // A network or permission error keeps the names we have; only a missing function switches paths.
-    if (!isSchemaError(failure)) return;
+    // Any other failure (permission, timeout): names from profiles instead; only a missing function switches paths.
+    if (!isSchemaError(failure)) { console.warn('admin names: admin_user_names failed', failure); await namesFromProfiles(ids); return; }
     adminNamesFunction = 'missing';
   }
   if (Date.now() - adminDirectory.at < 5 * 60 * 1000 && adminDirectory.at > adminNamesForcedAt) {
@@ -2364,7 +2377,10 @@ async function lookUpAdminNames(ids: string[]): Promise<void> {
       adminDirectory = { at, request: adminDirectory.request };
     } finally { adminDirectory.request = null; }
   })();
+  const directoryAt = adminDirectory.at;
   await adminDirectory.request;
+  // The directory did not load: fall back to profiles rather than marking everyone as unnamed.
+  if (adminDirectory.at === directoryAt) { await namesFromProfiles(ids); return; }
   const at = Date.now();
   for (const id of ids) if (!adminNames.has(id)) adminNames.set(id, { name: '', at });
 }
@@ -2583,7 +2599,7 @@ function AdminEmpty({ title, hint }: { title: string; hint: string }) {
   return <View style={{ alignItems: 'center', padding: 32, gap: 6 }}><Text style={{ color: color.text, fontSize: 17, fontWeight: '900' }}>{title}</Text><Text style={{ color: color.muted, fontSize: 13.5, textAlign: 'center' }}>{hint}</Text></View>;
 }
 
-type AdminDriverRow = Pick<Database['public']['Tables']['driver_profiles']['Row'], 'user_id' | 'review_status' | 'vehicle_description' | 'created_at' | 'is_online'>;
+type AdminDriverRow = Pick<Database['public']['Tables']['driver_profiles']['Row'], 'user_id' | 'review_status' | 'vehicle_description' | 'created_at' | 'is_online'> & { first_name?: string | null; last_name?: string | null };
 type AdminInviteRow = { id: string; expires_at: string; redeemed_at: string | null; revoked_at: string | null; created_at: string };
 type AdminDriversData = { rows: AdminDriverRow[]; names: Record<string, string>; busyDrivers: Record<string, boolean>; avatarUrls?: Record<string, string>; avatarPaths?: Record<string, string> };
 type AdminApplicantDetails = { first_name?: string | null; last_name?: string | null; age: number | null; phone_e164: string | null; vehicle_type?: string | null; vehicle_description: string | null; created_at: string; review_status: string };
@@ -2596,10 +2612,18 @@ function AdminApplicantSheet({ applicantId, name, avatar, working, online, onRev
   const [details, setDetails] = useState<AdminApplicantDetails | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
+  // The account's email (and name) from the admin names function; undefined while loading.
+  const [account, setAccount] = useState<{ email: string; name: string } | { error: string } | undefined>(undefined);
   useEffect(() => {
     if (!supabase) return;
     const client = supabase;
     let active = true;
+    void client.rpc('admin_user_names', { p_ids: [applicantId] }).then(({ data, error }) => {
+      if (!active) return;
+      if (error) { console.warn('driver sheet: admin_user_names failed', error); setAccount({ error: error.code || 'net' }); return; }
+      const row = data?.[0];
+      setAccount({ email: row?.email ?? '', name: row?.display_name?.trim() ?? '' });
+    });
     void (async () => {
       let result = await client.from('driver_profiles').select('first_name,last_name,age,phone_e164,vehicle_type,vehicle_description,created_at,review_status').eq('user_id', applicantId).maybeSingle();
       // Older database without the application columns: show what it has.
@@ -2610,7 +2634,10 @@ function AdminApplicantSheet({ applicantId, name, avatar, working, online, onRev
     })();
     return () => { active = false; };
   }, [applicantId, attempt]);
-  const fullName = [details?.first_name, details?.last_name].filter(Boolean).join(' ') || name;
+  const accountName = account && 'name' in account ? account.name : '';
+  const fullName = [details?.first_name, details?.last_name].filter(Boolean).join(' ') || accountName || name;
+  const statusLabel = details?.review_status === 'approved' ? 'سائق معتمد' : details?.review_status === 'suspended' ? 'سائق موقوف مؤقتاً' : details?.review_status === 'rejected' ? 'طلب مرفوض' : 'طلب انضمام كسائق';
+  const emailValue: ReactNode = account === undefined ? '…' : 'error' in account ? `ما قدرنا نجيبه (${account.error})` : account.email ? <Text selectable numberOfLines={1} style={{ flexShrink: 1, color: color.text, fontSize: 14.5, fontWeight: '800', writingDirection: 'ltr' }}>{account.email}</Text> : 'ما في إيميل (دخل بالرقم)';
   const vehicle = details?.vehicle_type ? (details.vehicle_type === 'none' ? APPLICANT_VEHICLE.none : (APPLICANT_VEHICLE[details.vehicle_type] ?? details.vehicle_description ?? '—')) : (details?.vehicle_description || 'غير محدد');
   const decide = async (approved: boolean) => { if (await onReview(approved)) onClose(); };
   const row = (label: string, value: ReactNode, last = false) => <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 12, borderBottomWidth: last ? 0 : 1, borderBottomColor: color.border }}>
@@ -2627,16 +2654,16 @@ function AdminApplicantSheet({ applicantId, name, avatar, working, online, onRev
           {avatar}
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text numberOfLines={2} style={{ color: color.text, fontSize: 19, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{fullName}</Text>
-            <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl', marginTop: 2 }}>طلب انضمام كسائق{details ? ` · ${timeAgo(details.created_at)}` : ''}</Text>
+            <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl', marginTop: 2 }}>{statusLabel}{details ? ` · ${timeAgo(details.created_at)}` : ''}</Text>
           </View>
           <Pressable onPress={onClose} disabled={working} hitSlop={8} accessibilityRole="button" accessibilityLabel="إغلاق" style={{ width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: color.raised }}><Text style={{ color: color.muted, fontSize: 16, fontWeight: '900' }}>✕</Text></Pressable>
         </View>
-        {state === 'loading' ? <View style={{ gap: 12, paddingVertical: 8 }} accessibilityRole="progressbar" accessibilityLabel="تحميل معلومات الطلب"><SkeletonBlock width="70%" height={14} /><SkeletonBlock width="55%" height={14} /><SkeletonBlock width="80%" height={14} /><SkeletonBlock width="45%" height={14} /></View>
-          : state === 'error' ? <View style={{ gap: 10, paddingVertical: 8 }}><Text style={{ color: color.muted, fontSize: 13.5, textAlign: 'right' }}>ما قدرنا نحمّل معلومات الطلب.</Text><Pressable onPress={() => { setState('loading'); setAttempt((n) => n + 1); }} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 13, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 14, fontWeight: '800' }}>جرّب مرة ثانية</Text></Pressable></View>
+        {state === 'loading' ? <View style={{ gap: 12, paddingVertical: 8 }} accessibilityRole="progressbar" accessibilityLabel="تحميل معلومات السائق"><SkeletonBlock width="70%" height={14} /><SkeletonBlock width="55%" height={14} /><SkeletonBlock width="80%" height={14} /><SkeletonBlock width="45%" height={14} /></View>
+          : state === 'error' ? <View style={{ gap: 10, paddingVertical: 8 }}><Text style={{ color: color.muted, fontSize: 13.5, textAlign: 'right' }}>ما قدرنا نحمّل معلومات السائق.</Text><Pressable onPress={() => { setState('loading'); setAttempt((n) => n + 1); }} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 13, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 14, fontWeight: '800' }}>جرّب مرة ثانية</Text></Pressable></View>
           : details ? <>
             <View style={{ borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, paddingHorizontal: 14 }}>
-              {details.first_name ? row('الاسم', details.first_name) : null}
-              {details.last_name ? row('الكنية', details.last_name) : null}
+              {row('الاسم', fullName)}
+              {row('الإيميل', emailValue)}
               {row('العمر', details.age ? `${details.age} سنة` : 'غير محدد')}
               {row('رقم التواصل', details.phone_e164 ? <Text selectable style={{ color: color.text, fontSize: 15, fontWeight: '800', writingDirection: 'ltr' }}>{ltrPhone(details.phone_e164)}</Text> : 'غير محدد')}
               {row('وسيلة التوصيل', vehicle, true)}
@@ -2648,7 +2675,7 @@ function AdminApplicantSheet({ applicantId, name, avatar, working, online, onRev
             {pending ? <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8, marginTop: 4 }}>
               <Pressable disabled={working || !online} onPress={() => void decide(true)} accessibilityRole="button" accessibilityState={{ busy: working }} style={{ flex: 1, minHeight: 50, borderRadius: 15, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: working || !online ? 0.55 : 1 }}>{working ? <ActivityIndicator size="small" color={color.background} /> : null}<Text style={{ color: color.background, fontSize: 15, fontWeight: '900' }}>{working ? 'لحظة…' : 'قبول'}</Text></Pressable>
               <Pressable disabled={working || !online} onPress={() => void decide(false)} accessibilityRole="button" style={{ flex: 1, minHeight: 50, borderRadius: 15, borderWidth: 1, borderColor: adminTone.bad.fg, alignItems: 'center', justifyContent: 'center', opacity: working || !online ? 0.55 : 1 }}><Text style={{ color: adminTone.bad.fg, fontSize: 15, fontWeight: '900' }}>رفض</Text></Pressable>
-            </View> : <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right' }}>تمت مراجعة هذا الطلب.</Text>}
+            </View> : null}
           </> : null}
       </View>
     </View>
@@ -2676,10 +2703,14 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
   const channelKey = useRef(newRequestKey());
   const refresh = useCallback(async () => {
     if (!supabase) return;
-    const [driverResult, orderResult] = await Promise.all([
-      supabase.from('driver_profiles').select('user_id,review_status,vehicle_description,created_at,is_online').order('created_at', { ascending: false }),
-      supabase.from('orders').select('driver_id').in('status', ['accepted', 'assigned', 'shopping', 'awaiting_approval', 'purchased', 'delivering']),
+    const client = supabase;
+    // The application's first and last name name a driver whose account has no display name yet.
+    const driversWith = (columns: string) => client.from('driver_profiles').select(columns).order('created_at', { ascending: false }).returns<AdminDriverRow[]>();
+    let [driverResult, orderResult] = await Promise.all([
+      driversWith('user_id,review_status,vehicle_description,created_at,is_online,first_name,last_name'),
+      client.from('orders').select('driver_id').in('status', ['accepted', 'assigned', 'shopping', 'awaiting_approval', 'purchased', 'delivering']),
     ]);
+    if (driverResult.error && isSchemaError(driverResult.error)) driverResult = await driversWith('user_id,review_status,vehicle_description,created_at,is_online');
     const previous = readMemory<AdminDriversData>(memoryKey)?.value;
     let nameMap = previous?.names ?? knownAdminNames();
     const next: AdminDriversData = { rows: previous?.rows ?? [], names: nameMap, busyDrivers: previous?.busyDrivers ?? {}, avatarUrls: previous?.avatarUrls ?? {}, avatarPaths: previous?.avatarPaths ?? {} };
@@ -2715,7 +2746,8 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
   }, [online, onRealtime]);
   const pending = rows.filter((row) => row.review_status === 'pending');
   useEffect(() => { onBadge('drivers', pending.length); }, [pending.length, onBadge]);
-  const nameOf = (id: string) => names[id] ?? '#' + id.slice(0, 6);
+  const applicationNames = useMemo(() => Object.fromEntries(rows.flatMap((row) => { const full = [row.first_name, row.last_name].filter((part) => part?.trim()).join(' ').trim(); return full ? [[row.user_id, full]] : []; })), [rows]);
+  const nameOf = (id: string) => names[id] || applicationNames[id] || '#' + id.slice(0, 6);
   // متاح: approved, online and free. مشغول: has an order on the way. غير متصل: everyone else (offline, suspended, rejected).
   const kindOf = (row: AdminDriverRow): 'free' | 'busy' | 'off' => row.review_status === 'approved' && busyDrivers[row.user_id] ? 'busy' : row.review_status === 'approved' && row.is_online ? 'free' : 'off';
   const members = rows.filter((row) => row.review_status !== 'pending');
@@ -2760,7 +2792,7 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
         <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: 2, marginTop: 4 }}><Text style={{ color: color.text, fontSize: 15, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>الفريق</Text><Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '700' }}>المتاح أول</Text></View>
         <AdminSegment items={[{ key: 'all', label: `الكل ${members.length}` }, { key: 'free', label: `متاح ${kindCount.free}` }, { key: 'busy', label: `مشغول ${kindCount.busy}` }, { key: 'off', label: `غير متصل ${kindCount.off}` }]} value={segment} onChange={setSegment} />
         {team.length ? <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, overflow: 'hidden' }}>
-          {team.map((row, index) => { const status = statusOf(row); return <View key={row.user_id} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: index ? 1 : 0, borderTopColor: color.border }}>{avatar(row.user_id)}<View style={{ flex: 1 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 15, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{nameOf(row.user_id)}</Text><Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{row.vehicle_description || 'بدون وصف للمركبة'}</Text></View><AdminPill label={status.label} tone={status.tone} /></View>; })}
+          {team.map((row, index) => { const status = statusOf(row); return <Pressable key={row.user_id} onPress={() => setOpenApplicant(row.user_id)} accessibilityRole="button" accessibilityLabel={`${nameOf(row.user_id)}، ${status.label}. شوف معلومات السائق`} style={({ pressed }) => ({ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: index ? 1 : 0, borderTopColor: color.border, backgroundColor: pressed ? color.raised : 'transparent' })}>{avatar(row.user_id)}<View style={{ flex: 1 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 15, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{nameOf(row.user_id)}</Text><Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{row.vehicle_description || 'بدون وصف للمركبة'}</Text></View><AdminPill label={status.label} tone={status.tone} /></Pressable>; })}
         </View> : <AdminEmpty title="ما في سائقين هون" hint={segment === 'free' ? 'ما في سائق متاح حالياً.' : segment === 'busy' ? 'ما حدا عنده طلب هلق.' : segment === 'off' ? 'كل السائقين متصلين.' : 'السائقين المسجلين بيظهروا هون.'} />}
       </View>
     </>}
