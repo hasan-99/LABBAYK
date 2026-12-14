@@ -15,7 +15,7 @@ import { Webhook } from "npm:standardwebhooks@1.0.0";
 
 const MSGPLUS_URL = "https://sms.msgplus.tech/api/v1/send";
 
-type HookPayload = { user?: { phone?: string }; sms?: { otp?: string } };
+type HookPayload = { user?: { phone?: string; new_phone?: string }; sms?: { otp?: string; phone?: string } };
 
 // Supabase reads { error: { http_code, message } } and shows the message to the app.
 const fail = (status: number, message: string) => new Response(JSON.stringify({ error: { http_code: status, message } }), {
@@ -45,7 +45,12 @@ Deno.serve(async (request) => {
     return fail(401, "Invalid hook signature");
   }
 
-  const phone = (payload.user?.phone ?? "").replace(/\D/g, "");
+  // Auth supplies the destination in sms.phone. Older hooks may only include user fields.
+  // A pending change can coexist with a login, so never guess between two numbers.
+  const current = payload.user?.phone;
+  const pending = payload.user?.new_phone;
+  const destination = payload.sms?.phone ?? (current && pending && current !== pending ? undefined : pending || current);
+  const phone = typeof destination === "string" ? destination.replace(/^\+/, "") : "";
   const otp = payload.sms?.otp ?? "";
   if (!phone || !otp) return fail(400, "Missing phone or code");
   // Syrian mobiles only: nobody can make us pay for messages abroad by calling the API directly.
