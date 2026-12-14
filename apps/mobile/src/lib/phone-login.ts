@@ -73,6 +73,12 @@ export function isPhoneTakenError(error: unknown): boolean {
 export const SYRIA_FLAG = '<svg viewBox="0 0 30 20" xmlns="http://www.w3.org/2000/svg"><rect width="30" height="6.67" fill="#007A3D"/><rect y="6.67" width="30" height="6.66" fill="#FFFFFF"/><rect y="13.33" width="30" height="6.67" fill="#000000"/><polygon fill="#CE1126" points="9.00,7.30 9.65,9.11 11.57,9.17 10.05,10.34 10.59,12.18 9.00,11.10 7.41,12.18 7.95,10.34 6.43,9.17 8.35,9.11"/><polygon fill="#CE1126" points="15.00,7.30 15.65,9.11 17.57,9.17 16.05,10.34 16.59,12.18 15.00,11.10 13.41,12.18 13.95,10.34 12.43,9.17 14.35,9.11"/><polygon fill="#CE1126" points="21.00,7.30 21.65,9.11 23.57,9.17 22.05,10.34 22.59,12.18 21.00,11.10 19.41,12.18 19.95,10.34 18.43,9.17 20.35,9.11"/></svg>';
 
 /** Too many codes asked for this number (Supabase rate limit). */
+// The database refuses a new phone account when the number is already saved on an existing
+// account (supabase migration «block_phone_signup_on_existing_account»).
+export function isPhoneOnExistingAccountError(error: unknown): boolean {
+  const e = error as { message?: unknown } | null;
+  return String(e?.message ?? '').includes('phone_saved_on_existing_account');
+}
 export function isTooManyCodesError(error: unknown): boolean {
   const e = error as { code?: unknown; status?: unknown; message?: unknown } | null;
   return e?.code === 'over_sms_send_rate_limit' || e?.code === 'over_request_rate_limit' || e?.status === 429 || /for security purposes|rate limit/i.test(String(e?.message ?? ''));

@@ -43,5 +43,7 @@ assert.equal(m.isTooManyCodesError({ message: 'Token has expired or is invalid' 
 assert.equal(m.isPhoneTakenError({ code: 'phone_exists', message: 'Phone number already registered by another user' }), true);
 assert.equal(m.isPhoneTakenError({ message: 'A user with this phone number has already been registered' }), true);
 assert.equal(m.isPhoneTakenError({ code: 'otp_expired', message: 'Token has expired or is invalid' }), false);
+assert.equal(m.isPhoneOnExistingAccountError({ status: 400, message: 'phone_saved_on_existing_account' }), true);
+assert.equal(m.isPhoneOnExistingAccountError({ code: 'otp_disabled', message: 'Signups not allowed for otp' }), false);
 
 console.log('phone-login: all checks passed');
