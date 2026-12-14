@@ -280,6 +280,8 @@ export type Database = {
           loyalty_enabled: boolean
           updated_at: string
           updated_by: string | null
+          welcome_enabled: boolean
+          welcome_free_orders: number
         }
         Insert: {
           coming_soon_text?: string
@@ -287,6 +289,8 @@ export type Database = {
           loyalty_enabled?: boolean
           updated_at?: string
           updated_by?: string | null
+          welcome_enabled?: boolean
+          welcome_free_orders?: number
         }
         Update: {
           coming_soon_text?: string
@@ -294,6 +298,8 @@ export type Database = {
           loyalty_enabled?: boolean
           updated_at?: string
           updated_by?: string | null
+          welcome_enabled?: boolean
+          welcome_free_orders?: number
         }
         Relationships: []
       }
@@ -788,6 +794,7 @@ export type Database = {
           loyalty_discount_minor: number
           loyalty_points_redeemed: number
           loyalty_discount_tier_points: number
+          welcome_free_delivery: boolean
             delivery_quote_approved_at: string | null
             delivery_quote_set_at: string | null
             delivery_quote_set_by: string | null
@@ -842,6 +849,7 @@ export type Database = {
           loyalty_discount_minor?: number
           loyalty_points_redeemed?: number
           loyalty_discount_tier_points?: number
+          welcome_free_delivery?: boolean
             delivery_quote_approved_at?: string | null
             delivery_quote_set_at?: string | null
             delivery_quote_set_by?: string | null
@@ -896,6 +904,7 @@ export type Database = {
           loyalty_discount_minor?: number
           loyalty_points_redeemed?: number
           loyalty_discount_tier_points?: number
+          welcome_free_delivery?: boolean
             delivery_quote_approved_at?: string | null
             delivery_quote_set_at?: string | null
             delivery_quote_set_by?: string | null
@@ -1477,6 +1486,14 @@ export type Database = {
       set_loyalty_offer: {
         Args: { p_enabled: boolean; p_coming_soon_text: string; p_reason: string }
         Returns: undefined
+      }
+      set_welcome_offer: {
+        Args: { p_enabled: boolean; p_free_orders: number; p_reason: string }
+        Returns: undefined
+      }
+      get_welcome_offer: {
+        Args: never
+        Returns: { enabled: boolean; free_orders: number; remaining: number; order_ids: string[] }[]
       }
       set_global_delivery_fee: {
         Args: { p_fee_minor: number; p_reason: string }
