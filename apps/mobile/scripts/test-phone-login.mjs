@@ -40,4 +40,8 @@ assert.equal(m.isTooManyCodesError({ code: 'over_sms_send_rate_limit', status: 4
 assert.equal(m.isTooManyCodesError({ message: 'For security purposes, you can only request this after 52 seconds.' }), true);
 assert.equal(m.isTooManyCodesError({ message: 'Token has expired or is invalid' }), false);
 
+assert.equal(m.isPhoneTakenError({ code: 'phone_exists', message: 'Phone number already registered by another user' }), true);
+assert.equal(m.isPhoneTakenError({ message: 'A user with this phone number has already been registered' }), true);
+assert.equal(m.isPhoneTakenError({ code: 'otp_expired', message: 'Token has expired or is invalid' }), false);
+
 console.log('phone-login: all checks passed');

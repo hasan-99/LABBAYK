@@ -53,7 +53,8 @@ Deno.serve(async (request) => {
         to: `+${phone}`,
         channel: "auto",
         messageType: "free_text",
-        content: { text: `رمز الدخول إلى لَبّيك: ${otp}\nلا تعطِ هذا الرمز لأحد.` },
+        // One wording for both uses: signing in with the number and confirming a number added to an account.
+        content: { text: `رمز التأكيد من لَبّيك: ${otp}\nلا تعطِ هذا الرمز لأحد.` },
       }),
       signal: AbortSignal.timeout(15000),
     });
