@@ -2799,22 +2799,36 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
   const channelKey = useRef(newRequestKey());
   const refresh = useCallback(async () => {
     if (!supabase) return;
-    const [balanceResult, driverResult] = await Promise.all([
-      supabase.rpc('get_driver_wallet_balances'),
-      supabase.from('driver_profiles').select('user_id').eq('review_status', 'approved').order('created_at'),
+    const client = supabase;
+    const load = () => Promise.all([
+      client.rpc('get_driver_wallet_balances'),
+      client.from('driver_profiles').select('user_id').eq('review_status', 'approved').order('created_at'),
     ]);
-    const nameMap = balanceResult.error || driverResult.error
-      ? readMemory<AdminMoneyData>(memoryKey)?.value.names ?? knownAdminNames()
-      : await loadAdminNames([...(driverResult.data ?? []).map((row) => row.user_id), ...(balanceResult.data ?? []).map((row) => row.driver_id)]);
-    if (balanceResult.error || driverResult.error) setMessage('ما قدرنا نحمّل بيانات المال. جرّب التحديث.');
-    else {
-      const map: Record<string, number> = {};
-      for (const row of balanceResult.data ?? []) map[row.driver_id] = row.balance_minor;
-      const next: AdminMoneyData = { balances: map, drivers: (driverResult.data ?? []).map((row) => row.user_id), names: nameMap };
-      setBalances(next.balances); setDrivers(next.drivers);
-      writeMemory(memoryKey, next);
+    let [balanceResult, driverResult] = await load();
+    // One quiet retry: a weak connection often fails once and then answers.
+    if (balanceResult.error || driverResult.error) {
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      [balanceResult, driverResult] = await load();
     }
-    setNames(nameMap); setLoading(false);
+    // Balances that answered are shown even if the driver list failed (drivers with a balance still appear).
+    const previous = readMemory<AdminMoneyData>(memoryKey)?.value;
+    const next: AdminMoneyData = {
+      balances: balanceResult.error ? previous?.balances ?? {} : Object.fromEntries((balanceResult.data ?? []).map((row) => [row.driver_id, row.balance_minor])),
+      drivers: driverResult.error ? previous?.drivers ?? [] : (driverResult.data ?? []).map((row) => row.user_id),
+      names: previous?.names ?? knownAdminNames(),
+    };
+    if (!balanceResult.error || !driverResult.error) next.names = await loadAdminNames([...next.drivers, ...Object.keys(next.balances)]);
+    const failed = balanceResult.error ?? driverResult.error;
+    if (failed) {
+      console.warn('admin money: load failed', balanceResult.error ? 'balances' : 'drivers', failed);
+      // The short code tells what went wrong (missing function, permission, timeout) without guessing.
+      const code = (failed as { code?: string }).code || 'net';
+      setMessage(isNetworkError(failed) ? 'الاتصال ضعيف، ما قدرنا نحدّث بيانات المال. جرّب التحديث.' : `ما قدرنا نحمّل ${balanceResult.error ? 'أرصدة السائقين' : 'قائمة السائقين'}. جرّب التحديث. (${code})`);
+    }
+    // Without balances every driver would look settled, so the driver list alone is not shown.
+    if (!balanceResult.error) { setBalances(next.balances); if (!driverResult.error) setDrivers(next.drivers); }
+    if (!failed) writeMemory(memoryKey, next);
+    setNames(next.names); setLoading(false);
   }, [setMessage, memoryKey]);
   const { onRealtime, refreshNow } = useAdminTabRefresh(active, refresh, memoryKey);
   useEffect(() => {
