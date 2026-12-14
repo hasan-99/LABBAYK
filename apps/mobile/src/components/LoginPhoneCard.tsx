@@ -5,7 +5,7 @@ import { AppText as Text } from '@/components/AppText';
 import { Pressable } from '@/components/PressableFeedback';
 import { useAppToast } from '@/components/Toast';
 import { isNetworkError } from '@/lib/postgrest-errors';
-import { formatSyrianNational, isPhoneLoginOffError, isPhoneTakenError, isSyrianMobile, isTooManyCodesError, loginPhoneLabel, SYRIA_FLAG, syrianMobileE164, syrianMobileTyping } from '@/lib/phone-login';
+import { formatSyrianNational, isPhoneLoginOffError, isPhoneTakenError, isSmsSendFailure, isSyrianMobile, isTooManyCodesError, loginPhoneLabel, SYRIA_FLAG, syrianMobileE164, syrianMobileTyping } from '@/lib/phone-login';
 import { supabase } from '@/lib/supabase';
 
 type Palette = { text: string; muted: string; surface: string; raised: string; border: string; primary: string; background: string };
@@ -37,7 +37,8 @@ export function LoginPhoneCard({ palette: c }: { palette: Palette }) {
     if (!supabase || !valid || busy) return false;
     const { error } = await supabase.auth.updateUser({ phone: syrianMobileE164(input) });
     if (!error) return true;
-    showToast(isNetworkError(error) ? 'تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.'
+    showToast(isSmsSendFailure(error) ? 'ما قدرنا نبعت رسالة الرمز هلق. جرّب بعد شوي، وإذا تكرر احكينا.'
+      : isNetworkError(error) ? 'تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.'
       : isPhoneTakenError(error) ? 'هالرقم مربوط بحساب تاني. إذا هو إلك احكينا عالواتساب لنساعدك.'
       : isTooManyCodesError(error) ? 'طلبت رمز من شوي. استنى دقيقة وجرّب مرة ثانية.'
       : isPhoneLoginOffError(error) ? 'تأكيد الرقم مو متاح هلق. جرّب بعدين.'

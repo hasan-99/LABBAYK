@@ -79,6 +79,13 @@ export function isPhoneOnExistingAccountError(error: unknown): boolean {
   const e = error as { message?: unknown } | null;
   return String(e?.message ?? '').includes('phone_saved_on_existing_account');
 }
+// The server answered but could not send the SMS (our send-sms hook failed: provider refused, did not
+// answer, or is not set up). supabase-js reports 502/503/504 as a "retryable fetch" error, which would
+// otherwise read as "no internet".
+export function isSmsSendFailure(error: unknown): boolean {
+  const status = (error as { status?: unknown } | null)?.status;
+  return typeof status === 'number' && status >= 500;
+}
 export function isTooManyCodesError(error: unknown): boolean {
   const e = error as { code?: unknown; status?: unknown; message?: unknown } | null;
   return e?.code === 'over_sms_send_rate_limit' || e?.code === 'over_request_rate_limit' || e?.status === 429 || /for security purposes|rate limit/i.test(String(e?.message ?? ''));

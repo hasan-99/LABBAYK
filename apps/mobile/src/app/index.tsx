@@ -3245,14 +3245,27 @@ function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnre
   const { colors: color } = useMobileTheme();
   const adminTone = useAdminTone();
   const [loyalty, setLoyalty] = useState<boolean | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const loadLoyalty = useCallback(async () => {
+    if (!supabase) return;
+    const { data, error } = await supabase.from('app_offers').select('loyalty_enabled').eq('id', 1).maybeSingle();
+    if (!error && data) setLoyalty(data.loyalty_enabled);
+  }, []);
   useEffect(() => {
     if (!supabase) return;
     let live = true;
     void supabase.from('app_offers').select('loyalty_enabled').eq('id', 1).maybeSingle().then(({ data, error }) => { if (live && !error && data) setLoyalty(data.loyalty_enabled); });
     return () => { live = false; };
   }, []);
+  // Pull to refresh: the offers switch, and the account itself (a number confirmed elsewhere shows up).
+  const refresh = async () => {
+    if (!supabase || refreshing) return;
+    setRefreshing(true);
+    try { await Promise.all([loadLoyalty(), supabase.auth.refreshSession().catch(() => undefined)]); }
+    finally { setRefreshing(false); }
+  };
   const toggle = <View style={{ width: 46, height: 27, borderRadius: 14, backgroundColor: theme === 'dark' ? color.primary : color.border, justifyContent: 'center', paddingHorizontal: 3 }}><View style={{ alignSelf: theme === 'dark' ? 'flex-start' : 'flex-end', width: 21, height: 21, borderRadius: 11, backgroundColor: '#F5F5F5' }} /></View>;
-  return <AdminTabShell title="حسابي والإعدادات" subtitle="" onBack={onBack}>
+  return <AdminTabShell title="حسابي والإعدادات" subtitle="" onBack={onBack} onRefresh={() => void refresh()} refreshing={refreshing}>
     <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18 }}>
       <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'person.crop.circle', android: 'admin_panel_settings', web: 'admin_panel_settings' }} tintColor={color.primary} size={22} /></View>
       <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: color.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>مدير لَبّيك</Text><Text selectable numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'ltr', marginTop: 1 }}>{email}</Text></View>

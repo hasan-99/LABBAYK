@@ -45,5 +45,8 @@ assert.equal(m.isPhoneTakenError({ message: 'A user with this phone number has a
 assert.equal(m.isPhoneTakenError({ code: 'otp_expired', message: 'Token has expired or is invalid' }), false);
 assert.equal(m.isPhoneOnExistingAccountError({ status: 400, message: 'phone_saved_on_existing_account' }), true);
 assert.equal(m.isPhoneOnExistingAccountError({ code: 'otp_disabled', message: 'Signups not allowed for otp' }), false);
+assert.equal(m.isSmsSendFailure({ name: 'AuthRetryableFetchError', status: 502, message: 'Could not send the SMS code' }), true);
+assert.equal(m.isSmsSendFailure({ name: 'AuthRetryableFetchError', status: 0, message: 'Failed to fetch' }), false);
+assert.equal(m.isSmsSendFailure({ status: 422, message: 'Phone number already registered' }), false);
 
 console.log('phone-login: all checks passed');
