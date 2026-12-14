@@ -24,6 +24,17 @@ export function isSyrianMobile(value: string): boolean {
   return /^9\d{8}$/.test(nationalDigits(value));
 }
 
+/** What the number box keeps while typing: national digits only (a leading 0 or 963 is dropped). Up to 12
+ * digits are kept so a pasted foreign number fails the check instead of being cut into a Syrian-looking one. */
+export function syrianMobileTyping(value: string): string {
+  return nationalDigits(value).slice(0, 12);
+}
+
+/** The national part grouped for the number box: 944 123 456. */
+export function formatSyrianNational(value: string): string {
+  return syrianMobileTyping(value).replace(/^(\d{3})(\d{0,3})(\d{0,6})$/, (_m, a: string, b: string, c: string) => [a, b, c].filter(Boolean).join(' '));
+}
+
 /** International form Supabase Auth expects: +9639XXXXXXXX. */
 export function syrianMobileE164(value: string): string {
   return `+963${syrianMobileNational(value)}`;

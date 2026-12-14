@@ -18,6 +18,13 @@ assert.equal(m.formatSyrianMobileInput('0944'), '0944');
 assert.equal(m.loginPhoneLabel('963944123456'), '0944 123 456', 'Supabase stores the phone without +');
 assert.equal(m.loginPhoneLabel(null), '');
 
+// The number box: national digits, grouped.
+assert.equal(m.syrianMobileTyping('0944123456'), '944123456', 'a typed leading 0 is dropped');
+assert.equal(m.syrianMobileTyping('+963 944 123 456'), '944123456', 'a pasted +963 is dropped');
+assert.equal(m.formatSyrianNational('944123456'), '944 123 456');
+assert.equal(m.formatSyrianNational('9441'), '944 1');
+assert.equal(m.isSyrianMobile(m.syrianMobileTyping('+961 71 123 456')), false, 'a pasted Lebanese number is not cut into a Syrian one');
+
 // Not Syrian mobiles.
 for (const bad of ['', '0944', '011 223 3445', '0844123456', '+961 3 123 456', '+961 71 123 456', '0944123456789']) assert.equal(m.isSyrianMobile(bad), false, bad);
 assert.equal(m.syrianMobileNational('0944123456789'), '944123456', 'extra digits are dropped');
