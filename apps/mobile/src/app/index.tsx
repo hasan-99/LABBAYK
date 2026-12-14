@@ -18,6 +18,7 @@ import type { Session } from '@supabase/supabase-js';
 import type { Database } from '@labbayk/shared/database.types';
 import { readStoredSession, recheckBackend, supabase, supabaseConfigured } from '@/lib/supabase';
 import { getBackendHealth, subscribeBackendHealth, type BackendHealth } from '@/lib/network-health';
+import { loginPhoneLabel } from '@/lib/phone-login';
 import { clearCustomerOrderDraft, clearCustomerOrdersSnapshot, loadCustomerOrderDraft, loadCustomerOrdersSnapshot, saveCustomerOrderDraft, saveCustomerOrdersSnapshot, type CustomerOrderImageDraft, type CustomerOrderSnapshot } from '@/lib/customer-order-draft';
 import { clearDriverOrdersSnapshot, loadDriverOrdersSnapshot, saveDriverOrdersSnapshot } from '@/lib/driver-orders-cache';
 import { checkPushStatus, ensureAndroidAlertChannels, enablePushNotifications, hasRegisteredPushToken, peekPushFailureStage, peekPushStatus, refreshPushRegistrationIfDue, subscribePushStatus, unregisterPushNotifications, type PushFailureStage, type PushRegistrationResult } from '@/lib/push-notifications';
@@ -1769,7 +1770,7 @@ function DriverWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onSho
               <View style={s.driverPhotoRing}>{avatarImage ? <Image source={avatarImage} cachePolicy="memory-disk" style={s.driverPhotoImage} contentFit="cover" accessibilityLabel="صورة السائق"/> : <Text style={s.driverPhotoInitial}>{initial}</Text>}</View>
               <Pressable onPress={() => void choosePhoto()} disabled={busy} style={s.driverPhotoButton} accessibilityRole="button"><SymbolView name={{ ios: 'camera.fill', android: 'photo_camera', web: 'photo_camera' }} tintColor={c.primary} size={16}/><Text style={s.driverPhotoButtonText}>{avatar ? 'تغيير الصورة' : 'إضافة صورة شخصية'}</Text></Pressable>
               <Text style={[s.label,s.driverRightText]}>الاسم الكامل</Text><TextInput value={name} onChangeText={setName} maxLength={120} textAlign="right" placeholder="الاسم كما يظهر للزبائن" placeholderTextColor={c.muted} style={s.driverInput} accessibilityLabel="الاسم الكامل للسائق"/>
-              <Text style={[s.label,s.driverRightText]}>البريد الإلكتروني</Text><View style={[s.driverReadOnlyField,s.driverRightContent]}><Text selectable style={s.driverEmailText}>{email}</Text><Text style={s.driverFieldHint}>بريد تسجيل الدخول · غير قابل للتعديل</Text></View>
+              <Text style={[s.label,s.driverRightText]}>{email.includes('@') ? 'البريد الإلكتروني' : 'رقم تسجيل الدخول'}</Text><View style={[s.driverReadOnlyField,s.driverRightContent]}><Text selectable style={[s.driverEmailText, !email.includes('@') && { writingDirection: 'ltr' }]}>{email}</Text><Text style={s.driverFieldHint}>{email.includes('@') ? 'بريد تسجيل الدخول' : 'رقم تسجيل الدخول'} · غير قابل للتعديل</Text></View>
               <Text style={[s.label,s.driverRightText]}>رقم الموبايل السوري <Text style={s.driverRequired}>إلزامي</Text></Text><View style={s.driverPhoneRow}><TextInput value={formatSyrianMobile(phone)} onChangeText={(value) => setPhone(normalizeSyrianMobile(value))} keyboardType="phone-pad" maxLength={12} textAlign="right" placeholder="0944 123 456" placeholderTextColor={c.muted} style={s.driverPhoneInput} accessibilityLabel="رقم الموبايل السوري"/></View>
               <Text style={s.label}>العمر <Text style={s.driverRequired}>إلزامي · 18 سنة أو أكثر</Text></Text><TextInput value={age} onChangeText={(value) => setAge(normalizeDigits(value).slice(0, 2))} keyboardType="number-pad" maxLength={2} textAlign="right" placeholder="العمر بالسنوات" placeholderTextColor={c.muted} style={s.driverInput} accessibilityLabel="عمر السائق"/>
               <Pressable disabled={busy || loading || !phoneIsValid} onPress={() => void save()} style={[s.driverSaveButton, (busy || loading || !phoneIsValid) && s.disabled]} accessibilityRole="button"><Text style={s.driverSaveButtonText}>{busy ? 'عم نحفظ بياناتك…' : 'حفظ التعديلات'}</Text></Pressable>
@@ -4709,7 +4710,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   };
   const hasAddress = !!addressId;
   const addressReadyForOrder = hasAddress;
-  const accountInitial = (profileName.trim()[0] || email.trim()[0] || 'ح').toLocaleUpperCase('ar');
+  const accountInitial = (profileName.trim()[0] || (email.includes('@') ? email.trim()[0] : '') || 'ح').toLocaleUpperCase('ar');
   const orderCounts = { all: orders.length, live: orders.filter((order) => customerGroup(order.status) === 'live').length, done: orders.filter((order) => customerGroup(order.status) === 'done').length };
   // The page used to be keyed by tab, so every tab tap destroyed and rebuilt the whole customer UI,
   // including the hidden notifications inbox (6 requests + push registration each time). It now
@@ -4901,8 +4902,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           </View>
           <Pressable onPress={() => void pickProfileAvatar()} disabled={profileBusy || avatarPreparing} style={[s.profilePhotoButton, (profileBusy || avatarPreparing) && s.disabled]} accessibilityRole="button"><Text style={s.profilePhotoButtonText}>{avatarPreparing ? 'عم نجهّز الصورة…' : profileAvatarDraft || profileAvatarPath ? 'تغيير الصورة' : 'اختيار صورة'}</Text></Pressable>
           {showDriverFlow&&<View style={s.accountRoleTag}><Text style={s.accountRoleTagText}>متقدم لمساحة السائق</Text></View>}
-          <Text style={s.label}>البريد الإلكتروني</Text>
-          <View style={s.readOnlyEmail}><Text selectable style={s.readOnlyEmailText}>{email}</Text><Text style={s.readOnlyEmailHint}>بريد تسجيل الدخول · غير قابل للتعديل</Text></View>
+          <Text style={s.label}>{email.includes('@') ? 'البريد الإلكتروني' : 'رقم الموبايل'}</Text>
+          <View style={s.readOnlyEmail}><Text selectable style={[s.readOnlyEmailText, !email.includes('@') && { writingDirection: 'ltr' }]}>{email}</Text><Text style={s.readOnlyEmailHint}>{email.includes('@') ? 'بريد تسجيل الدخول' : 'رقم تسجيل الدخول'} · غير قابل للتعديل</Text></View>
           <Text style={s.label}>اسم صاحب الحساب</Text>
           <TextInput value={profileNameDraft} onChangeText={setProfileNameDraft} maxLength={120} placeholder="اكتب اسمك" placeholderTextColor="#839188" textAlign="right" style={s.field} accessibilityLabel="اسم صاحب الحساب"/>
           <Pressable disabled={profileBusy} onPress={() => void saveProfile()} style={[s.saveAddress, profileBusy && s.disabled]} accessibilityRole="button"><Text style={s.saveAddressText}>{profileBusy ? 'عم نحفظ…' : 'حفظ التعديلات'}</Text></Pressable>
@@ -5314,7 +5315,7 @@ export default function HomeScreen() {
         ? <PasswordRecoveryScreen onDone={() => setPasswordRecovery(false)} theme={theme} />
       : !session
         ? <AuthScreen inviteToken={inviteToken || undefined} theme={theme} />
-      : <SignedInHome bootShell={bootShell} userId={session.user.id} email={session.user.email ?? ''} accountCreatedAt={session.user.created_at} inviteToken={inviteToken || undefined} openOrderId={openOrderId} onRegisterBackAction={registerInternalBackAction} onSignOut={async () => {
+      : <SignedInHome bootShell={bootShell} userId={session.user.id} email={session.user.email || loginPhoneLabel(session.user.phone)} accountCreatedAt={session.user.created_at} inviteToken={inviteToken || undefined} openOrderId={openOrderId} onRegisterBackAction={registerInternalBackAction} onSignOut={async () => {
           // Show progress right away and never wait more than a few seconds on a weak connection.
           const upTo = (task: Promise<unknown>, ms: number) => Promise.race([task, new Promise((resolve) => setTimeout(resolve, ms))]);
           setSigningOut(true);

@@ -284,6 +284,10 @@ verify_jwt = true
 [functions.push-notification]
 verify_jwt = false
 
+# Called by Supabase Auth (Send SMS hook), which signs the request instead of sending a user token.
+[functions.send-sms]
+verify_jwt = false
+
 # Use pre-defined map of phone number to OTP for testing.
 # Keys are the phone number with country code and without the + prefix.
 # [auth.sms.test_otp]

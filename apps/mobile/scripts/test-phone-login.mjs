@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const ts = require('typescript');
+
+const source = readFileSync(new URL('../src/lib/phone-login.ts', import.meta.url), 'utf8');
+const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+const m = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
+
+// Every way people type the same number ends as one international number.
+for (const typed of ['0944123456', '944123456', '0944 123 456', '+963944123456', '963944123456', '00963944123456', '٠٩٤٤١٢٣٤٥٦', '+963 (0)944-123-456'.replace('(0)', '')]) {
+  assert.equal(m.syrianMobileE164(typed), '+963944123456', typed);
+  assert.equal(m.isSyrianMobile(typed), true, typed);
+}
+assert.equal(m.formatSyrianMobileInput('0944123456'), '0944 123 456');
+assert.equal(m.formatSyrianMobileInput('0944'), '0944');
+assert.equal(m.loginPhoneLabel('963944123456'), '0944 123 456', 'Supabase stores the phone without +');
+assert.equal(m.loginPhoneLabel(null), '');
+
+// Not Syrian mobiles.
+for (const bad of ['', '0944', '011 223 3445', '0844123456', '+961 3 123 456', '+961 71 123 456', '0944123456789']) assert.equal(m.isSyrianMobile(bad), false, bad);
+assert.equal(m.syrianMobileNational('0944123456789'), '944123456', 'extra digits are dropped');
+
+// Supabase errors the screen reacts to.
+assert.equal(m.isNoAccountError({ code: 'otp_disabled', message: 'Signups not allowed for otp', status: 422 }), true);
+assert.equal(m.isNoAccountError({ message: 'Signups not allowed for otp' }), true);
+assert.equal(m.isNoAccountError({ code: 'phone_provider_disabled', message: 'Unsupported phone provider' }), false);
+assert.equal(m.isPhoneLoginOffError({ code: 'phone_provider_disabled', message: 'Unsupported phone provider' }), true);
+assert.equal(m.isPhoneLoginOffError({ message: 'Unsupported phone provider' }), true);
+assert.equal(m.isPhoneLoginOffError({ code: 'otp_disabled' }), false);
+assert.equal(m.isTooManyCodesError({ code: 'over_sms_send_rate_limit', status: 429 }), true);
+assert.equal(m.isTooManyCodesError({ message: 'For security purposes, you can only request this after 52 seconds.' }), true);
+assert.equal(m.isTooManyCodesError({ message: 'Token has expired or is invalid' }), false);
+
+console.log('phone-login: all checks passed');
