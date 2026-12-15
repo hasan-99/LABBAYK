@@ -94,7 +94,8 @@ export function AnimatedSplash({ onDone }: { onDone: () => void }) {
       SplashScreen.hide();
       if (reduce) { finish(); return; }
       engine.start();
-      Animated.timing(t, { toValue: 1, duration: DURATION, easing: linear, useNativeDriver: native }).start(() => finish());
+      // Only a run that reached the end finishes here; a tap stops it and plays the rest quickly.
+      Animated.timing(t, { toValue: 1, duration: DURATION, easing: linear, useNativeDriver: native }).start(({ finished: ended }) => { if (ended) finish(); });
     })();
     return () => { alive = false; engine.stop(); t.stopAnimation(); };
   }, [t, buzz]);
@@ -202,5 +203,8 @@ export const animatedSplashEnabled = native || process.env.EXPO_PUBLIC_SPLASH_PR
 // Called once at startup by the root layout: keeps the white native splash up
 // until the animation's first frame is ready (the animation hides it).
 export function holdNativeSplash() {
-  if (native) void SplashScreen.preventAutoHideAsync().catch(() => undefined);
+  if (!native) return;
+  void SplashScreen.preventAutoHideAsync().catch(() => undefined);
+  // Safety net: if the animation never gets to hide it, the native splash still goes.
+  setTimeout(() => SplashScreen.hide(), 5000);
 }
