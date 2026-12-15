@@ -7,7 +7,9 @@ export type StoreIcon = 'storefront' | 'restaurant' | 'bakery_dining' | 'shoppin
 
 export type StoreItem = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; imageUri?: string | null; sortOrder: number; soldOutUntil: string | null; fixedPriceMinor?: number | null };
 export type StoreOffer = { id: string; itemId: string; need: number; reward: string; emoji: string; endsAt: string | null };
-export type Store = { id: string; name: string; kind: StoreKind; area: string; openHour: number; closeHour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logoUri: string | null; pausedUntil: string | null; items: StoreItem[]; offers: StoreOffer[];
+export type Store = { id: string; name: string; kind: StoreKind; area: string; openHour: number; closeHour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logoUri: string | null;
+  /** The wide cover photo the admin uploaded; missing (older saved copies) or null = the drawn cover. */
+  coverUri?: string | null; pausedUntil: string | null; items: StoreItem[]; offers: StoreOffer[];
   /** The menu is loaded per store when it is opened: false until its items arrived once (from the server or the saved copy). Undefined = items came with the store. */
   itemsReady?: boolean; itemsFailed?: boolean };
 export type Cart = Record<string, number>; // item id -> total quantity, what offers count
@@ -204,13 +206,14 @@ export function arabicLikePattern(query: string): string | null {
 // ---------- Rows from the database ----------
 export type ItemRow = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; image_path?: string | null; sort_order: number; sold_out_until?: string | null; fixed_price_minor?: number | null; created_at?: string };
 type OfferRow = { id: string; item_id: string; need: number; reward: string; emoji: string; ends_at: string | null; created_at?: string };
-export type StoreRow = { id: string; name: string; kind: string; area: string; open_hour: number; close_hour: number; tags: string[] | null; icon: string; tone: string; logo_path?: string | null; paused_until?: string | null; sort_order?: number; created_at?: string; store_items?: ItemRow[] | null; store_offers?: OfferRow[] | null };
+export type StoreRow = { id: string; name: string; kind: string; area: string; open_hour: number; close_hour: number; tags: string[] | null; icon: string; tone: string; logo_path?: string | null; cover_path?: string | null; paused_until?: string | null; sort_order?: number; created_at?: string; store_items?: ItemRow[] | null; store_offers?: OfferRow[] | null };
 const KIND_KEYS = new Set<string>(STORE_KINDS.map((k) => k.key));
 const ICON_KEYS = new Set<string>(STORE_ICONS.map((i) => i.key));
-export function mapStoreRows(rows: StoreRow[], logoUrl: (path: string) => string = () => '', itemImageUrl: (path: string) => string = () => ''): Store[] {
+export function mapStoreRows(rows: StoreRow[], logoUrl: (path: string) => string = () => '', itemImageUrl: (path: string) => string = () => '', coverUrl: (path: string) => string = () => ''): Store[] {
   return rows.map((row) => ({
     pausedUntil: row.paused_until ?? null,
     logoUri: row.logo_path ? logoUrl(row.logo_path) || null : null,
+    coverUri: row.cover_path ? coverUrl(row.cover_path) || null : null,
     id: row.id, name: row.name, area: row.area, openHour: row.open_hour, closeHour: row.close_hour, tags: row.tags ?? [],
     kind: (KIND_KEYS.has(row.kind) ? row.kind : 'other') as StoreKind,
     icon: (ICON_KEYS.has(row.icon) ? row.icon : 'storefront') as StoreIcon,

@@ -148,6 +148,9 @@ assert.ok(!m.buildOrderBlock(withOut, [L('a', 'i1', 'weight', 500, 2), L('b', 'i
 assert.ok(m.buildOrderBlock(withOut, [L('a', 'i1', 'weight', 500, 2), L('b', 'i2', 'amount', 50000, 1)], at(8)).text.includes('زيت زيتون'));
 const rows = m.mapStoreRows([{ id: 'p', name: 'م', kind: 'bakery', area: 'ا', open_hour: 1, close_hour: 2, tags: [], icon: 'storefront', tone: 'lime', paused_until: '2026-12-07T05:00:00Z', store_items: [{ id: 'z', category: 'ج', name: 'خ', unit: 'ق', description: null, emoji: '🍞', sort_order: 0, sold_out_until: '2026-12-07T02:00:00Z' }], store_offers: [] }]);
 assert.equal(rows[0].pausedUntil, '2026-12-07T05:00:00Z'); assert.equal(rows[0].items[0].soldOutUntil, '2026-12-07T02:00:00Z');
+// The admin's wide cover photo: a URL when there is one, null otherwise (the drawn cover stays).
+const covered = m.mapStoreRows([{ id: 'c', name: 'م', kind: 'bakery', area: 'ا', open_hour: 1, close_hour: 2, tags: [], icon: 'storefront', tone: 'lime', cover_path: 'c/x.jpg' }, { id: 'd', name: 'ن', kind: 'bakery', area: 'ا', open_hour: 1, close_hour: 2, tags: [], icon: 'storefront', tone: 'lime' }], () => '', () => '', (path) => `https://img/${path}`);
+assert.equal(covered[0].coverUri, 'https://img/c/x.jpg'); assert.equal(covered[1].coverUri, null);
 
 // ---------- owner screens ----------
 assert.equal(m.pauseUntil('hour', at(8)), at(9).toISOString());

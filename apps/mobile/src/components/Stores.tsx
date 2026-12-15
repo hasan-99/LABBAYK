@@ -224,10 +224,15 @@ function StoresList({ stores, loading, failed, online, theme, onOpenStore, onRef
 function Cover({ store, height, now, children }: { store: Store; height: number; now: Date; children?: React.ReactNode }) {
   const tone = TONE[store.tone]; const art = ART[store.kind]; const open = acceptsOrders(store, now);
   return <View style={{ height, overflow: 'hidden', backgroundColor: tone.bg, filter: open ? undefined : [{ saturate: 0.45 }, { brightness: 0.85 }] }}>
+    {store.coverUri ? <>
+      <Image source={{ uri: store.coverUri }} cachePolicy="memory-disk" contentFit="cover" transition={150} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} accessibilityLabel={`صورة ${store.name}`} />
+      <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 56, backgroundColor: 'rgba(0,0,0,0.18)' }} />
+    </> : <>
     <View style={{ position: 'absolute', left: -40, bottom: -70, width: 230, height: 230, borderRadius: 115, backgroundColor: tone.soft }} />
     <Text style={{ position: 'absolute', left: 22, bottom: -4, fontSize: height > 130 ? 100 : 74, transform: [{ rotate: '-10deg' }] }}>{art[0]}</Text>
     <Text style={{ position: 'absolute', left: height > 130 ? 140 : 104, top: height > 130 ? 38 : 14, fontSize: height > 130 ? 50 : 38, opacity: 0.85, transform: [{ rotate: '12deg' }] }}>{art[1]}</Text>
     <Text style={{ position: 'absolute', left: height > 130 ? 210 : 150, bottom: height > 130 ? 26 : 10, fontSize: height > 130 ? 36 : 28, opacity: 0.6, transform: [{ rotate: '-6deg' }] }}>{art[2]}</Text>
+    </>}
     {children}
   </View>;
 }

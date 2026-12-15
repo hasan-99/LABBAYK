@@ -1093,6 +1093,7 @@ export type Database = {
           created_by: string | null
           icon: string
           logo_path: string | null
+          cover_path: string | null
           id: string
           kind: string
           name: string
@@ -1111,6 +1112,7 @@ export type Database = {
           created_by?: string | null
           icon?: string
           logo_path?: string | null
+          cover_path?: string | null
           id?: string
           kind: string
           name: string
@@ -1129,6 +1131,7 @@ export type Database = {
           created_by?: string | null
           icon?: string
           logo_path?: string | null
+          cover_path?: string | null
           id?: string
           kind?: string
           name?: string

@@ -23,7 +23,7 @@ const palettes: Record<'dark' | 'light', Palette> = {
   light: { bg: '#F4F8F1', surface: '#FFFFFF', raised: '#EFF5E8', border: '#DCE4D8', text: '#20241F', muted: '#5D645B', accent: '#287A55', onAccent: '#FFFFFF', danger: '#B42318', dangerBg: '#FBE9E7', goldBg: '#FFF1D6', goldFg: '#8A5A00', okBg: '#E0F4EA', okFg: '#1B6B47', scrim: 'rgba(20,30,24,0.45)', sheet: '#FFFFFF' },
 };
 
-type AStore = { id: string; name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logo_path: string | null; visible: boolean; sort_order: number };
+type AStore = { id: string; name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logo_path: string | null; cover_path?: string | null; visible: boolean; sort_order: number };
 type AItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; fixed_price_minor: number | null };
 type AOffer = { id: string; store_id: string; item_id: string; need: number; reward: string; emoji: string; ends_at: string | null; active: boolean };
 type AOwner = { store_id: string; user_id: string; name: string; phone: string | null };
@@ -42,6 +42,7 @@ function Sym({ name, size = 18, color }: { name: AndroidSymbol; size?: number; c
 const ask = (title: string, message: string, label: string) => confirmDialog(title, message, label, { danger: true });
 const rtl = { direction: 'rtl' } as const;
 const logoUrl = (path: string | null) => (path && supabase ? supabase.storage.from('store-logos').getPublicUrl(path).data.publicUrl : null);
+const coverUrl = (path: string | null | undefined) => (path && supabase ? supabase.storage.from('store-covers').getPublicUrl(path).data.publicUrl : null);
 type LogoChange = { draft: { uri: string; mimeType: string; extension: string } | null; remove: boolean };
 
 // The overview (stores with their item counts, offers, owners, phones) is one load; a store's items are loaded
@@ -53,7 +54,9 @@ async function fetchAll() {
   const [s, o] = await Promise.all([
     (async () => {
       // the item count comes counted by the server, not as the items themselves
-      let result = await storeColumns(`${base},store_items(count)`);
+      // The cover column comes with a newer database: without it the cover field is hidden.
+      let result = await storeColumns(`${base},cover_path,store_items(count)`);
+      if (result.error) result = await storeColumns(`${base},store_items(count)`);
       if (result.error) result = await storeColumns(base);
       if (result.error) result = await storeColumns(base.replace('logo_path,', ''));
       return result;
@@ -78,7 +81,8 @@ async function fetchAll() {
   // Store phone numbers (administrators only); older databases lack the table, then the phone field is hidden.
   const ct = await supabase.from('store_contacts').select('store_id,phone');
   const contacts: Record<string, string> = ct.error ? {} : Object.fromEntries((ct.data ?? []).map((r) => [r.store_id, r.phone]));
-  return { stores, itemCounts, offers: o.data as unknown as AOffer[], owners, ownersSupported: !!ownerRows, contacts, contactsSupported: !ct.error };
+  const coversSupported = rows.some((row) => 'cover_path' in row) || (rows.length === 0 && !s.error);
+  return { stores, itemCounts, offers: o.data as unknown as AOffer[], owners, ownersSupported: !!ownerRows, contacts, contactsSupported: !ct.error, coversSupported };
 }
 async function fetchStoreItems(storeId: string): Promise<AItem[] | null> {
   if (!supabase) return null;
@@ -126,7 +130,7 @@ type Sheet = { kind: 'item'; id: string | null } | { kind: 'offer'; id: string |
 export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: { theme: 'dark' | 'light'; Shell: ComponentType<ShellProps>; onBack?: () => void; onDetail?: (open: boolean) => void; onChanged?: () => void }) {
   const p = palettes[theme];
   const toast = useAppToast();
-  const [data, setData] = useState<{ stores: AStore[]; itemCounts: Record<string, number | null>; offers: AOffer[]; owners: AOwner[]; ownersSupported: boolean; contacts: Record<string, string>; contactsSupported: boolean } | null>(null);
+  const [data, setData] = useState<{ stores: AStore[]; itemCounts: Record<string, number | null>; offers: AOffer[]; owners: AOwner[]; ownersSupported: boolean; contacts: Record<string, string>; contactsSupported: boolean; coversSupported: boolean } | null>(null);
   // items of the stores opened so far (loaded when a store page opens)
   const [itemsByStore, setItemsByStore] = useState<Record<string, AItem[]>>({});
   const [itemsFailed, setItemsFailed] = useState<string | null>(null);
@@ -180,7 +184,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
       <View style={{ alignItems: 'center', padding: 30, gap: 12 }}>{failed ? <><Text style={{ color: p.muted, textAlign: 'center', lineHeight: 22 }}>ما قدرنا نحمّل المتاجر. إذا ما انطبقت هجرة المتاجر على قاعدة البيانات بعد، لازم تتطبّق أولاً.</Text><Pressable onPress={() => void load()} accessibilityRole="button" style={{ paddingHorizontal: 18, minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontWeight: '800' }}>إعادة المحاولة</Text></Pressable></> : <ActivityIndicator color={p.accent} />}</View>
     </Shell>;
   }
-  const { stores, itemCounts, offers, owners, ownersSupported, contacts, contactsSupported } = data;
+  const { stores, itemCounts, offers, owners, ownersSupported, contacts, contactsSupported, coversSupported } = data;
   const ownersOf = (storeId: string) => owners.filter((o) => o.store_id === storeId);
   // A store can only be shown to customers once someone owns it: orders have to reach somebody.
   const needsOwner = (storeId: string) => ownersSupported && ownersOf(storeId).length === 0;
@@ -225,23 +229,32 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
     const hiddenItems = Math.max(0, myItems.length - shownCount);
     const showMoreItems = () => { if (store) setItemsShown({ id: store.id, count: shownCount + ITEMS_STEP }); };
     const setVisible = (v: boolean) => { if (store) void run(() => supabase!.from('stores').update({ visible: v }).eq('id', store.id), v ? 'صار المحل ظاهر للزبائن.' : 'انخفى المحل عن الزبائن.'); };
-    const saveStore = (v: StoreValues, logo: LogoChange, phone: string, after?: () => void) => void run(async () => {
+    const saveStore = (v: StoreValues, logo: LogoChange, phone: string, cover: LogoChange, after?: () => void) => void run(async () => {
+      // Uploads a picked image to its bucket; undefined = unchanged, null = removed.
+      const upload = async (bucket: 'store-logos' | 'store-covers', change: LogoChange): Promise<string | null | undefined> => {
+        if (!change.draft) return change.remove ? null : undefined;
+        const body = await fetch(change.draft.uri).then((response) => response.arrayBuffer());
+        const path = `${store?.id ?? 'new'}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.${change.draft.extension}`;
+        const { error: uploadError } = await supabase!.storage.from(bucket).upload(path, body, { contentType: change.draft.mimeType, cacheControl: '31536000', upsert: false });
+        if (uploadError) throw uploadError;
+        return path;
+      };
       let logo_path: string | null | undefined;
-      if (logo.draft) {
-        try {
-          const body = await fetch(logo.draft.uri).then((response) => response.arrayBuffer());
-          const path = `${store?.id ?? 'new'}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.${logo.draft.extension}`;
-          const { error: uploadError } = await supabase!.storage.from('store-logos').upload(path, body, { contentType: logo.draft.mimeType, cacheControl: '31536000', upsert: false });
-          if (uploadError) throw uploadError;
-          logo_path = path;
-        } catch { return { error: { message: 'logo upload failed' } }; }
-      } else if (logo.remove) logo_path = null;
-      const values = logo_path === undefined ? v : { ...v, logo_path };
+      let cover_path: string | null | undefined;
+      try { logo_path = await upload('store-logos', logo); } catch { return { error: { message: 'logo upload failed' } }; }
+      try { cover_path = await upload('store-covers', cover); } catch {
+        if (logo_path) void supabase!.storage.from('store-logos').remove([logo_path]);
+        return { error: { message: 'cover upload failed' } };
+      }
+      const values = { ...v, ...(logo_path === undefined ? {} : { logo_path }), ...(cover_path === undefined ? {} : { cover_path }) };
       let contactStoreId = store?.id;
       let result: { error: { message: string } | null };
       if (store) result = await supabase!.from('stores').update(values).eq('id', store.id);
       else { const created = await supabase!.from('stores').insert({ ...values, visible: false, sort_order: stores.length }).select('id').single(); result = created; contactStoreId = created.data?.id; }
       if (!result.error && store?.logo_path && logo_path !== undefined) void supabase!.storage.from('store-logos').remove([store.logo_path]);
+      if (!result.error && store?.cover_path && cover_path !== undefined) void supabase!.storage.from('store-covers').remove([store.cover_path]);
+      // The new files are not used when saving failed.
+      if (result.error) { if (logo_path) void supabase!.storage.from('store-logos').remove([logo_path]); if (cover_path) void supabase!.storage.from('store-covers').remove([cover_path]); }
       if (!result.error && contactsSupported && contactStoreId && phone !== (store ? contacts[store.id] ?? '' : '')) {
         const saved = phone ? await supabase!.from('store_contacts').upsert({ store_id: contactStoreId, phone, updated_at: new Date().toISOString() }) : await supabase!.from('store_contacts').delete().eq('store_id', contactStoreId);
         if (saved.error) return saved;
@@ -269,14 +282,14 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
         <View style={box}>
           {infoRow('basic', 'الاسم والنوع والمنطقة', `${kindLabel(store.kind)} · ${store.area}`, true)}
           {infoRow('hours', contactsSupported ? 'الدوام ورقم المحل' : 'الدوام', `${hoursLabel({ openHour: store.open_hour, closeHour: store.close_hour })}${contacts[store.id] ? ` · ${contacts[store.id]}` : ''}`, false)}
-          {infoRow('look', 'الشعار والأيقونة وكلمات البحث', store.tags.length ? `${store.tags.length} كلمات` : 'بدون كلمات بحث', false)}
+          {infoRow('look', coversSupported ? 'الغلاف والشعار والأيقونة' : 'الشعار والأيقونة وكلمات البحث', store.tags.length ? `${store.tags.length} كلمات` : 'بدون كلمات بحث', false)}
         </View>
         <Pressable onPress={() => void del(`حذف ${store.name}؟`, 'رح تنحذف كل أصنافه وعروضه، وما فينا نرجّعهن.', () => supabase!.from('stores').delete().eq('id', store.id), 'انحذف المحل.', toList)} accessibilityRole="button" accessibilityLabel="حذف المحل" style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg, marginTop: 8 }}><Sym name="delete" size={19} color={p.danger} /><Text style={{ color: p.danger, fontSize: 15, fontWeight: '900' }}>حذف المحل</Text></Pressable>
-        {infoPart ? <Sheet_ p={p} title={infoPart === 'basic' ? 'الاسم والنوع والمنطقة' : infoPart === 'hours' ? (contactsSupported ? 'الدوام ورقم المحل' : 'الدوام') : 'الشعار والأيقونة وكلمات البحث'} onClose={() => setInfoPart(null)}>
-          <StoreForm key={`${store.id}-${infoPart}`} p={p} part={infoPart} busy={busy} initial={store} phoneInitial={contacts[store.id] ?? ''} phoneSupported={contactsSupported} onSave={(v, logo, phone) => saveStore(v, logo, phone, () => setInfoPart(null))} />
+        {infoPart ? <Sheet_ p={p} title={infoPart === 'basic' ? 'الاسم والنوع والمنطقة' : infoPart === 'hours' ? (contactsSupported ? 'الدوام ورقم المحل' : 'الدوام') : coversSupported ? 'الغلاف والشعار والأيقونة' : 'الشعار والأيقونة وكلمات البحث'} onClose={() => setInfoPart(null)}>
+          <StoreForm key={`${store.id}-${infoPart}`} p={p} part={infoPart} busy={busy} initial={store} phoneInitial={contacts[store.id] ?? ''} phoneSupported={contactsSupported} coversSupported={coversSupported} onSave={(v, logo, phone, cover) => saveStore(v, logo, phone, cover, () => setInfoPart(null))} />
         </Sheet_> : null}
       </> : null}
-      {!store && tab === 'info' ? <StoreForm key="new" p={p} busy={busy} initial={null} phoneInitial="" phoneSupported={contactsSupported} onSave={(v, logo, phone) => saveStore(v, logo, phone, toList)} /> : null}
+      {!store && tab === 'info' ? <StoreForm key="new" p={p} busy={busy} initial={null} phoneInitial="" phoneSupported={contactsSupported} coversSupported={coversSupported} onSave={(v, logo, phone, cover) => saveStore(v, logo, phone, cover, toList)} /> : null}
 
       {store && tab === 'items' ? <>
         {outlineAdd('إضافة صنف', () => setSheet({ kind: 'item', id: null }))}
@@ -366,7 +379,7 @@ type StorePart = 'basic' | 'hours' | 'look';
 type StoreValues = { name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; tags: string[]; icon: StoreIcon; tone: StoreTone };
 const normalizePhone = (text: string) => text.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[\s\-()]/g, '').replace(/^00/, '+');
 // The whole form for a new store; an existing store edits one part at a time (part) in a sheet.
-function StoreForm({ p, busy, initial, phoneInitial, phoneSupported, onSave, part }: { p: Palette; busy: boolean; initial: AStore | null; phoneInitial: string; phoneSupported: boolean; onSave: (v: StoreValues, logo: LogoChange, phone: string) => void; part?: StorePart }) {
+function StoreForm({ p, busy, initial, phoneInitial, phoneSupported, coversSupported, onSave, part }: { p: Palette; busy: boolean; initial: AStore | null; phoneInitial: string; phoneSupported: boolean; coversSupported: boolean; onSave: (v: StoreValues, logo: LogoChange, phone: string, cover: LogoChange) => void; part?: StorePart }) {
   const show = (key: StorePart) => !part || part === key;
   const [name, setName] = useState(initial?.name ?? '');
   const [kind, setKind] = useState<StoreKind>(initial?.kind ?? 'bazouriya');
@@ -396,6 +409,24 @@ function StoreForm({ p, busy, initial, phoneInitial, phoneSupported, onSave, par
     setLogoDraft({ uri: shrunk?.uri ?? picked.uri, mimeType, extension }); setLogoRemoved(false);
   };
   const shownLogo = logoDraft ? logoDraft.uri : !logoRemoved ? logoUrl(initial?.logo_path ?? null) : null;
+  // The wide cover photo: picked and cropped wide, then made smaller before it is uploaded.
+  const [coverDraft, setCoverDraft] = useState<LogoChange['draft']>(null);
+  const [coverRemoved, setCoverRemoved] = useState(false);
+  const [coverError, setCoverError] = useState('');
+  const pickCover = async () => {
+    setCoverError('');
+    const result = await launchPhotoPicker({ mediaTypes: ['images'], allowsEditing: true, aspect: [12, 5], quality: 0.8, exif: false });
+    if (!result) return;
+    if (result.canceled || !result.assets[0]) return;
+    const picked = result.assets[0];
+    const shrunk = await shrinkPhoto(picked, 1200, 0.8);
+    const mimeType = (shrunk?.mimeType ?? picked.mimeType ?? 'image/jpeg').toLowerCase();
+    const extension = ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' } as Record<string, string>)[mimeType];
+    if (!extension) { setCoverError('اختار صورة JPEG أو PNG أو WebP.'); return; }
+    if (!shrunk && picked.fileSize && picked.fileSize > 3 * 1024 * 1024) { setCoverError('حجم الصورة أكبر من 3 ميغابايت.'); return; }
+    setCoverDraft({ uri: shrunk?.uri ?? picked.uri, mimeType, extension }); setCoverRemoved(false);
+  };
+  const shownCover = coverDraft ? coverDraft.uri : !coverRemoved ? coverUrl(initial?.cover_path) : null;
   const addTag = () => { const t = tagText.trim().slice(0, 24); if (t && tags.length < 8 && !tags.includes(t)) setTags([...tags, t]); setTagText(''); };
   const valid = name.trim().length > 0 && area.trim().length > 0 && phoneOk;
   return <View style={part ? { ...rtl, gap: 16 } : { ...rtl, gap: 16, padding: 14, borderRadius: 19, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface }}>
@@ -414,6 +445,15 @@ function StoreForm({ p, busy, initial, phoneInitial, phoneSupported, onSave, par
     <View style={{ gap: 7 }}><Label p={p}>كلمات للبحث</Label>
       <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{tags.map((t) => <Pressable key={t} onPress={() => setTags(tags.filter((x) => x !== t))} accessibilityRole="button" accessibilityLabel={`حذف الكلمة ${t}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, minHeight: 38, borderRadius: 19, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border }}><Text style={{ color: p.text, fontSize: 13, fontWeight: '800' }}>{t}</Text><Text style={{ color: p.muted, fontSize: 12, fontWeight: '900' }}>✕</Text></Pressable>)}</View>
       <TextInput value={tagText} onChangeText={(v) => setTagText(v.slice(0, 24))} onSubmitEditing={addTag} onBlur={addTag} returnKeyType="done" placeholder="اكتب كلمة واضغط تم (مثال: خضار)" placeholderTextColor={p.muted} accessibilityLabel="كلمة بحث" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'right', writingDirection: 'rtl' }} /></View>
+    {coversSupported ? <View style={{ gap: 7 }}><Label p={p}>صورة الغلاف (اختياري)</Label>
+      <Pressable onPress={() => void pickCover()} accessibilityRole="button" accessibilityLabel={shownCover ? 'تغيير صورة الغلاف' : 'رفع صورة الغلاف'} style={{ aspectRatio: 12 / 5, borderRadius: 16, overflow: 'hidden', borderWidth: 1, borderStyle: shownCover ? 'solid' : 'dashed', borderColor: p.border, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
+        {shownCover ? <Image source={{ uri: shownCover }} contentFit="cover" style={{ width: '100%', height: '100%' }} accessibilityLabel="معاينة الغلاف" /> : <View style={{ alignItems: 'center', gap: 6 }}><View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.accent, fontSize: 24, fontWeight: '900' }}>+</Text></View><Text style={{ color: p.muted, fontSize: 13, fontWeight: '700' }}>ما في غلاف لهلق</Text></View>}
+      </Pressable>
+      <View style={{ ...rtl, flexDirection: 'row', gap: 8 }}>
+        <Pressable onPress={() => void pickCover()} accessibilityRole="button" style={{ flex: 1, minHeight: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: shownCover ? p.raised : p.accent, borderWidth: 1, borderColor: shownCover ? p.border : p.accent }}><Text style={{ color: shownCover ? p.text : p.onAccent, fontSize: 13.5, fontWeight: '900' }}>{shownCover ? 'تغيير الغلاف' : 'رفع صورة الغلاف'}</Text></Pressable>
+        {shownCover ? <Pressable onPress={() => { setCoverDraft(null); setCoverRemoved(true); }} accessibilityRole="button" accessibilityLabel="إزالة الغلاف" style={{ flex: 1, minHeight: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg }}><Text style={{ color: p.danger, fontSize: 13.5, fontWeight: '900' }}>إزالة الغلاف</Text></Pressable> : null}
+      </View>
+      <Text style={{ color: coverError ? p.danger : p.muted, fontSize: 12, textAlign: 'right', lineHeight: 18 }}>{coverError || 'صورة بالعرض، متل صورة المحل من برّا أو أطيب صحن عندو. أحسن مقاس 1200×500. بتطلع ببطاقة المحل وبراس صفحتو.'}</Text></View> : null}
     <View style={{ gap: 7 }}><Label p={p}>شعار المحل (اختياري)</Label>
       <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <View style={{ width: 72, height: 72, borderRadius: 36, overflow: 'hidden', borderWidth: 1, borderColor: p.border, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>{shownLogo ? <Image source={{ uri: shownLogo }} contentFit="cover" style={{ width: '100%', height: '100%' }} accessibilityLabel="معاينة الشعار" /> : <Sym name={ICON_SYMBOL[icon]} size={30} color={p.muted} />}</View>
@@ -427,7 +467,7 @@ function StoreForm({ p, busy, initial, phoneInitial, phoneSupported, onSave, par
       <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{STORE_ICONS.map((i) => { const on = icon === i.key; return <Pressable key={i.key} onPress={() => setIcon(i.key)} accessibilityRole="button" accessibilityLabel={i.label} accessibilityState={{ selected: on }} style={{ width: 48, height: 48, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? p.accent : p.bg, borderWidth: 1, borderColor: on ? p.accent : p.border }}><Sym name={ICON_SYMBOL[i.key]} size={22} color={on ? p.onAccent : p.text} /></Pressable>; })}</View>
       <View style={{ ...rtl, flexDirection: 'row', justifyContent: 'space-between', gap: 8, marginTop: 4 }}>{STORE_TONES.map((t) => { const on = tone === t; const c = STORE_TONE_COLORS[t]; return <Pressable key={t} onPress={() => setTone(t)} accessibilityRole="button" accessibilityLabel={`لون ${t}`} accessibilityState={{ selected: on }} style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: c.bg, borderWidth: on ? 3 : 1, borderColor: on ? p.text : p.border }} />; })}</View></View>
     </> : null}
-    <SaveBtn p={p} label={initial ? 'حفظ التعديلات' : 'إضافة المحل'} disabled={!valid} busy={busy} onPress={() => onSave({ name: name.trim(), kind, area: area.trim(), open_hour: open, close_hour: close, tags, icon, tone }, { draft: logoDraft, remove: logoRemoved }, phone)} />
+    <SaveBtn p={p} label={initial ? 'حفظ التعديلات' : 'إضافة المحل'} disabled={!valid} busy={busy} onPress={() => onSave({ name: name.trim(), kind, area: area.trim(), open_hour: open, close_hour: close, tags, icon, tone }, { draft: logoDraft, remove: logoRemoved }, phone, { draft: coverDraft, remove: coverRemoved })} />
   </View>;
 }
 

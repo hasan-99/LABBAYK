@@ -16,10 +16,11 @@ const POLL_MS = 15 * 60 * 1000;
 const REALTIME_DEBOUNCE_MS = 2000;
 const STALE_OK_MS = 24 * 60 * 60 * 1000;
 const MENU_STALE_OK_MS = 3 * 24 * 60 * 60 * 1000;
-const LIST_COLUMNS = 'id,name,kind,area,open_hour,close_hour,tags,icon,tone,logo_path,paused_until,sort_order,created_at,store_offers(id,item_id,need,reward,emoji,ends_at,created_at)';
+const LIST_COLUMNS = 'id,name,kind,area,open_hour,close_hour,tags,icon,tone,logo_path,cover_path,paused_until,sort_order,created_at,store_offers(id,item_id,need,reward,emoji,ends_at,created_at)';
 const ITEM_COLUMNS = 'id,store_id,category,name,unit,description,emoji,image_path,sort_order,sold_out_until,fixed_price_minor,created_at';
 
 export const storeLogoUrl = (path: string) => supabase ? supabase.storage.from('store-logos').getPublicUrl(path).data.publicUrl : '';
+export const storeCoverUrl = (path: string) => supabase ? supabase.storage.from('store-covers').getPublicUrl(path).data.publicUrl : '';
 export const storeItemImageUrl = (path: string) => supabase ? supabase.storage.from('store-item-images').getPublicUrl(path).data.publicUrl : '';
 
 /** The visible stores with their offers, without menus. */
@@ -27,12 +28,13 @@ export async function fetchStores(): Promise<Store[]> {
   if (!supabase) throw new Error('not configured');
   const query = (columns: string) => supabase!.from('stores').select(columns).eq('visible', true).order('sort_order', { ascending: true }).order('created_at', { ascending: true });
   let { data, error } = await query(LIST_COLUMNS);
+  if (error && isSchemaError(error)) ({ data, error } = await query(LIST_COLUMNS.replace('cover_path,', '')));
   // Older databases lack the newer columns: fall back step by step. Only for a missing column:
   // a network failure or timeout is thrown straight away instead of repeating the slow request.
-  if (error && isSchemaError(error)) ({ data, error } = await query(LIST_COLUMNS.replace('paused_until,', '')));
-  if (error && isSchemaError(error)) ({ data, error } = await query(LIST_COLUMNS.replace('paused_until,', '').replace('logo_path,', '')));
+  if (error && isSchemaError(error)) ({ data, error } = await query(LIST_COLUMNS.replace('cover_path,', '').replace('paused_until,', '')));
+  if (error && isSchemaError(error)) ({ data, error } = await query(LIST_COLUMNS.replace('cover_path,', '').replace('paused_until,', '').replace('logo_path,', '')));
   if (error) throw error;
-  return mapStoreRows((data ?? []) as unknown as StoreRow[], storeLogoUrl, storeItemImageUrl);
+  return mapStoreRows((data ?? []) as unknown as StoreRow[], storeLogoUrl, storeItemImageUrl, storeCoverUrl);
 }
 
 /** One store's menu. */
