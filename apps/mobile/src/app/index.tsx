@@ -20,6 +20,7 @@ import { readStoredSession, recheckBackend, supabase, supabaseConfigured } from 
 import { getBackendHealth, subscribeBackendHealth, type BackendHealth } from '@/lib/network-health';
 import { loginPhoneLabel, ltrText } from '@/lib/phone-login';
 import { LoginPhoneCard } from '@/components/LoginPhoneCard';
+import { LoginEmailCard } from '@/components/LoginEmailCard';
 import { clearCustomerOrderDraft, clearCustomerOrdersSnapshot, loadCustomerOrderDraft, loadCustomerOrdersSnapshot, saveCustomerOrderDraft, saveCustomerOrdersSnapshot, type CustomerOrderImageDraft, type CustomerOrderSnapshot } from '@/lib/customer-order-draft';
 import { clearDriverOrdersSnapshot, loadDriverOrdersSnapshot, saveDriverOrdersSnapshot } from '@/lib/driver-orders-cache';
 import { checkPushStatus, ensureAndroidAlertChannels, enablePushNotifications, hasRegisteredPushToken, peekPushFailureStage, peekPushStatus, refreshPushRegistrationIfDue, subscribePushStatus, unregisterPushNotifications, type PushFailureStage, type PushRegistrationResult } from '@/lib/push-notifications';
@@ -5021,8 +5022,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
             <Text style={s.profileEditInitial}>{accountInitial}</Text>
           </View>
           {showDriverFlow&&<View style={s.accountRoleTag}><Text style={s.accountRoleTagText}>متقدم لمساحة السائق</Text></View>}
-          {email.includes('@') ? <><Text style={s.label}>البريد الإلكتروني</Text>
-          <View style={s.readOnlyEmail}><Text selectable style={s.readOnlyEmailText}>{email}</Text><Text style={s.readOnlyEmailHint}>بريد تسجيل الدخول · غير قابل للتعديل</Text></View></> : null}
+          <View style={{ marginTop: 12 }}><LoginEmailCard palette={c} /></View>
           <View style={{ marginTop: 12 }}><LoginPhoneCard palette={c} /></View>
           <Text style={s.label}>اسم صاحب الحساب</Text>
           <TextInput value={profileNameDraft} onChangeText={setProfileNameDraft} maxLength={120} placeholder="اكتب اسمك" placeholderTextColor="#839188" textAlign="right" style={s.field} accessibilityLabel="اسم صاحب الحساب"/>
