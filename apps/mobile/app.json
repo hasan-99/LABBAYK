@@ -67,7 +67,7 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#FFFFFF",
-          "image": "./assets/images/labbayk-delivery-logo.png",
+          "image": "./assets/images/splash-blank.png",
           "imageWidth": 190
         }
       ],

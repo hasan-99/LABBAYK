@@ -1,8 +1,11 @@
 import { Stack } from 'expo-router';
 import { useFonts } from 'expo-font';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { I18nManager, Platform, View } from 'react-native';
 import { ConfirmHost } from '@/components/ConfirmDialog';
+import { AnimatedSplash, animatedSplashEnabled, holdNativeSplash } from '@/components/AnimatedSplash';
+
+holdNativeSplash();
 
 // Keep the Arabic app RTL even when the device language is English.
 if (Platform.OS !== 'web') {
@@ -25,7 +28,13 @@ export default function RootLayout() {
     if (Platform.OS !== 'web' || __DEV__ || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     void navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => undefined);
   }, []);
+  const [splashDone, setSplashDone] = useState(!animatedSplashEnabled);
   // Fonts load in a moment; a spinner here was a second loading screen before the skeleton.
-  if (!loaded) return <View style={{ flex: 1, backgroundColor: '#0B1411' }} />;
-  return <><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#0B1411' } }} /><ConfirmHost /></>;
+  // The opening animation sits on top in the same place either way, so it never restarts.
+  return (
+    <View style={{ flex: 1, backgroundColor: '#0B1411' }}>
+      {loaded ? <><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#0B1411' } }} /><ConfirmHost /></> : null}
+      {splashDone ? null : <AnimatedSplash onDone={() => setSplashDone(true)} />}
+    </View>
+  );
 }
