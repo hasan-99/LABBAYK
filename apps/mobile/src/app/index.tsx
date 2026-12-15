@@ -23,7 +23,7 @@ import { LoginPhoneCard } from '@/components/LoginPhoneCard';
 import { clearCustomerOrderDraft, clearCustomerOrdersSnapshot, loadCustomerOrderDraft, loadCustomerOrdersSnapshot, saveCustomerOrderDraft, saveCustomerOrdersSnapshot, type CustomerOrderImageDraft, type CustomerOrderSnapshot } from '@/lib/customer-order-draft';
 import { clearDriverOrdersSnapshot, loadDriverOrdersSnapshot, saveDriverOrdersSnapshot } from '@/lib/driver-orders-cache';
 import { checkPushStatus, ensureAndroidAlertChannels, enablePushNotifications, hasRegisteredPushToken, peekPushFailureStage, peekPushStatus, refreshPushRegistrationIfDue, subscribePushStatus, unregisterPushNotifications, type PushFailureStage, type PushRegistrationResult } from '@/lib/push-notifications';
-import { AuthScreen, PasswordRecoveryScreen } from '@/components/AuthScreen';
+import { AuthScreen, PasswordRecoveryScreen, type PasswordStep } from '@/components/AuthScreen';
 import { LegalLinksSection } from '@/components/LegalLinksSection';
 import { SUPPORT_EMAIL } from '@/lib/legal-contact';
 import { ltrPhone, prettyPhone, useSupportContact, whatsappUrl } from '@/lib/support-contact';
@@ -5297,8 +5297,10 @@ export default function HomeScreen() {
   const [inviteToken, setInviteToken] = useState('');
   const [session, setSession] = useState<Session | null>(null);
   const [appAnnouncement, setAppAnnouncement] = useState<AppAnnouncement | null>(null);
-  const [passwordRecovery, setPasswordRecovery] = useState(false);
+  // The password screen: after an email recovery code, or after an SMS code (to make a password).
+  const [passwordStep, setPasswordStep] = useState<PasswordStep | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const passwordRecovery = passwordStep === 'recovery' || (!!passwordStep && !!session);
   const [sessionReleaseNoteVisible, setSessionReleaseNoteVisible] = useState(false);
   const [ready, setReady] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
@@ -5394,7 +5396,7 @@ export default function HomeScreen() {
       } else if (event !== 'INITIAL_SESSION') {
         console.info('[auth-diagnostic]', JSON.stringify({ event, platform: Platform.OS, hasSession: false }));
       }
-      if (event === 'PASSWORD_RECOVERY') setPasswordRecovery(true);
+      if (event === 'PASSWORD_RECOVERY') setPasswordStep('recovery');
     });
     const appStateSubscription = Platform.OS === 'web' ? null : AppState.addEventListener('change', (state) => {
       if (state === 'active') void authClient.auth.startAutoRefresh();
@@ -5480,10 +5482,12 @@ export default function HomeScreen() {
       ? <View style={{ flex: 1, backgroundColor: colors.background }} />
     : !ready
       ? <BootSkeleton shell={bootShell} />
-      : passwordRecovery
-        ? <PasswordRecoveryScreen onDone={() => setPasswordRecovery(false)} theme={theme} />
+      : passwordStep === 'recovery'
+        ? <PasswordRecoveryScreen onDone={() => setPasswordStep(null)} theme={theme} />
       : !session
-        ? <AuthScreen inviteToken={inviteToken || undefined} theme={theme} />
+        ? <AuthScreen inviteToken={inviteToken || undefined} theme={theme} onPasswordStep={setPasswordStep} />
+      : passwordStep
+        ? <PasswordRecoveryScreen kind={passwordStep} onDone={() => setPasswordStep(null)} onSignOut={() => { setPasswordStep(null); void supabase?.auth.signOut(); }} theme={theme} />
       : <SignedInHome bootShell={bootShell} userId={session.user.id} email={session.user.email || loginPhoneLabel(session.user.phone)} accountCreatedAt={session.user.created_at} inviteToken={inviteToken || undefined} openOrderId={openOrderId} onRegisterBackAction={registerInternalBackAction} onSignOut={async () => {
           // Show progress right away and never wait more than a few seconds on a weak connection.
           const upTo = (task: Promise<unknown>, ms: number) => Promise.race([task, new Promise((resolve) => setTimeout(resolve, ms))]);

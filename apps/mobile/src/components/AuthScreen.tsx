@@ -11,12 +11,14 @@ import { AppText as Text } from '@/components/AppText';
 import { useAppToast, useToastMessage } from '@/components/Toast';
 import { useSupportContact, whatsappUrl } from '@/lib/support-contact';
 import { SvgXml } from 'react-native-svg';
-import { formatSyrianMobileInput, formatSyrianNational, isNoAccountError, isPhoneLoginOffError, isPhoneOnExistingAccountError, isSmsSendFailure, isSyrianMobile, isTooManyCodesError, SYRIA_FLAG, syrianMobileE164, syrianMobileTyping } from '@/lib/phone-login';
+import { formatSyrianMobileInput, formatSyrianNational, isNoAccountError, isPhoneLoginOffError, isPhoneOnExistingAccountError, isSmsSendFailure, isSyrianMobile, isTooManyCodesError, newPasswordProblem, passwordSaveError, phoneLoginMethodFrom, SYRIA_FLAG, syrianMobileE164, syrianMobileTyping } from '@/lib/phone-login';
 
 const WHATSAPP_GLYPH = '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91C2.13 13.66 2.59 15.36 3.45 16.86L2.05 22L7.3 20.62C8.75 21.41 10.38 21.83 12.04 21.83C17.5 21.83 21.95 17.38 21.95 11.92C21.95 9.27 20.92 6.78 19.05 4.91C17.18 3.03 14.69 2 12.04 2M12.05 3.67C14.25 3.67 16.31 4.53 17.87 6.09C19.42 7.65 20.28 9.72 20.28 11.92C20.28 16.46 16.58 20.15 12.04 20.15C10.56 20.15 9.11 19.76 7.85 19L7.55 18.83L4.43 19.65L5.26 16.61L5.06 16.29C4.24 15 3.8 13.47 3.8 11.91C3.81 7.37 7.5 3.67 12.05 3.67M8.53 7.33C8.37 7.33 8.1 7.39 7.87 7.64C7.65 7.89 7 8.5 7 9.71C7 10.93 7.89 12.1 8 12.27C8.14 12.44 9.76 14.94 12.25 16C12.84 16.27 13.3 16.42 13.66 16.53C14.25 16.72 14.79 16.69 15.22 16.63C15.7 16.56 16.68 16.03 16.89 15.45C17.1 14.87 17.1 14.38 17.04 14.27C16.97 14.17 16.81 14.11 16.56 14C16.31 13.86 15.09 13.26 14.87 13.18C14.64 13.1 14.5 13.06 14.31 13.3C14.15 13.55 13.67 14.11 13.53 14.27C13.38 14.44 13.24 14.46 13 14.34C12.74 14.21 11.94 13.95 11 13.11C10.26 12.45 9.77 11.64 9.62 11.39C9.5 11.15 9.61 11 9.73 10.89C9.84 10.78 10 10.6 10.1 10.45C10.23 10.31 10.27 10.2 10.35 10.04C10.43 9.87 10.39 9.73 10.33 9.61C10.27 9.5 9.77 8.26 9.56 7.77C9.36 7.29 9.16 7.35 9 7.34C8.86 7.34 8.7 7.33 8.53 7.33Z"/></svg>';
 
 // phone → (phone-name, new numbers only) → phone-code: sign in with a Syrian mobile and an SMS code.
-type AuthMode = 'login' | 'signup' | 'code' | 'reset' | 'recovery-code' | 'phone' | 'phone-name' | 'phone-code';
+// phone-password: a number whose account has a password signs in with it (the SMS code is only for the
+// first time and for a forgotten password).
+type AuthMode = 'login' | 'signup' | 'code' | 'reset' | 'recovery-code' | 'phone' | 'phone-password' | 'phone-name' | 'phone-code';
 
 function useKeyboardAwareFormScroll() {
   const scrollRef = useRef<ScrollViewInstance>(null);
@@ -53,29 +55,77 @@ function useKeyboardAwareFormScroll() {
   return { scrollRef, onScroll, onInputFocus };
 }
 
-export function PasswordRecoveryScreen({ onDone, theme }: { onDone: () => void; theme: 'dark' | 'light' }) {
+/** What the password screen is for: 'recovery' after an email recovery code; 'auto' after an SMS code (a
+ * phone account with no password must make one, others go straight in); 'reset' after «نسيت كلمة السر» by SMS. */
+export type PasswordStep = 'recovery' | 'auto' | 'reset';
+
+export function PasswordRecoveryScreen({ onDone, onSignOut, theme, kind = 'recovery' }: { onDone: () => void; onSignOut?: () => void; theme: 'dark' | 'light'; kind?: PasswordStep }) {
   const s = useMemo(() => authStyles(theme), [theme]);
   const { scrollRef, onScroll, onInputFocus } = useKeyboardAwareFormScroll();
   const passwordRef = useRef<TextInputInstance>(null);
+  const confirmRef = useRef<TextInputInstance>(null);
   const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
+  // After an SMS code: does this account already have a password? null while asking.
+  const [hasPassword, setHasPassword] = useState<boolean | null>(kind === 'recovery' ? true : null);
+  // Shown once saving failed, so nobody is ever stuck on this screen.
+  const [canSkip, setCanSkip] = useState(false);
   const [, setMessage] = useToastMessage();
   const showToast = useAppToast();
+  const doneRef = useRef(onDone);
+  useEffect(() => { doneRef.current = onDone; }, [onDone]);
+  useEffect(() => {
+    if (kind === 'recovery' || !supabase) return;
+    let live = true;
+    void supabase.rpc('my_password_set').then(({ data, error }) => {
+      if (!live) return;
+      // An older database cannot tell: do not hold anyone up after a code sign-in.
+      if (error) { if (kind === 'auto') doneRef.current(); else setHasPassword(true); return; }
+      if (data === true && kind === 'auto') { doneRef.current(); return; }
+      setHasPassword(data === true);
+    }, () => { if (live) { if (kind === 'auto') doneRef.current(); else setHasPassword(true); } });
+    return () => { live = false; };
+  }, [kind]);
+  const creating = hasPassword === false;
   const save = async () => {
-    if (!supabase) return;
-    if (password.length < 8) { setMessage('كلمة السر لازم تكون 8 أحرف على الأقل.'); return; }
+    if (!supabase || busy) return;
+    const problem = newPasswordProblem(password, kind === 'recovery' ? password : confirm);
+    if (problem) { setMessage(problem); return; }
     setBusy(true); setMessage('');
     try {
       const { error } = await supabase.auth.updateUser({ password });
-      if (error) { setMessage('ما قدرنا نحدّث كلمة السر. اطلب رمز استعادة جديد.'); return; }
-      showToast('تم تغيير كلمة السر.', 'success'); onDone();
-    } catch { setMessage('تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.'); }
+      if (error) {
+        const why = passwordSaveError(error);
+        if (why === 'same') { showToast('هي نفس كلمة السر القديمة، وبتضل شغّالة.', 'success'); onDone(); return; }
+        setCanSkip(true);
+        setMessage(why === 'weak' ? 'كلمة السر ضعيفة. جرّب وحدة أطول فيها حروف وأرقام.' : kind === 'recovery' ? 'ما قدرنا نحدّث كلمة السر. اطلب رمز استعادة جديد.' : isNetworkError(error) ? 'تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.' : 'ما قدرنا نحفظ كلمة السر هلق. فيك تكمّل وتعملها بعدين من «حسابي».');
+        return;
+      }
+      showToast(kind === 'recovery' ? 'تم تغيير كلمة السر.' : 'انحفظت كلمة السر. المرة الجاية فوت برقمك وكلمة السر بلا رمز.', 'success'); onDone();
+    } catch { setCanSkip(true); setMessage('تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.'); }
     finally { setBusy(false); }
   };
-  return <SafeAreaView style={s.safe}><KeyboardAvoidingView style={s.keyboardAvoid} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}><ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16} keyboardShouldPersistTaps="handled" contentContainerStyle={s.scrollContent}><View accessibilityRole="main" style={s.content}><View style={s.formCard}><Text style={s.title}>كلمة سر جديدة</Text><Text style={s.copy}>اختر كلمة سر من 8 أحرف على الأقل.</Text><Text style={s.label}>كلمة السر</Text><TextInput ref={passwordRef} onFocus={() => onInputFocus(passwordRef.current)} value={password} onChangeText={setPassword} secureTextEntry autoComplete="new-password" style={[s.input,{writingDirection:'ltr'}]} accessibilityLabel="كلمة السر الجديدة"/><Pressable accessibilityRole="button" disabled={busy} onPress={() => void save()} style={[s.button,busy&&s.disabled]}>{busy?<ActivityIndicator color="#0B1411"/>:<Text style={s.buttonText}>حفظ كلمة السر</Text>}</Pressable></View></View></ScrollView></KeyboardAvoidingView></SafeAreaView>;
+  if (hasPassword === null) return <SafeAreaView style={[s.safe, { alignItems: 'center', justifyContent: 'center' }]}><ActivityIndicator color="#B7FF30" /></SafeAreaView>;
+  const title = kind === 'recovery' ? 'كلمة سر جديدة' : creating ? 'اعمل كلمة سر' : 'كلمة سر جديدة';
+  const copy = kind === 'recovery' ? 'اختر كلمة سر من 8 أحرف على الأقل.'
+    : creating ? 'مرة وحدة بس. من هلق بتفوت برقمك وكلمة السر بلا ما يوصلك رمز كل مرة. وإذا عندك إيميل بالحساب، نفس كلمة السر بتفوّتك فيه كمان.'
+    : 'اختار كلمة سر جديدة، أو كمّل بكلمة السر القديمة.';
+  const eye = <Pressable accessibilityRole="button" accessibilityLabel={showPassword ? 'إخفاء كلمة السر' : 'إظهار كلمة السر'} accessibilityState={{ selected: showPassword }} onPress={() => setShowPassword((visible) => !visible)} style={[s.passwordEye,{position:'absolute',left:6,top:6,width:40,marginLeft:0,zIndex:1}]}><View style={s.eyeShape}><View style={s.eyePupil}/>{showPassword ? <View style={s.eyeSlash}/> : null}</View></Pressable>;
+  const inputStyle = [s.input,s.passwordInput,{height:50,borderWidth:0,backgroundColor:'transparent',paddingLeft:52}];
+  return <SafeAreaView style={s.safe}><KeyboardAvoidingView style={s.keyboardAvoid} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}><ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16} keyboardShouldPersistTaps="handled" contentContainerStyle={s.scrollContent}><View accessibilityRole="main" style={s.content}><View style={s.formCard} testID="password-step">
+    <Text style={s.title}>{title}</Text><Text style={s.copy}>{copy}</Text>
+    <Text style={s.label}>كلمة السر</Text>
+    <View style={[s.passwordInputWrap,s.passwordInputFrame]}><TextInput ref={passwordRef} onFocus={() => onInputFocus(passwordRef.current)} value={password} onChangeText={setPassword} onSubmitEditing={() => kind === 'recovery' ? void save() : confirmRef.current?.focus()} returnKeyType={kind === 'recovery' ? 'go' : 'next'} secureTextEntry={!showPassword} autoCapitalize="none" autoComplete="new-password" textContentType="newPassword" placeholder="8 أحرف على الأقل" placeholderTextColor="#839188" style={inputStyle} accessibilityLabel="كلمة السر الجديدة"/>{eye}</View>
+    {kind !== 'recovery' && <><Text style={s.label}>أعد كتابة كلمة السر</Text><View style={[s.passwordInputWrap,s.passwordInputFrame]}><TextInput ref={confirmRef} onFocus={() => onInputFocus(confirmRef.current)} value={confirm} onChangeText={setConfirm} onSubmitEditing={() => void save()} returnKeyType="go" secureTextEntry={!showPassword} autoCapitalize="none" autoComplete="new-password" textContentType="newPassword" placeholder="نفس كلمة السر" placeholderTextColor="#839188" style={inputStyle} accessibilityLabel="تأكيد كلمة السر"/></View></>}
+    <Pressable accessibilityRole="button" disabled={busy || password.length === 0} onPress={() => void save()} style={[s.button,(busy || password.length === 0)&&s.disabled]}>{busy?<ActivityIndicator color="#0B1411"/>:<Text style={s.buttonText}>حفظ كلمة السر</Text>}</Pressable>
+    {kind !== 'recovery' && (!creating || canSkip) && <Pressable accessibilityRole="button" disabled={busy} onPress={onDone} style={s.back}><Text style={s.backText}>{creating ? 'بعدين' : 'كمّل بلا تغيير'}</Text></Pressable>}
+    {kind !== 'recovery' && creating && onSignOut && <Pressable accessibilityRole="button" disabled={busy} onPress={onSignOut} style={s.back}><Text style={s.backText}>تسجيل خروج</Text></Pressable>}
+  </View></View></ScrollView></KeyboardAvoidingView></SafeAreaView>;
 }
 
-export function AuthScreen({ inviteToken, theme }: { inviteToken?: string; theme: 'dark' | 'light' }) {
+export function AuthScreen({ inviteToken, theme, onPasswordStep }: { inviteToken?: string; theme: 'dark' | 'light'; onPasswordStep?: (step: PasswordStep | null) => void }) {
   const s = useMemo(() => authStyles(theme), [theme]);
   const { scrollRef, onScroll, onInputFocus } = useKeyboardAwareFormScroll();
   const emailRef = useRef<TextInputInstance>(null);
@@ -92,6 +142,10 @@ export function AuthScreen({ inviteToken, theme }: { inviteToken?: string; theme
   const [resending, setResending] = useState(false);
   const [phoneInput, setPhoneInput] = useState('');
   const [phoneIsNew, setPhoneIsNew] = useState(false);
+  // «نسيت كلمة السر» on the phone tab: after the code, offer a new password.
+  const [phoneReset, setPhoneReset] = useState(false);
+  // The database could not say whether this number has a password (too many questions from here).
+  const [phoneUnknown, setPhoneUnknown] = useState(false);
   const phoneRef = useRef<TextInputInstance>(null);
   const showToast = useAppToast();
   const normalized = email.trim().toLowerCase();
@@ -101,9 +155,9 @@ export function AuthScreen({ inviteToken, theme }: { inviteToken?: string; theme
   // Set when the server refused a new account because this number is saved on an existing one.
   const [blockedPhone, setBlockedPhone] = useState('');
   const phoneBlocked = blockedPhone !== '' && blockedPhone === phoneE164;
-  const phoneMode = mode === 'phone' || mode === 'phone-name' || mode === 'phone-code';
+  const phoneMode = mode === 'phone' || mode === 'phone-password' || mode === 'phone-name' || mode === 'phone-code';
   // The button wakes up once what it needs is there, instead of answering a tap with an error.
-  const phoneStepReady = mode === 'phone' ? isSyrianMobile(phoneInput) : mode === 'phone-name' ? fullName.trim().length >= 2 : mode === 'phone-code' ? code.trim().length >= 4 : true;
+  const phoneStepReady = mode === 'phone' ? isSyrianMobile(phoneInput) : mode === 'phone-password' ? password.length > 0 : mode === 'phone-name' ? fullName.trim().length >= 2 : mode === 'phone-code' ? code.trim().length >= 4 : true;
   const support = useSupportContact();
   // «احكينا عالواتساب»: for people who cannot sign up, sign in or do not get the code. The message is
   // pre-filled for the step they are on; they see it and send it themselves from WhatsApp.
@@ -140,8 +194,26 @@ export function AuthScreen({ inviteToken, theme }: { inviteToken?: string; theme
     setBusy(true);
     try {
       if (mode === 'phone') {
-        setPhoneIsNew(false);
+        setPhoneIsNew(false); setPhoneReset(false); setPhoneUnknown(false);
+        // Ask first how this number signs in, so a number with a password never costs an SMS.
+        const { data, error } = await supabase.rpc('phone_login_method', { p_phone: phoneE164 });
+        const method = phoneLoginMethodFrom(data, error, isNetworkError(error));
+        if (method === 'network') { showMessage('تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.', 'error'); return; }
+        if (method === 'invalid') { showMessage('اكتب رقم موبايل سوري صحيح، متل 0944 123 456.', 'error'); return; }
+        if (method === 'password' || method === 'unknown') { setPassword(''); setPhoneUnknown(method === 'unknown'); setMode('phone-password'); return; }
+        if (method === 'new') { if (phoneBlocked) setMode('login'); else { setPhoneIsNew(true); setMode('phone-name'); } return; }
+        // 'code' (an account with no password yet) or an older database: the code, as before.
         if (await sendPhoneCode()) { setCode(''); setMode('phone-code'); showMessage(`بعتنا رمز على ${phoneShown}.`, 'success'); }
+        return;
+      }
+      if (mode === 'phone-password') {
+        if (!password) { showMessage('اكتب كلمة السر.', 'error'); return; }
+        const { error } = await supabase.auth.signInWithPassword({ phone: phoneE164, password });
+        // Success needs nothing more: the new session opens the app.
+        if (error) showMessage(isNetworkError(error) ? 'تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.'
+          : isTooManyCodesError(error) ? 'محاولات كتيرة. استنى شوي وجرّب مرة ثانية.'
+          : phoneUnknown ? 'الرقم أو كلمة السر غلط. إذا أول مرة بتفوت أو ما عملت كلمة سر، اضغط «ابعتلي رمز».'
+          : 'كلمة السر غلط. إذا نسيتها، اضغط «نسيت كلمة السر؟» وبيوصلك رمز.', 'error');
         return;
       }
       if (mode === 'phone-name') {
@@ -151,12 +223,26 @@ export function AuthScreen({ inviteToken, theme }: { inviteToken?: string; theme
       }
       const token = code.trim();
       if (token.length < 4) { showMessage('أدخل الرمز اللي وصلك برسالة.', 'error'); return; }
+      // After the code: a new account or one with no password makes one now; «نسيت كلمة السر» offers a new one.
+      onPasswordStep?.(phoneReset && !phoneIsNew ? 'reset' : 'auto');
       const { error } = await supabase.auth.verifyOtp({ phone: phoneE164, token, type: 'sms' });
-      // Success needs nothing more: the new session opens the app.
+      if (error) onPasswordStep?.(null);
       if (error) showMessage(isNetworkError(error) ? 'تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.' : 'الرمز غلط أو انتهت صلاحيته. جرّب مرة ثانية.', 'error');
     } catch {
+      if (mode === 'phone-code') onPasswordStep?.(null);
       showMessage('تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.', 'error');
     } finally { setBusy(false); }
+  };
+
+  // «نسيت كلمة السر؟» (or «أول مرة؟» when we could not tell): the SMS code, then a password.
+  const phoneCodeInstead = async () => {
+    if (!supabase || busy) return;
+    setBusy(true); setResending(true);
+    try {
+      setPhoneReset(true); setPhoneIsNew(false);
+      if (await sendPhoneCode()) { setCode(''); setMode('phone-code'); showMessage(`بعتنا رمز على ${phoneShown}.`, 'success'); }
+    } catch { showMessage('تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.', 'error'); }
+    finally { setBusy(false); setResending(false); }
   };
 
   const resendPhoneCode = async () => {
@@ -232,10 +318,10 @@ export function AuthScreen({ inviteToken, theme }: { inviteToken?: string; theme
     finally { setBusy(false); setResending(false); }
   };
 
-  const title = mode === 'login' || mode === 'phone' ? 'أهلاً فيك' : mode === 'phone-name' ? 'حساب جديد' : mode === 'phone-code' ? 'تأكيد الرقم' : mode === 'signup' ? 'حساب جديد' : mode === 'code' ? 'تأكيد البريد' : mode === 'recovery-code' ? 'رمز تغيير كلمة السر' : 'نسيت كلمة السر؟';
+  const title = mode === 'login' || mode === 'phone' ? 'أهلاً فيك' : mode === 'phone-password' ? 'كلمة السر' : mode === 'phone-name' ? 'حساب جديد' : mode === 'phone-code' ? 'تأكيد الرقم' : mode === 'signup' ? 'حساب جديد' : mode === 'code' ? 'تأكيد البريد' : mode === 'recovery-code' ? 'رمز تغيير كلمة السر' : 'نسيت كلمة السر؟';
   return <SafeAreaView style={s.safe}><KeyboardAvoidingView style={s.keyboardAvoid} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}><ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16} keyboardShouldPersistTaps="handled" contentContainerStyle={s.scrollContent}><View accessibilityRole="main" style={s.content}>
     <View style={s.hero}><View style={s.heroText}><Text style={{color:'#435431',fontSize:11.5,fontWeight:'700',marginBottom:8,textAlign:'right'}}>اطلب، والباقي علينا.</Text><Text style={s.eyebrow}>خدمة يومك تبدأ من هون</Text><Text style={s.heroTitle}>احتياجاتك،{'\n'}بطلب واحد.</Text><Text style={s.heroCopy}>اكتب طلبك وخلي علينا الباقي.</Text></View><View style={s.art} accessibilityElementsHidden><View style={s.artOrbit}><View style={s.artTile}><Image source={require('../../assets/images/labbayk-delivery-logo.png')} style={s.artLogo} contentFit="contain" accessibilityLabel="شعار لَبّيك"/></View><View style={s.artPin}><Text style={s.artPinGlyph}>⌖</Text></View><View style={s.artSpark}/></View></View></View>
-    <View style={s.formCard}><Text style={s.title}>{title}</Text><Text style={s.copy}>{mode === 'phone' ? 'اكتب رقم موبايلك السوري، ورح يوصلك رمز برسالة.' : mode === 'phone-name' ? `أول مرة بتدخل بالرقم ${phoneShown}. شو اسمك؟` : mode === 'phone-code' ? `أدخل الرمز اللي وصل برسالة على ${phoneShown}.` : mode === 'login' ? 'سجّل دخولك بالبريد وكلمة السر.' : mode === 'signup' ? 'أنشئ حسابك. رح نطلب رمز البريد مرة واحدة لتأكيده.' : mode === 'code' ? `أدخل الرمز اللي وصل إلى ${normalized}.` : mode === 'recovery-code' ? `أدخل رمز تغيير كلمة السر الذي وصل إلى ${normalized}.` : 'أدخل بريدك لنرسل لك رمز تغيير كلمة السر.'}</Text>
+    <View style={s.formCard}><Text style={s.title}>{title}</Text><Text style={s.copy}>{mode === 'phone' ? 'اكتب رقم موبايلك السوري.' : mode === 'phone-password' ? (phoneUnknown ? `اكتب كلمة السر لـ ${phoneShown}. إذا أول مرة بتفوت أو ما عملت كلمة سر، اطلب رمز برسالة.` : `اكتب كلمة السر لحسابك ${phoneShown}.`) : mode === 'phone-name' ? `أول مرة بتدخل بالرقم ${phoneShown}. شو اسمك؟` : mode === 'phone-code' ? `أدخل الرمز اللي وصل برسالة على ${phoneShown}.` : mode === 'login' ? 'سجّل دخولك بالبريد وكلمة السر.' : mode === 'signup' ? 'أنشئ حسابك. رح نطلب رمز البريد مرة واحدة لتأكيده.' : mode === 'code' ? `أدخل الرمز اللي وصل إلى ${normalized}.` : mode === 'recovery-code' ? `أدخل رمز تغيير كلمة السر الذي وصل إلى ${normalized}.` : 'أدخل بريدك لنرسل لك رمز تغيير كلمة السر.'}</Text>
     {(mode === 'login' || mode === 'phone') && <View accessibilityRole="tablist" style={s.methodRow}>
       {([['phone', 'رقم الموبايل'], ['login', 'الإيميل']] as const).map(([key, label]) => { const on = mode === key; return <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => setMode(key)} style={[s.methodPill, on && s.methodPillOn]}><Text style={[s.methodText, on && s.methodTextOn]}>{label}</Text></Pressable>; })}
     </View>}
@@ -244,6 +330,7 @@ export function AuthScreen({ inviteToken, theme }: { inviteToken?: string; theme
       <View style={s.phonePrefix} accessibilityLabel="سوريا، مفتاح 963"><SvgXml xml={SYRIA_FLAG} width={24} height={16}/><PlainText style={s.phonePrefixText}>+963</PlainText></View>
       <TextInput ref={phoneRef} onFocus={() => onInputFocus(phoneRef.current)} value={formatSyrianNational(phoneInput)} onChangeText={(value) => setPhoneInput(syrianMobileTyping(value))} onSubmitEditing={() => { if (phoneStepReady) void submit(); }} returnKeyType="go" keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" importantForAutofill="yes" maxLength={15} placeholder="9xx xxx xxx" placeholderTextColor="#839188" style={[s.input, s.phoneInput]} accessibilityLabel="رقم الموبايل السوري"/>
     </View></>}
+    {mode === 'phone-password' && <><Text style={s.label}>كلمة السر</Text><View style={[s.passwordInputWrap,s.passwordInputFrame]}><TextInput ref={passwordRef} onFocus={() => onInputFocus(passwordRef.current)} onSubmitEditing={() => { if (phoneStepReady) void submit(); }} returnKeyType="go" value={password} onChangeText={setPassword} autoFocus secureTextEntry={!showPassword} autoCapitalize="none" autoComplete="current-password" textContentType="password" importantForAutofill="yes" placeholder="كلمة السر" placeholderTextColor="#839188" style={[s.input,s.passwordInput,{height:50,borderWidth:0,backgroundColor:'transparent',paddingLeft:52}]} accessibilityLabel="كلمة السر"/><Pressable accessibilityRole="button" accessibilityLabel={showPassword ? 'إخفاء كلمة السر' : 'إظهار كلمة السر'} accessibilityState={{ selected: showPassword }} onPress={() => setShowPassword((visible) => !visible)} style={[s.passwordEye,{position:'absolute',left:6,top:6,width:40,marginLeft:0,zIndex:1}]}><View style={s.eyeShape}><View style={s.eyePupil}/>{showPassword ? <View style={s.eyeSlash}/> : null}</View></Pressable></View></>}
     {mode === 'phone-name' && <><Text style={s.label}>الاسم</Text><TextInput value={fullName} onChangeText={setFullName} onSubmitEditing={() => void submit()} returnKeyType="go" autoComplete="name" textContentType="name" maxLength={120} placeholder="اسمك الكامل" placeholderTextColor="#839188" style={[s.input,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="الاسم"/></>}
     {mode === 'phone-code' && <><Text style={s.label}>رمز التأكيد</Text><TextInput ref={codeRef} onFocus={() => onInputFocus(codeRef.current)} value={code} onChangeText={(value) => setCode(value.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/\D/g, '').slice(0, 8))} onSubmitEditing={() => void submit()} returnKeyType="go" keyboardType="number-pad" autoComplete="sms-otp" textContentType="oneTimeCode" textAlign="center" maxLength={8} placeholder="123456" placeholderTextColor="#839188" style={[s.input,{writingDirection:'ltr'}]} accessibilityLabel="رمز تأكيد الرقم" accessibilityHint="أدخل الرمز اللي وصلك برسالة"/></>}
     {mode === 'signup' && <><Text style={s.label}>الاسم</Text><TextInput value={fullName} onChangeText={setFullName} autoComplete="name" textContentType="name" maxLength={120} placeholder="اسمك الكامل" placeholderTextColor="#839188" style={[s.input,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="الاسم"/></>}
@@ -251,11 +338,12 @@ export function AuthScreen({ inviteToken, theme }: { inviteToken?: string; theme
     {(mode === 'login' || mode === 'signup') && <><Text style={s.label}>كلمة السر</Text><View style={[s.passwordInputWrap,s.passwordInputFrame]}><TextInput ref={passwordRef} onFocus={() => onInputFocus(passwordRef.current)} onSubmitEditing={() => void submit()} returnKeyType="go" value={password} onChangeText={setPassword} secureTextEntry={!showPassword} autoCapitalize="none" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} textContentType={mode === 'signup' ? 'newPassword' : 'password'} importantForAutofill="yes" placeholder="8 أحرف على الأقل" placeholderTextColor="#839188" style={[s.input,s.passwordInput,{height:50,borderWidth:0,backgroundColor:'transparent',paddingLeft:52}]} accessibilityLabel="كلمة السر"/><Pressable accessibilityRole="button" accessibilityLabel={showPassword ? 'إخفاء كلمة السر' : 'إظهار كلمة السر'} accessibilityState={{ selected: showPassword }} onPress={() => setShowPassword((visible) => !visible)} style={[s.passwordEye,{position:'absolute',left:6,top:6,width:40,marginLeft:0,zIndex:1}]}><View style={s.eyeShape}><View style={s.eyePupil}/>{showPassword ? <View style={s.eyeSlash}/> : null}</View></Pressable></View></>}
     {(mode === 'code' || mode === 'recovery-code') && <><Text style={s.label}>{mode === 'code' ? 'رمز التأكيد' : 'رمز تغيير كلمة السر'}</Text><TextInput ref={codeRef} onFocus={() => onInputFocus(codeRef.current)} value={code} onChangeText={(value) => setCode(value.replace(/\D/g, '').slice(0, 8))} keyboardType="number-pad" textAlign="center" maxLength={8} placeholder="12345678" placeholderTextColor="#839188" style={[s.input,{writingDirection:'ltr'}]} accessibilityLabel={mode === 'code' ? 'رمز تأكيد البريد' : 'رمز تغيير كلمة السر'} accessibilityHint="أدخل الرمز المكوّن من 8 أرقام الذي وصلك بالبريد"/></>}
     {(mode === 'phone' || mode === 'phone-name') && <Text style={s.consent}>بمتابعتك، بتوافق على <Link href="/terms" style={s.consentLink}>الشروط</Link> و<Link href="/privacy" style={s.consentLink}>سياسة الخصوصية</Link>.</Text>}
-    <Pressable disabled={busy || !phoneStepReady} onPress={() => void submit()} style={[s.button,(busy || !phoneStepReady)&&s.disabled]} accessibilityRole="button" accessibilityState={{ busy: busy && !resending, disabled: busy || !phoneStepReady }}>{busy && !resending?<ActivityIndicator color="#0B1411"/>:<Text style={s.buttonText}>{mode === 'phone' || mode === 'phone-name' ? 'ابعتلي الرمز' : mode === 'phone-code' ? 'تأكيد ودخول' : mode === 'login' ? 'تسجيل الدخول' : mode === 'signup' ? 'إنشاء الحساب' : mode === 'recovery-code' || mode === 'code' ? 'تأكيد الرمز' : 'إرسال رمز التغيير'}{mode !== 'login' && mode !== 'phone' && <> <Text style={s.arrow}>←</Text></>}</Text>}</Pressable>
+    <Pressable disabled={busy || !phoneStepReady} onPress={() => void submit()} style={[s.button,(busy || !phoneStepReady)&&s.disabled]} accessibilityRole="button" accessibilityState={{ busy: busy && !resending, disabled: busy || !phoneStepReady }}>{busy && !resending?<ActivityIndicator color="#0B1411"/>:<Text style={s.buttonText}>{mode === 'phone' ? 'متابعة' : mode === 'phone-name' ? 'ابعتلي الرمز' : mode === 'phone-password' ? 'تسجيل الدخول' : mode === 'phone-code' ? 'تأكيد ودخول' : mode === 'login' ? 'تسجيل الدخول' : mode === 'signup' ? 'إنشاء الحساب' : mode === 'recovery-code' || mode === 'code' ? 'تأكيد الرمز' : 'إرسال رمز التغيير'}{mode !== 'login' && mode !== 'phone-password' && <> <Text style={s.arrow}>←</Text></>}</Text>}</Pressable>
     {mode === 'login' && <Pressable accessibilityRole="button" onPress={() => { setMode('signup'); }} style={s.back}><Text style={s.backText}>إنشاء حساب جديد</Text></Pressable>}
     {mode === 'login' && <Pressable accessibilityRole="button" onPress={() => { setMode('reset'); }} style={s.back}><Text style={s.backText}>نسيت كلمة السر؟</Text></Pressable>}
     {mode === 'phone-code' && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void resendPhoneCode()} style={s.back}><Text style={s.backText}>{resending ? 'عم نعيد إرسال الرمز…' : 'إعادة إرسال الرمز'}</Text></Pressable>}
-    {(mode === 'phone-name' || mode === 'phone-code') && <Pressable accessibilityRole="button" onPress={() => { setMode('phone'); setCode(''); }} style={s.back}><Text style={s.backText}>تغيير الرقم</Text></Pressable>}
+    {mode === 'phone-password' && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void phoneCodeInstead()} style={s.back}><Text style={s.backText}>{resending ? 'عم نبعت الرمز…' : phoneUnknown ? 'أول مرة أو ما عندك كلمة سر؟ ابعتلي رمز' : 'نسيت كلمة السر؟ ابعتلي رمز'}</Text></Pressable>}
+    {(mode === 'phone-password' || mode === 'phone-name' || mode === 'phone-code') && <Pressable accessibilityRole="button" onPress={() => { setMode('phone'); setCode(''); setPassword(''); }} style={s.back}><Text style={s.backText}>تغيير الرقم</Text></Pressable>}
     {mode === 'code' && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void resendCode()} style={s.back}><Text style={s.backText}>{resending ? 'عم نعيد إرسال الرمز…' : 'إعادة إرسال الرمز'}</Text></Pressable>}
     {mode === 'recovery-code' && <Pressable accessibilityRole="button" disabled={busy} onPress={() => void resendRecoveryCode()} style={s.back}><Text style={s.backText}>{resending ? 'عم نعيد إرسال الرمز…' : 'إعادة إرسال رمز التغيير'}</Text></Pressable>}
     {(mode === 'signup' || mode === 'reset' || mode === 'code' || mode === 'recovery-code') && <Pressable accessibilityRole="button" onPress={() => { setMode('login'); }} style={s.back}><Text style={s.backText}>رجوع لتسجيل الدخول</Text></Pressable>}

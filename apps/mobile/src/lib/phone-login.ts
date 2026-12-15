@@ -96,3 +96,31 @@ export function isTooManyCodesError(error: unknown): boolean {
   const e = error as { code?: unknown; status?: unknown; message?: unknown } | null;
   return e?.code === 'over_sms_send_rate_limit' || e?.code === 'over_request_rate_limit' || e?.status === 429 || /for security purposes|rate limit/i.test(String(e?.message ?? ''));
 }
+
+/** How a number signs in, from the database function phone_login_method. 'missing' means the database
+ * does not have the function yet (or answered something unexpected): the app then sends the SMS code
+ * as it always did. 'network' means no answer at all. */
+export type PhoneLoginMethod = 'password' | 'code' | 'new' | 'unknown' | 'invalid' | 'missing' | 'network';
+export function phoneLoginMethodFrom(data: unknown, error: unknown, offline: boolean): PhoneLoginMethod {
+  if (error) return offline ? 'network' : 'missing';
+  return data === 'password' || data === 'code' || data === 'new' || data === 'unknown' || data === 'invalid' ? data : 'missing';
+}
+
+/** What is wrong with a new password, or '' when it can be saved. */
+export function newPasswordProblem(password: string, confirm: string): string {
+  if (password.length < 8) return 'كلمة السر لازم تكون 8 أحرف على الأقل.';
+  if (password.length > 72) return 'كلمة السر طويلة كتير. خليها أقل من 72 حرف.';
+  if (password !== confirm) return 'كلمتين السر مو متطابقين. اكتبها نفسها بالخانتين.';
+  return '';
+}
+
+/** Supabase error codes when saving a new password. */
+export function passwordSaveError(error: unknown): 'reauth' | 'weak' | 'same' | 'other' {
+  const e = error as { code?: unknown; message?: unknown } | null;
+  const code = String(e?.code ?? '');
+  const message = String(e?.message ?? '');
+  if (code === 'reauthentication_needed' || code === 'reauth_nonce_missing' || /reauthenticat/i.test(message)) return 'reauth';
+  if (code === 'weak_password' || /weak|should be at least|characters/i.test(message)) return 'weak';
+  if (code === 'same_password' || /different from the old/i.test(message)) return 'same';
+  return 'other';
+}

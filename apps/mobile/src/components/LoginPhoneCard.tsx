@@ -4,6 +4,7 @@ import { SvgXml } from 'react-native-svg';
 import { AppText as Text } from '@/components/AppText';
 import { Pressable } from '@/components/PressableFeedback';
 import { useAppToast } from '@/components/Toast';
+import { PasswordCard } from '@/components/PasswordCard';
 
 import { digitsOnly, formatSyrianNational, isSyrianMobile, loginPhoneLabel, ltrText, SYRIA_FLAG, syrianMobileE164, syrianMobileTyping } from '@/lib/phone-login';
 import { supabase } from '@/lib/supabase';
@@ -15,6 +16,7 @@ type Palette = { text: string; muted: string; surface: string; raised: string; b
 export function LoginPhoneCard({ palette: c }: { palette: Palette }) {
   const showToast = useAppToast();
   const [phone, setPhone] = useState<string | null | undefined>(undefined);
+  const [email, setEmail] = useState('');
   const [step, setStep] = useState<'idle' | 'number' | 'code'>('idle');
   const [input, setInput] = useState('');
   const [challenge, setChallenge] = useState('');
@@ -24,8 +26,8 @@ export function LoginPhoneCard({ palette: c }: { palette: Palette }) {
   useEffect(() => {
     if (!supabase) return;
     let live = true;
-    void supabase.auth.getSession().then(({ data }) => { if (live) setPhone(data.session?.user.phone || null); });
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => { if (live) setPhone(session?.user.phone || null); });
+    void supabase.auth.getSession().then(({ data }) => { if (live) { setPhone(data.session?.user.phone || null); setEmail(data.session?.user.email || ''); } });
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => { if (live) { setPhone(session?.user.phone || null); setEmail(session?.user.email || ''); } });
     return () => { live = false; data.subscription.unsubscribe(); };
   }, []);
   const light = c.primary === '#343A32';
@@ -54,7 +56,7 @@ export function LoginPhoneCard({ palette: c }: { palette: Palette }) {
       if (data.status === 'linked') {
         setPhone(number.slice(1));
         cancel();
-        showToast('تأكد رقمك. صار فيك تفوت عالحساب بالرقم أو بالإيميل.', 'success');
+        showToast('تأكد رقمك. صار فيك تفوت بالرقم بنفس كلمة السر تبع الإيميل.', 'success');
         await supabase.auth.refreshSession().catch(() => undefined);
         return;
       }
@@ -81,7 +83,7 @@ export function LoginPhoneCard({ palette: c }: { palette: Palette }) {
   const field = { height: 50, borderWidth: 1, borderColor: c.border, borderRadius: 13, backgroundColor: c.background, paddingHorizontal: 12, color: c.text, fontSize: 16, fontFamily: 'Tajawal_400Regular' } as const;
   const button = (label: string, onPress: () => void, opts: { primary?: boolean; disabled?: boolean; loading?: boolean } = {}) => <Pressable disabled={opts.disabled || busy} onPress={onPress} accessibilityRole="button" accessibilityState={{ disabled: !!opts.disabled || busy, busy: !!opts.loading }} style={{ flex: opts.primary ? 2 : 1, minHeight: 46, borderRadius: 13, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: opts.primary ? '#B7FF30' : c.surface, borderWidth: opts.primary ? 0 : 1, borderColor: c.border, opacity: opts.disabled ? 0.45 : 1 }}>{opts.loading ? <ActivityIndicator size="small" color={opts.primary ? '#0B1411' : c.text} /> : null}<Text style={{ color: opts.primary ? '#0B1411' : c.text, fontSize: 14, fontWeight: '900' }}>{label}</Text></Pressable>;
 
-  return <View testID="login-phone-card" style={{ direction: 'rtl', gap: 10, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface }}>
+  return <View style={{ gap: 12 }}><View testID="login-phone-card" style={{ direction: 'rtl', gap: 10, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       <Text style={{ flex: 1, color: c.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>رقم الموبايل</Text>
       {phone ? <View style={{ paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999, backgroundColor: light ? '#EAF3DF' : '#1F3A1F' }}><Text style={{ color: accent, fontSize: 11.5, fontWeight: '900' }}>مؤكَّد</Text></View> : null}
@@ -89,7 +91,7 @@ export function LoginPhoneCard({ palette: c }: { palette: Palette }) {
     {phone === undefined ? <ActivityIndicator size="small" color={c.muted} style={{ alignSelf: 'flex-start' }} />
       : step === 'idle' ? <>
         <Text selectable style={{ color: phone ? c.text : c.muted, fontSize: phone ? 17 : 13.5, fontWeight: phone ? '800' : '400', textAlign: 'right', writingDirection: phone ? 'ltr' : 'rtl', alignSelf: 'flex-start' }}>{phone ? ltrText(loginPhoneLabel(phone)) : 'ما في رقم مربوط بحسابك.'}</Text>
-        <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right' }}>{phone ? 'بتقدر تفوت عالحساب بهالرقم أو بالإيميل.' : 'أكّد رقمك برمز بيوصلك برسالة، وبتصير تفوت عالحساب نفسه بالرقم أو بالإيميل.'}</Text>
+        <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right' }}>{phone ? (email ? 'بتفوت عالحساب بهالرقم أو بالإيميل، بنفس كلمة السر.' : 'هاد الرقم اللي بتفوت فيه عالحساب.') : 'أكّد رقمك برمز بيوصلك برسالة، وبتصير تفوت عالحساب نفسه بالرقم أو بالإيميل، بنفس كلمة السر.'}</Text>
         <View style={{ flexDirection: 'row' }}>{button(phone ? 'تغيير الرقم' : 'أضف رقمك', () => setStep('number'), { primary: !phone })}</View>
       </>
       : step === 'number' ? <>
@@ -105,5 +107,7 @@ export function LoginPhoneCard({ palette: c }: { palette: Palette }) {
         <View style={{ flexDirection: 'row', gap: 8 }}>{button('تأكيد', () => void submit('verify'), { primary: true, disabled: code.length !== 6 || !challenge, loading: busy && !resending })}{button('إلغاء', cancel)}</View>
         <Pressable disabled={busy} onPress={() => void submit('send')} accessibilityRole="button" style={{ minHeight: 40, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: accent, fontSize: 13, fontWeight: '800' }}>{resending ? 'عم نعيد إرسال الرمز…' : 'إعادة إرسال الرمز'}</Text></Pressable>
       </>}
+  </View>
+  {phone !== undefined ? <PasswordCard palette={c} hasPhone={!!phone} hasEmail={!!email} /> : null}
   </View>;
 }

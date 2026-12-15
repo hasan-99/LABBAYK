@@ -49,4 +49,21 @@ assert.equal(m.isSmsSendFailure({ name: 'AuthRetryableFetchError', status: 502, 
 assert.equal(m.isSmsSendFailure({ name: 'AuthRetryableFetchError', status: 0, message: 'Failed to fetch' }), false);
 assert.equal(m.isSmsSendFailure({ status: 422, message: 'Phone number already registered' }), false);
 
+// Phone + password sign-in helpers.
+assert.equal(m.phoneLoginMethodFrom('password', null, false), 'password');
+assert.equal(m.phoneLoginMethodFrom('code', null, false), 'code');
+assert.equal(m.phoneLoginMethodFrom('new', null, false), 'new');
+assert.equal(m.phoneLoginMethodFrom('unknown', null, false), 'unknown');
+assert.equal(m.phoneLoginMethodFrom(null, { code: 'PGRST202' }, false), 'missing', 'old database: send the code as before');
+assert.equal(m.phoneLoginMethodFrom(null, { message: 'Failed to fetch' }, true), 'network');
+assert.equal(m.phoneLoginMethodFrom('something', null, false), 'missing');
+assert.equal(m.newPasswordProblem('1234567', '1234567') !== '', true, 'too short');
+assert.equal(m.newPasswordProblem('12345678', '12345679') !== '', true, 'not the same');
+assert.equal(m.newPasswordProblem('12345678', '12345678'), '');
+assert.equal(m.passwordSaveError({ code: 'reauthentication_needed' }), 'reauth');
+assert.equal(m.passwordSaveError({ code: 'weak_password' }), 'weak');
+assert.equal(m.passwordSaveError({ code: 'same_password' }), 'same');
+assert.equal(m.passwordSaveError({ message: 'boom' }), 'other');
+assert.equal(m.ltrText('0944 123 456'), '\u20660944 123 456\u2069');
+
 console.log('phone-login: all checks passed');

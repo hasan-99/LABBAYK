@@ -1491,6 +1491,14 @@ export type Database = {
         Args: { p_enabled: boolean; p_free_orders: number; p_reason: string }
         Returns: undefined
       }
+      phone_login_method: {
+        Args: { p_phone: string }
+        Returns: string
+      }
+      my_password_set: {
+        Args: never
+        Returns: boolean
+      }
       get_welcome_offer: {
         Args: never
         Returns: { enabled: boolean; free_orders: number; remaining: number; order_ids: string[]; started_at: string | null }[]
