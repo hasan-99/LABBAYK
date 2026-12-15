@@ -38,6 +38,12 @@
         "track": "alpha",
         "releaseStatus": "draft"
       }
+    },
+    "google-play-production": {
+      "android": {
+        "track": "production",
+        "releaseStatus": "completed"
+      }
     }
   }
 }
