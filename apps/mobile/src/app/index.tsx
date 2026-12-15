@@ -357,6 +357,16 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress
   const addressLoading = online && addressLoadingState && !provisional;
   const [, setMessage] = useToastMessage();
   const fieldsDirty = useRef(false);
+  // Signed in with a mobile number: a new address starts with that number (it can still be changed).
+  useEffect(() => {
+    if (initialAddress || !supabase) return;
+    let live = true;
+    void supabase.auth.getSession().then(({ data }) => {
+      const phone = loginPhoneLabel(data.session?.user.phone);
+      if (live && phone && !fieldsDirty.current && !editingAddressRef.current) setContactPhone((current) => current || phone);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [initialAddress]);
 
   const fillAddress = useCallback((address: Address) => {
     editingAddressRef.current = address;
