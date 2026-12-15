@@ -258,6 +258,10 @@ otp_expiry = 3600
 subject = "رمز تأكيد حساب لَبّيك"
 content_path = "./supabase/templates/confirm_signup.html"
 
+[auth.email.template.email_change]
+subject = "رمز تأكيد بريد لَبّيك"
+content_path = "./supabase/templates/confirm_email_change.html"
+
 # Uncomment to customize notification email template
 # [auth.email.notification.password_changed]
 # enabled = true
