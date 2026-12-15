@@ -84,7 +84,7 @@ export function WelcomeOfferModal({ offer, visible, onStart, onClose }: { offer:
           <Text style={{ color: '#A9B9B0', fontSize: 12.5, fontWeight: '800', textAlign: 'center' }}>هدية الترحيب من لَبّيك</Text>
           <Text accessibilityLabel={`${deliveriesLabel(remaining)} ببلاش`} style={{ color: LIME, fontSize: 84, lineHeight: 92, fontWeight: '900', textAlign: 'center', marginTop: 2 }}>{remaining}</Text>
           <Text accessibilityElementsHidden importantForAccessibility="no" style={{ color: '#FFFFFF', fontSize: 26, lineHeight: 34, fontWeight: '900', textAlign: 'center' }}>{headline}</Text>
-          <Text style={{ color: '#D5E0D9', fontSize: 14, lineHeight: 23, textAlign: 'center', marginTop: 8 }}>{fresh ? `أول ${ordersLabel(total)} بعد تفعيل العرض، التوصيل علينا.` : `باقيلك ${deliveriesLabel(remaining)} من هدية أول ${ordersLabel(total)} بعد التفعيل.`}{'\n'}بتدفع حق الأغراض بس.</Text>
+          <Text style={{ color: '#D5E0D9', fontSize: 14, lineHeight: 23, textAlign: 'center', marginTop: 8 }}>{fresh ? `أول ${ordersLabel(total)} إلك، التوصيل علينا.` : `باقيلك ${deliveriesLabel(remaining)} من هدية أول ${ordersLabel(total)}.`}{'\n'}بتدفع حق الأغراض بس.</Text>
           <View style={{ direction: 'rtl', flexDirection: 'row', justifyContent: 'center', gap: 8, alignSelf: 'stretch', marginTop: 16 }}>
             {Array.from({ length: total }, (_, index) => <Ticket key={index} index={index + 1} used={index < total - remaining} />)}
           </View>
