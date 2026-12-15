@@ -46,6 +46,12 @@ export function formatSyrianMobileInput(value: string): string {
   return national ? `0${national}`.replace(/^(\d{4})(\d{0,3})(\d{0,3})$/, (_m, a: string, b: string, c: string) => [a, b, c].filter(Boolean).join(' ')) : '';
 }
 
+/** Shows a number or email left to right inside Arabic text. Without this, Android puts the
+ * digit groups of 0937 393 283 in the wrong order (283 393 0937); writingDirection alone is iOS only. */
+export function ltrText(value: string): string {
+  return value ? `\u2066${value}\u2069` : value;
+}
+
 /** What a phone-only account shows where an email would be: 0944 123 456. */
 export function loginPhoneLabel(phone: string | null | undefined): string {
   return phone ? formatSyrianMobileInput(phone) : '';

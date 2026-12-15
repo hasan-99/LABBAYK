@@ -5,7 +5,7 @@ import { AppText as Text } from '@/components/AppText';
 import { Pressable } from '@/components/PressableFeedback';
 import { useAppToast } from '@/components/Toast';
 
-import { digitsOnly, formatSyrianNational, isSyrianMobile, loginPhoneLabel, SYRIA_FLAG, syrianMobileE164, syrianMobileTyping } from '@/lib/phone-login';
+import { digitsOnly, formatSyrianNational, isSyrianMobile, loginPhoneLabel, ltrText, SYRIA_FLAG, syrianMobileE164, syrianMobileTyping } from '@/lib/phone-login';
 import { supabase } from '@/lib/supabase';
 
 type Palette = { text: string; muted: string; surface: string; raised: string; border: string; primary: string; background: string };
@@ -88,7 +88,7 @@ export function LoginPhoneCard({ palette: c }: { palette: Palette }) {
     </View>
     {phone === undefined ? <ActivityIndicator size="small" color={c.muted} style={{ alignSelf: 'flex-start' }} />
       : step === 'idle' ? <>
-        <Text selectable style={{ color: phone ? c.text : c.muted, fontSize: phone ? 17 : 13.5, fontWeight: phone ? '800' : '400', textAlign: 'right', writingDirection: phone ? 'ltr' : 'rtl', alignSelf: 'flex-start' }}>{phone ? loginPhoneLabel(phone) : 'ما في رقم مربوط بحسابك.'}</Text>
+        <Text selectable style={{ color: phone ? c.text : c.muted, fontSize: phone ? 17 : 13.5, fontWeight: phone ? '800' : '400', textAlign: 'right', writingDirection: phone ? 'ltr' : 'rtl', alignSelf: 'flex-start' }}>{phone ? ltrText(loginPhoneLabel(phone)) : 'ما في رقم مربوط بحسابك.'}</Text>
         <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right' }}>{phone ? 'بتقدر تفوت عالحساب بهالرقم أو بالإيميل.' : 'أكّد رقمك برمز بيوصلك برسالة، وبتصير تفوت عالحساب نفسه بالرقم أو بالإيميل.'}</Text>
         <View style={{ flexDirection: 'row' }}>{button(phone ? 'تغيير الرقم' : 'أضف رقمك', () => setStep('number'), { primary: !phone })}</View>
       </>

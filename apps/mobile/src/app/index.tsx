@@ -18,7 +18,7 @@ import type { Session } from '@supabase/supabase-js';
 import type { Database } from '@labbayk/shared/database.types';
 import { readStoredSession, recheckBackend, supabase, supabaseConfigured } from '@/lib/supabase';
 import { getBackendHealth, subscribeBackendHealth, type BackendHealth } from '@/lib/network-health';
-import { loginPhoneLabel } from '@/lib/phone-login';
+import { loginPhoneLabel, ltrText } from '@/lib/phone-login';
 import { LoginPhoneCard } from '@/components/LoginPhoneCard';
 import { clearCustomerOrderDraft, clearCustomerOrdersSnapshot, loadCustomerOrderDraft, loadCustomerOrdersSnapshot, saveCustomerOrderDraft, saveCustomerOrdersSnapshot, type CustomerOrderImageDraft, type CustomerOrderSnapshot } from '@/lib/customer-order-draft';
 import { clearDriverOrdersSnapshot, loadDriverOrdersSnapshot, saveDriverOrdersSnapshot } from '@/lib/driver-orders-cache';
@@ -1779,7 +1779,7 @@ function DriverWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onSho
             </> : <>
               <View style={s.driverIdentityRow}>
                 <View style={s.driverIdentityAvatar}>{avatarImage ? <Image source={avatarImage} cachePolicy="memory-disk" style={s.driverPhotoImage} contentFit="cover" accessibilityLabel="صورة السائق"/> : <Text style={s.driverPhotoInitial}>{initial}</Text>}</View>
-                <View style={s.driverIdentityCopy}><Text style={s.driverIdentityName} numberOfLines={2}>{profile.name || 'أضف اسمك'}</Text><Text selectable style={[s.driverIdentityEmail,{writingDirection:'ltr',textAlign:Platform.OS==='android'?'left':'right'}]}>{email}</Text><Text selectable style={[s.driverIdentityEmail,{writingDirection:'ltr',textAlign:Platform.OS==='android'?'left':'right'}]}>{profile.phone ? ltrPhone(formatSyrianMobile(profile.phone)) : 'غير مضاف'}</Text></View>
+                <View style={s.driverIdentityCopy}><Text style={s.driverIdentityName} numberOfLines={2}>{profile.name || 'أضف اسمك'}</Text><Text selectable style={[s.driverIdentityEmail,{writingDirection:'ltr',textAlign:Platform.OS==='android'?'left':'right'}]}>{ltrText(email)}</Text><Text selectable style={[s.driverIdentityEmail,{writingDirection:'ltr',textAlign:Platform.OS==='android'?'left':'right'}]}>{profile.phone ? ltrPhone(formatSyrianMobile(profile.phone)) : 'غير مضاف'}</Text></View>
               </View>
               <Pressable onPress={() => { setName(profile.name); setPhone(profile.phone); setAge(profile.age); setAvatarDraft(null); setEditingProfile(true); }} style={[s.profileSectionAction,s.profileSectionActionPrimary]} accessibilityRole="button"><Text style={[s.profileSectionActionText,s.profileSectionActionTextPrimary]}>تعديل الملف الشخصي</Text><SymbolView name={{ ios: 'pencil', android: 'edit', web: 'edit' }} tintColor={theme === 'light' ? '#17210F' : c.background} size={17}/></Pressable>
             </>}
@@ -3328,7 +3328,7 @@ function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnre
   return <AdminTabShell title="حسابي والإعدادات" subtitle="" onBack={onBack} onRefresh={() => void refresh()} refreshing={refreshing}>
     <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18 }}>
       <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'person.crop.circle', android: 'admin_panel_settings', web: 'admin_panel_settings' }} tintColor={color.primary} size={22} /></View>
-      <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: color.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>مدير لَبّيك</Text><Text selectable numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'ltr', marginTop: 1 }}>{email}</Text></View>
+      <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: color.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>مدير لَبّيك</Text><Text selectable numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'ltr', marginTop: 1 }}>{ltrText(email)}</Text></View>
       <AdminPill label="حساب الإدارة" tone="ok" />
     </View>
     <LoginPhoneCard palette={color} />
@@ -5084,17 +5084,16 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           <View style={s.profileSectionHeading}><Text style={s.profileSectionTitle}>الملف الشخصي</Text></View>
           <View style={s.profileIdentityRow}>
             <View style={s.customerIdentityAvatar}>{profileAvatarUrl ? <Image source={avatarSource(profileAvatarUrl, profileAvatarPath)} cachePolicy="memory-disk" style={s.avatarImage} contentFit="cover" accessibilityLabel="صورة الحساب"/> : <Text style={s.accountAvatarLargeText}>{accountInitial}</Text>}</View>
-            <View style={s.profileIdentityCopy}>{showDriverFlow&&<View style={s.accountRoleTag}><Text style={s.accountRoleTagText}>متقدم لمساحة السائق</Text></View>}<Text style={s.profileIdentityName} numberOfLines={2}>{profileName || 'حساب لَبّيك'}</Text><Text style={s.profileEmail} numberOfLines={1}>{email}</Text></View>
+            <View style={s.profileIdentityCopy}>{showDriverFlow&&<View style={s.accountRoleTag}><Text style={s.accountRoleTagText}>متقدم لمساحة السائق</Text></View>}<Text style={s.profileIdentityName} numberOfLines={2}>{profileName || 'حساب لَبّيك'}</Text><Text style={s.profileEmail} numberOfLines={1}>{ltrText(email)}</Text></View>
           </View>
           <Pressable onPress={() => { setProfileNameDraft(profileName); setProfileAvatarDraft(null); navigate('profile-edit'); }} style={[s.profileSectionAction,s.profileSectionActionPrimary]} accessibilityRole="button"><Text style={[s.profileSectionActionText,s.profileSectionActionTextPrimary]}>تعديل الملف الشخصي</Text><SymbolView name={{ ios: 'pencil', android: 'edit', web: 'edit' }} tintColor={theme === 'light' ? '#17210F' : c.background} size={17}/></Pressable>
         </View>
-        <View style={s.profileSectionCard}>
+        {offerEnabled && <View style={s.profileSectionCard}>
           <View style={[s.profileSectionHeading,{flexDirection:'row'}]}><Text style={[s.profileSectionTitle,{flex:0}]}>نقاط لَبّيك</Text><View style={s.profileHeadingIcon}><SymbolView name={{ios:'star.fill',android:'stars',web:'stars'}} tintColor={c.primary} size={20}/></View></View>
-          {offerLoaded && !offerEnabled && <Text style={{color:c.muted,fontSize:13,lineHeight:21,textAlign:'right'}}>{OFFER_COMING_SOON}</Text>}
-          {offerEnabled && <View style={{flexDirection:'row-reverse',alignItems:'center',justifyContent:'space-between',paddingVertical:5}}><Text style={{color:c.text,fontSize:26,fontWeight:'900'}}>{numberFormatter.format(loyaltyBalance)} نقطة</Text><Text style={{color:c.muted,fontSize:12,fontWeight:'700'}}>جمعت {numberFormatter.format(lifetimePointsEarned)} نقطة</Text></View>}
-          {offerEnabled && <Text style={{color:c.muted,fontSize:12.5,lineHeight:20,textAlign:'right',marginTop:4}}>بتكسب نقطة مع كل طلب مكتمل. استخدم رصيدك الكامل لخصم 20% عند 3 نقاط، أو 30% عند 4، أو 40% عند 5 نقاط، من أجرة التوصيل.</Text>}
-          <Pressable onPress={() => navigate('offers')} style={[s.profileSectionAction, s.profileSectionActionPrimary]} accessibilityRole="button"><Text style={[s.profileSectionActionText, s.profileSectionActionTextPrimary]}>{offerEnabled ? 'كيف بتشتغل النقاط والعروض' : 'شوف العروض'}</Text></Pressable>
-        </View>
+          <View style={{flexDirection:'row-reverse',alignItems:'center',justifyContent:'space-between',paddingVertical:5}}><Text style={{color:c.text,fontSize:26,fontWeight:'900'}}>{numberFormatter.format(loyaltyBalance)} نقطة</Text><Text style={{color:c.muted,fontSize:12,fontWeight:'700'}}>جمعت {numberFormatter.format(lifetimePointsEarned)} نقطة</Text></View>
+          <Text style={{color:c.muted,fontSize:12.5,lineHeight:20,textAlign:'right',marginTop:4}}>بتكسب نقطة مع كل طلب مكتمل. استخدم رصيدك الكامل لخصم 20% عند 3 نقاط، أو 30% عند 4، أو 40% عند 5 نقاط، من أجرة التوصيل.</Text>
+          <Pressable onPress={() => navigate('offers')} style={[s.profileSectionAction, s.profileSectionActionPrimary]} accessibilityRole="button"><Text style={[s.profileSectionActionText, s.profileSectionActionTextPrimary]}>كيف بتشتغل النقاط والعروض</Text></Pressable>
+        </View>}
         <View style={s.profileSectionCard}>
           <View style={[s.profileSectionHeading,{flexDirection:'row'}]}><Text style={[s.profileSectionTitle,{flex:0}]}>عنوان التوصيل</Text><View style={s.profileHeadingIcon}><SymbolView name={{ ios: 'mappin.and.ellipse', android: 'location_on', web: 'location_on' }} tintColor={c.primary} size={21}/></View></View>
           {selectedAddress ? <View style={s.profileAddressSummary}><Text style={s.profileAddressName}>{selectedAddress.label}</Text><Text style={s.profileAddressLine}>{selectedAddress.neighborhood}، {selectedAddress.city}</Text><Text style={s.profileAddressLine}>{selectedAddress.street}{selectedAddress.building ? '، بناء ' + selectedAddress.building : ''}</Text><View style={{marginTop:8,paddingTop:8,borderTopWidth:1,borderTopColor:c.border}}><Text style={s.profileAddressLine}>رقم التواصل</Text><Text style={[s.profileAddressPhone,{marginTop:3,fontSize:14,writingDirection:'ltr',textAlign:'left'}]}>{ltrPhone(selectedAddress.contact_phone)}</Text></View></View> : <View style={s.profileAddressEmpty}><Text style={s.profileAddressEmptyTitle}>ما أضفت عنوان توصيل بعد</Text><Text style={s.profileAddressLine}>أضف عنوانك حتى يصير إرسال الطلب أسرع.</Text></View>}
