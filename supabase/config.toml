@@ -275,6 +275,10 @@ template = "Your code is {{ .Code }}"
 # Controls the minimum amount of time that must pass before sending another sms otp.
 max_frequency = "5s"
 
+# Validates the bearer token with Auth.getUser before all operations.
+[functions.link-phone]
+verify_jwt = false
+
 [functions.admin-manage-user]
 verify_jwt = true
 

@@ -4,8 +4,8 @@ import { SvgXml } from 'react-native-svg';
 import { AppText as Text } from '@/components/AppText';
 import { Pressable } from '@/components/PressableFeedback';
 import { useAppToast } from '@/components/Toast';
-import { isNetworkError } from '@/lib/postgrest-errors';
-import { formatSyrianNational, isPhoneLoginOffError, isPhoneTakenError, isSmsSendFailure, isSyrianMobile, isTooManyCodesError, loginPhoneLabel, SYRIA_FLAG, syrianMobileE164, syrianMobileTyping } from '@/lib/phone-login';
+
+import { digitsOnly, formatSyrianNational, isSyrianMobile, loginPhoneLabel, SYRIA_FLAG, syrianMobileE164, syrianMobileTyping } from '@/lib/phone-login';
 import { supabase } from '@/lib/supabase';
 
 type Palette = { text: string; muted: string; surface: string; raised: string; border: string; primary: string; background: string };
@@ -17,6 +17,7 @@ export function LoginPhoneCard({ palette: c }: { palette: Palette }) {
   const [phone, setPhone] = useState<string | null | undefined>(undefined);
   const [step, setStep] = useState<'idle' | 'number' | 'code'>('idle');
   const [input, setInput] = useState('');
+  const [challenge, setChallenge] = useState('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [resending, setResending] = useState(false);
@@ -31,43 +32,50 @@ export function LoginPhoneCard({ palette: c }: { palette: Palette }) {
   const accent = light ? '#365600' : '#B7FF30';
   const shown = `⁦${loginPhoneLabel(syrianMobileE164(input))}⁩`;
   const valid = isSyrianMobile(input);
-  const cancel = () => { setStep('idle'); setInput(''); setCode(''); };
+  const cancel = () => { setStep('idle'); setInput(''); setCode(''); setChallenge(''); };
 
-  const send = async () => {
-    if (!supabase || !valid || busy) return false;
-    const { error } = await supabase.auth.updateUser({ phone: syrianMobileE164(input) });
-    if (!error) return true;
-    showToast(isSmsSendFailure(error) ? 'ما قدرنا نبعت رسالة الرمز هلق. جرّب بعد شوي، وإذا تكرر احكينا.'
-      : isNetworkError(error) ? 'تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.'
-      : isPhoneTakenError(error) ? 'هالرقم مربوط بحساب تاني. إذا هو إلك احكينا عالواتساب لنساعدك.'
-      : isTooManyCodesError(error) ? 'طلبت رمز من شوي. استنى دقيقة وجرّب مرة ثانية.'
-      : isPhoneLoginOffError(error) ? 'تأكيد الرقم مو متاح هلق. جرّب بعدين.'
-      : 'ما قدرنا نبعت الرمز. جرّب مرة ثانية.', 'error');
-    return false;
-  };
-  const sendFirst = async () => {
+  const submit = async (action: 'send' | 'verify') => {
+    if (!supabase || !valid || busy || (action === 'verify' && (code.length !== 6 || !challenge))) return;
     setBusy(true);
-    try { if (await send()) { setCode(''); setStep('code'); showToast(`بعتنا رمز على ${shown}.`, 'success'); } }
-    catch { showToast('تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.', 'error'); }
-    finally { setBusy(false); }
-  };
-  const resend = async () => {
-    setBusy(true); setResending(true);
-    try { if (await send()) showToast(`أعدنا إرسال الرمز على ${shown}.`, 'success'); }
-    catch { showToast('تعذر الاتصال. حاول إعادة إرسال الرمز بعد شوي.', 'error'); }
-    finally { setBusy(false); setResending(false); }
-  };
-  const confirm = async () => {
-    if (!supabase || code.length < 4 || busy) return;
-    setBusy(true);
+    setResending(action === 'send' && step === 'code');
+    const number = syrianMobileE164(input);
     try {
-      const { data, error } = await supabase.auth.verifyOtp({ phone: syrianMobileE164(input), token: code, type: 'phone_change' });
-      if (error) { showToast(isNetworkError(error) ? 'تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.' : 'الرمز غلط أو انتهت صلاحيته. جرّب مرة ثانية.', 'error'); return; }
-      setPhone(data.user?.phone || syrianMobileE164(input).slice(1));
-      cancel();
-      showToast('تأكد رقمك. صار فيك تفوت عالحساب بالرقم أو بالإيميل.', 'success');
-    } catch { showToast('تعذر الاتصال. تحقق من الإنترنت وحاول مرة ثانية.', 'error'); }
-    finally { setBusy(false); }
+      const { data, error } = await supabase.functions.invoke('link-phone', {
+        body: { action, phone: number, ...(action === 'verify' ? { challenge, code } : {}) },
+      });
+      if (error || !data) throw new Error('Phone service unavailable');
+      if (data.status === 'sent' && data.challenge) {
+        setChallenge(data.challenge);
+        setCode('');
+        setStep('code');
+        showToast(`بعتنا رمز على ${shown}. صالح لمدة ٥ دقايق.`, 'success');
+        return;
+      }
+      if (data.status === 'linked') {
+        setPhone(number.slice(1));
+        cancel();
+        showToast('تأكد رقمك. صار فيك تفوت عالحساب بالرقم أو بالإيميل.', 'success');
+        await supabase.auth.refreshSession().catch(() => undefined);
+        return;
+      }
+      if (data.status === 'taken') cancel();
+      if (['expired', 'locked', 'invalid'].includes(data.status)) setCode('');
+      if (['expired', 'locked'].includes(data.status)) setChallenge('');
+      const messages: Record<string, string> = {
+        taken: 'هالرقم مربوط بحساب. جرّب رقم تاني.',
+        invalid: 'الرمز غير صحيح. تأكد من آخر رسالة طلبتها من هالحساب.',
+        expired: 'انتهت صلاحية الرمز. اطلب رمز جديد.',
+        locked: 'خلصت محاولات التأكيد. اطلب رمز جديد.',
+        limited: 'طلبات كتيرة. استنى دقيقة، وإذا تكرر جرّب بعد ساعة.',
+        unauthorized: 'سجّل دخول من جديد لتأكيد الرقم.',
+      };
+      showToast(messages[data.status] ?? 'تعذر إكمال الطلب. جرّب طلب رمز جديد بعد شوي.', 'error');
+    } catch {
+      showToast('تعذر الاتصال بخدمة التأكيد. تحقق من الإنترنت وحاول مرة ثانية.', 'error');
+    } finally {
+      setBusy(false);
+      setResending(false);
+    }
   };
 
   const field = { height: 50, borderWidth: 1, borderColor: c.border, borderRadius: 13, backgroundColor: c.background, paddingHorizontal: 12, color: c.text, fontSize: 16, fontFamily: 'Tajawal_400Regular' } as const;
@@ -89,13 +97,13 @@ export function LoginPhoneCard({ palette: c }: { palette: Palette }) {
           <View style={{ height: 50, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 7, borderWidth: 1, borderColor: c.border, borderRadius: 13, backgroundColor: c.background }}><SvgXml xml={SYRIA_FLAG} width={22} height={15} /><PlainText style={{ fontFamily: 'Tajawal_700Bold', color: c.text, fontSize: 15 }}>+963</PlainText></View>
           <TextInput value={formatSyrianNational(input)} onChangeText={(value) => setInput(syrianMobileTyping(value))} autoFocus keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" maxLength={15} placeholder="9xx xxx xxx" placeholderTextColor={c.muted} style={[field, { flex: 1, textAlign: 'left', writingDirection: 'ltr' }]} accessibilityLabel="رقم موبايلك السوري" />
         </View>
-        <View style={{ flexDirection: 'row', gap: 8 }}>{button('ابعتلي الرمز', () => void sendFirst(), { primary: true, disabled: !valid, loading: busy && !resending })}{button('إلغاء', cancel)}</View>
+        <View style={{ flexDirection: 'row', gap: 8 }}>{button('ابعتلي الرمز', () => void submit('send'), { primary: true, disabled: !valid, loading: busy && !resending })}{button('إلغاء', cancel)}</View>
       </>
       : <>
         <Text style={{ color: c.muted, fontSize: 13, textAlign: 'right' }}>أدخل الرمز اللي وصل برسالة على {shown}.</Text>
-        <TextInput value={code} onChangeText={(value) => setCode(value.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/\D/g, '').slice(0, 8))} autoFocus keyboardType="number-pad" autoComplete="sms-otp" textContentType="oneTimeCode" maxLength={8} placeholder="123456" placeholderTextColor={c.muted} style={[field, { textAlign: 'center', writingDirection: 'ltr', letterSpacing: 2 }]} accessibilityLabel="رمز تأكيد الرقم" />
-        <View style={{ flexDirection: 'row', gap: 8 }}>{button('تأكيد', () => void confirm(), { primary: true, disabled: code.length < 4, loading: busy && !resending })}{button('إلغاء', cancel)}</View>
-        <Pressable disabled={busy} onPress={() => void resend()} accessibilityRole="button" style={{ minHeight: 40, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: accent, fontSize: 13, fontWeight: '800' }}>{resending ? 'عم نعيد إرسال الرمز…' : 'إعادة إرسال الرمز'}</Text></Pressable>
+        <TextInput value={code} onChangeText={(value) => setCode(digitsOnly(value).slice(0, 6))} autoFocus keyboardType="number-pad" autoComplete="sms-otp" textContentType="oneTimeCode" maxLength={6} placeholder="123456" placeholderTextColor={c.muted} style={[field, { textAlign: 'center', writingDirection: 'ltr', letterSpacing: 2 }]} accessibilityLabel="رمز تأكيد الرقم" />
+        <View style={{ flexDirection: 'row', gap: 8 }}>{button('تأكيد', () => void submit('verify'), { primary: true, disabled: code.length !== 6 || !challenge, loading: busy && !resending })}{button('إلغاء', cancel)}</View>
+        <Pressable disabled={busy} onPress={() => void submit('send')} accessibilityRole="button" style={{ minHeight: 40, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: accent, fontSize: 13, fontWeight: '800' }}>{resending ? 'عم نعيد إرسال الرمز…' : 'إعادة إرسال الرمز'}</Text></Pressable>
       </>}
   </View>;
 }
