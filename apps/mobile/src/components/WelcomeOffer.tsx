@@ -10,7 +10,7 @@ const INK = '#0B1411';
 const CARD = '#10241A';
 
 /** The welcome offer as the signed-in customer sees it: how many free deliveries are left. */
-export type WelcomeOffer = { enabled: boolean; total: number; remaining: number; orderIds: string[] };
+export type WelcomeOffer = { enabled: boolean; total: number; remaining: number; orderIds: string[]; startedAt?: string };
 
 /** A delivery fee that is covered in full. Only the welcome offer does that: points stop at 40%. */
 export const isFreeDelivery = (feeMinor: number | null | undefined, discountMinor: number | null | undefined) =>
@@ -22,22 +22,22 @@ export const deliveriesLabel = (count: number) => count === 1 ? 'توصيلة و
 /** «طلب» / «طلبين» / «3 طلبات». */
 export const ordersLabel = (count: number) => count === 1 ? 'طلب' : count === 2 ? 'طلبين' : `${count} طلبات`;
 
-const seenKey = (userId: string) => `labbayk:welcome-offer-seen:v1:${userId}`;
+const seenKey = (userId: string, startedAt?: string) => `labbayk:welcome-offer-seen:v2:${userId}:${startedAt ?? "unknown"}`;
 
 /** Whether this customer already saw the welcome pop-up on this device. */
-export async function wasWelcomeOfferSeen(userId: string) {
+export async function wasWelcomeOfferSeen(userId: string, startedAt?: string) {
   try {
-    if (Platform.OS === 'web') return globalThis.localStorage?.getItem(seenKey(userId)) === '1';
-    return (await AsyncStorage.getItem(seenKey(userId))) === '1';
+    if (Platform.OS === 'web') return globalThis.localStorage?.getItem(seenKey(userId, startedAt)) === '1';
+    return (await AsyncStorage.getItem(seenKey(userId, startedAt))) === '1';
   } catch {
     return false;
   }
 }
 
-export function markWelcomeOfferSeen(userId: string) {
+export function markWelcomeOfferSeen(userId: string, startedAt?: string) {
   try {
-    if (Platform.OS === 'web') globalThis.localStorage?.setItem(seenKey(userId), '1');
-    else void AsyncStorage.setItem(seenKey(userId), '1').catch(() => {});
+    if (Platform.OS === 'web') globalThis.localStorage?.setItem(seenKey(userId, startedAt), '1');
+    else void AsyncStorage.setItem(seenKey(userId, startedAt), '1').catch(() => {});
   } catch {
     // Not being able to remember only means the pop-up may show once more.
   }
@@ -84,7 +84,7 @@ export function WelcomeOfferModal({ offer, visible, onStart, onClose }: { offer:
           <Text style={{ color: '#A9B9B0', fontSize: 12.5, fontWeight: '800', textAlign: 'center' }}>هدية الترحيب من لَبّيك</Text>
           <Text accessibilityLabel={`${deliveriesLabel(remaining)} ببلاش`} style={{ color: LIME, fontSize: 84, lineHeight: 92, fontWeight: '900', textAlign: 'center', marginTop: 2 }}>{remaining}</Text>
           <Text accessibilityElementsHidden importantForAccessibility="no" style={{ color: '#FFFFFF', fontSize: 26, lineHeight: 34, fontWeight: '900', textAlign: 'center' }}>{headline}</Text>
-          <Text style={{ color: '#D5E0D9', fontSize: 14, lineHeight: 23, textAlign: 'center', marginTop: 8 }}>{fresh ? `أول ${ordersLabel(total)} إلك، التوصيل علينا.` : `باقيلك ${deliveriesLabel(remaining)} من هدية أول ${ordersLabel(total)}.`}{'\n'}بتدفع حق الأغراض بس.</Text>
+          <Text style={{ color: '#D5E0D9', fontSize: 14, lineHeight: 23, textAlign: 'center', marginTop: 8 }}>{fresh ? `أول ${ordersLabel(total)} بعد تفعيل العرض، التوصيل علينا.` : `باقيلك ${deliveriesLabel(remaining)} من هدية أول ${ordersLabel(total)} بعد التفعيل.`}{'\n'}بتدفع حق الأغراض بس.</Text>
           <View style={{ direction: 'rtl', flexDirection: 'row', justifyContent: 'center', gap: 8, alignSelf: 'stretch', marginTop: 16 }}>
             {Array.from({ length: total }, (_, index) => <Ticket key={index} index={index + 1} used={index < total - remaining} />)}
           </View>

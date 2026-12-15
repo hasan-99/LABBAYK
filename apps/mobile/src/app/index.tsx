@@ -3258,7 +3258,7 @@ function AdminWelcomeOfferCard() {
   const ready = dirty && reason.trim().length >= 5 && online && !saving;
   const save = async () => {
     if (!supabase || !ready) return;
-    const ok = await (enabled ? confirmPositive : confirmAction)(enabled ? 'تفعيل هدية الترحيب؟' : 'إيقاف هدية الترحيب؟', enabled ? `كل زبون بياخد توصيل ببلاش على أول ${ordersLabel(saved.orders)}. أجرة السائق عن هالطلبات بتنضاف لمحفظته على حساب لَبّيك.` : 'الطلبات الجديدة بترجع بأجرة توصيل عادية. الطلبات اللي أخدت الهدية بتحتفظ فيها.', enabled ? 'تفعيل' : 'إيقاف');
+    const ok = await (enabled ? confirmPositive : confirmAction)(enabled ? 'تفعيل هدية الترحيب؟' : 'إيقاف هدية الترحيب؟', enabled ? `كل زبون بياخد توصيل ببلاش على أول ${ordersLabel(saved.orders)} بعد التفعيل، حتى لو طلب من قبل. كل تفعيل جديد بيبدأ العدّاد من جديد. أجرة السائق عن هالطلبات بتنضاف لمحفظته على حساب لَبّيك.` : 'الطلبات الجديدة بترجع بأجرة توصيل عادية. الطلبات اللي أخدت الهدية بتحتفظ فيها.', enabled ? 'تفعيل' : 'إيقاف');
     if (!ok) return;
     setSaving(true);
     const { error } = await supabase.rpc('set_welcome_offer', { p_enabled: enabled, p_free_orders: saved.orders, p_reason: reason.trim() });
@@ -4214,6 +4214,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   // 'on' re-reads with every orders fetch (it changes with each order); the rest only every few minutes.
   const welcomeState = useRef<'unknown' | 'on' | 'off' | 'failed'>('unknown');
   const welcomeChecked = useRef(false);
+  const welcomeCampaignSeen = useRef<string | undefined>(undefined);
   const attemptedKey = useRef<string | null>(null);
   const requestKey = useRef(newRequestKey());
   // Only judge the saved choice once the real offer state and balance are known, never against the initial defaults.
@@ -4574,10 +4575,10 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (welcome?.error) welcomeState.current = 'failed';
     if (welcome && !welcome.error) {
       const row = Array.isArray(welcome.data) ? welcome.data[0] : null;
-      const next: WelcomeOffer = row ? { enabled: !!row.enabled, total: row.free_orders ?? 3, remaining: row.remaining ?? 0, orderIds: row.order_ids ?? [] } : { enabled: false, total: 3, remaining: 0, orderIds: [] };
+      const next: WelcomeOffer = row ? { enabled: !!row.enabled, total: row.free_orders ?? 3, remaining: row.remaining ?? 0, orderIds: row.order_ids ?? [], startedAt: row.started_at ?? undefined } : { enabled: false, total: 3, remaining: 0, orderIds: [] };
       welcomeFresh.current = true;
       welcomeState.current = next.enabled ? 'on' : 'off';
-      setWelcomeOffer((current) => current && current.enabled === next.enabled && current.total === next.total && current.remaining === next.remaining && current.orderIds.join() === next.orderIds.join() ? current : next);
+      setWelcomeOffer((current) => current && current.enabled === next.enabled && current.total === next.total && current.remaining === next.remaining && current.orderIds.join() === next.orderIds.join() && current.startedAt === next.startedAt ? current : next);
       writePersisted(cacheKey(userId, 'customer-welcome'), next);
     }
     if (loyalty && offer && !loyalty.error && !offer.error) loyaltyFetchedAt.current = Date.now();
@@ -4910,9 +4911,14 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   // The welcome pop-up opens by itself once per account on this device, on the home page, and only from a
   // fresh server answer (never from the cached copy). The home strip opens it again any time.
   useEffect(() => {
+    if (!welcomeOffer?.startedAt || welcomeCampaignSeen.current === welcomeOffer.startedAt) return;
+    welcomeCampaignSeen.current = welcomeOffer.startedAt;
+    welcomeChecked.current = false;
+  }, [welcomeOffer?.startedAt]);
+  useEffect(() => {
     if (welcomeChecked.current || !welcomeOffer?.enabled || welcomeOffer.remaining <= 0 || !welcomeFresh.current || tab !== 'home' || !homeSettled) return;
     welcomeChecked.current = true;
-    void wasWelcomeOfferSeen(userId).then((seen) => { if (seen) return; markWelcomeOfferSeen(userId); setWelcomeOpen(true); });
+    void wasWelcomeOfferSeen(userId, welcomeOffer.startedAt).then((seen) => { if (seen) return; markWelcomeOfferSeen(userId, welcomeOffer.startedAt); setWelcomeOpen(true); });
   }, [welcomeOffer, tab, homeSettled, userId]);
   const welcomeOrderIds = useMemo(() => new Set(welcomeOffer?.orderIds ?? []), [welcomeOffer]);
   /** A welcome order: delivery is free. Known from the server list, or from a fee that is covered in full. */

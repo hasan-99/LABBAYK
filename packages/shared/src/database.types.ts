@@ -1493,7 +1493,7 @@ export type Database = {
       }
       get_welcome_offer: {
         Args: never
-        Returns: { enabled: boolean; free_orders: number; remaining: number; order_ids: string[] }[]
+        Returns: { enabled: boolean; free_orders: number; remaining: number; order_ids: string[]; started_at: string | null }[]
       }
       set_global_delivery_fee: {
         Args: { p_fee_minor: number; p_reason: string }
