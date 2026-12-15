@@ -101,8 +101,23 @@ export function isTooManyCodesError(error: unknown): boolean {
  * does not have the function yet (or answered something unexpected): the app then sends the SMS code
  * as it always did. 'network' means no answer at all. */
 export type PhoneLoginMethod = 'password' | 'code' | 'new' | 'unknown' | 'invalid' | 'missing' | 'network';
+/**
+ * The database has no such function yet (an older database), as opposed to a failed request,
+ * a timeout or a server error. Only this case may fall back to the old code-only sign-in.
+ */
+export function isMissingFunction(error: unknown): boolean {
+  if (!error) return false;
+  const value = error as { code?: string | null; message?: string | null };
+  if (value.code === 'PGRST202' || value.code === '42883') return true;
+  const message = String(value.message ?? '').toLowerCase();
+  if (/network|fetch|timeout|timed out|abort/.test(message)) return false;
+  return /could not find the function|function .* does not exist/.test(message);
+}
+
 export function phoneLoginMethodFrom(data: unknown, error: unknown, offline: boolean): PhoneLoginMethod {
-  if (error) return offline ? 'network' : 'missing';
+  // Any other failure is treated as a connection problem: the person tries again, and no code is
+  // sent that would let a new account in without a password.
+  if (error) return !offline && isMissingFunction(error) ? 'missing' : 'network';
   return data === 'password' || data === 'code' || data === 'new' || data === 'unknown' || data === 'invalid' ? data : 'missing';
 }
 

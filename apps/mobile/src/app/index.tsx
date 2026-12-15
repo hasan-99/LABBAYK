@@ -5116,11 +5116,14 @@ function NetworkStatusBanner() {
   useEffect(() => subscribeBackendHealth(setBackendHealth), []);
   // While the app thinks it is offline, quietly ask the backend again every 15 s so it recovers by
   // itself (a stale Android reachability flag would otherwise keep the banner until a restart).
+  // The same when the server could not be reached: on a screen that sends nothing by itself (the
+  // sign-in screen) the banner would otherwise stay after the connection is back.
+  const waiting = !online || backendHealth === 'unreachable';
   useEffect(() => {
-    if (online) return;
+    if (!waiting) return;
     const timer = setInterval(() => { void recheckBackend(); }, 15_000);
     return () => clearInterval(timer);
-  }, [online]);
+  }, [waiting]);
   // Short, calm wording: the person needs to know the app is fine and will recover by itself.
   const message = !online
     ? 'النت مقطوع حالياً. تطبيقك بيضل شغّال، وبيتحدّث لحاله أول ما يرجع الاتصال.'
