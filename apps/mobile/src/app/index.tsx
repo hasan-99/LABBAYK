@@ -4813,7 +4813,6 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   };
   const hasAddress = !!addressId;
   const addressReadyForOrder = hasAddress;
-  const accountInitial = (profileName.trim()[0] || (email.includes('@') ? email.trim()[0] : '') || 'ح').toLocaleUpperCase('ar');
   const orderCounts = { all: orders.length, live: orders.filter((order) => customerGroup(order.status) === 'live').length, done: orders.filter((order) => customerGroup(order.status) === 'done').length };
   // The page used to be keyed by tab, so every tab tap destroyed and rebuilt the whole customer UI,
   // including the hidden notifications inbox (6 requests + push registration each time). It now
@@ -5017,9 +5016,6 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       </StaggeredSections></View> : tab === 'notifications' ? <View style={s.profilePage}><View style={[s.accountIntro, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}><Text style={s.accountPageTitle}>التنبيهات</Text><Pressable onPress={goBack} accessibilityRole="button" accessibilityLabel="رجوع" style={[s.backNavigation, { alignSelf: 'auto', marginBottom: 0 }]}><Text style={s.backNavigationText}>رجوع</Text></Pressable></View></View> : tab === 'profile-edit' ? <View style={s.profilePage}><StaggeredSections transitionKey={`${tab}-edit`}>
         <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:8}}><Text style={[s.pageTitle,{flex:1}]}>تعديل الملف الشخصي</Text><Pressable onPress={() => navigate('profile')} style={[s.backNavigation,{alignSelf:'auto',marginBottom:0,marginLeft:12}]} accessibilityRole="button" accessibilityLabel="العودة إلى حسابي"><Text style={s.backNavigationText}>رجوع</Text></Pressable></View>
         <View style={s.profileCard}>
-          <View style={s.profileEditPhotoWrap}>
-            <Text style={s.profileEditInitial}>{accountInitial}</Text>
-          </View>
           {showDriverFlow&&<View style={s.accountRoleTag}><Text style={s.accountRoleTagText}>متقدم لمساحة السائق</Text></View>}
           <View style={{ marginTop: 12 }}><LoginEmailCard palette={c} /></View>
           <View style={{ marginTop: 12 }}><LoginPhoneCard palette={c} /></View>
@@ -5032,7 +5028,6 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         <View style={s.profileSectionCard}>
           <View style={s.profileSectionHeading}><Text style={s.profileSectionTitle}>الملف الشخصي</Text></View>
           <View style={s.profileIdentityRow}>
-            <View style={s.customerIdentityAvatar}><Text style={s.accountAvatarLargeText}>{accountInitial}</Text></View>
             <View style={s.profileIdentityCopy}>{showDriverFlow&&<View style={s.accountRoleTag}><Text style={s.accountRoleTagText}>متقدم لمساحة السائق</Text></View>}<Text style={s.profileIdentityName} numberOfLines={2}>{profileName || 'حساب لَبّيك'}</Text><Text style={s.profileEmail} numberOfLines={1}>{ltrText(email)}</Text></View>
           </View>
           <Pressable onPress={() => { setProfileNameDraft(profileName); navigate('profile-edit'); }} style={[s.profileSectionAction,s.profileSectionActionPrimary]} accessibilityRole="button"><Text style={[s.profileSectionActionText,s.profileSectionActionTextPrimary]}>تعديل الملف الشخصي</Text><SymbolView name={{ ios: 'pencil', android: 'edit', web: 'edit' }} tintColor={theme === 'light' ? '#17210F' : c.background} size={17}/></Pressable>
