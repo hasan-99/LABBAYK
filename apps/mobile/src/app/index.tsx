@@ -4253,11 +4253,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [addressKnown, setAddressKnown] = useState(false);
   const [profileName, setProfileName] = useState('');
   const [profileNameDraft, setProfileNameDraft] = useState('');
-  const [profileAvatarPath, setProfileAvatarPath] = useState<string | null>(null);
-  const [profileAvatarUrl, setProfileAvatarUrl] = useState<string | null>(null);
-  const [profileAvatarDraft, setProfileAvatarDraft] = useState<ProfileAvatarDraft | null>(null);
   const [profileBusy, setProfileBusy] = useState(false);
-  const [avatarPreparing, setAvatarPreparing] = useState(false);
   const [, setProfileMessage] = useToastMessage();
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
   // What the partner store says about each order that was placed with one (a separate query: older databases lack the columns).
@@ -4461,76 +4457,31 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (!supabase) return;
     let active = true;
     let serverAnswered = false;
-    // Name and photo from the last visit first, so the header is not blank on a slow connection.
-    void readPersisted<{ name: string; avatarPath: string | null }>(cacheKey(userId, 'customer-profile'), 60 * 24 * 60 * 60 * 1000).then(async (saved) => {
+    // The name from the last visit first, so the header is not blank on a slow connection.
+    // Customers have no profile photo (the first letter of the name stands in for it).
+    void readPersisted<{ name: string }>(cacheKey(userId, 'customer-profile'), 60 * 24 * 60 * 60 * 1000).then((saved) => {
       if (!active || serverAnswered || !saved) return;
-      setProfileName(saved.value.name); setProfileNameDraft((current) => current || saved.value.name); setProfileAvatarPath(saved.value.avatarPath);
-      if (saved.value.avatarPath) { const url = await signedImageUrl('profile-avatars', saved.value.avatarPath); if (active && !serverAnswered && url) setProfileAvatarUrl(url); }
+      setProfileName(saved.value.name); setProfileNameDraft((current) => current || saved.value.name);
     });
-    void supabase.from('profiles').select('display_name,avatar_path').eq('id', userId).maybeSingle().then(async ({ data, error }) => {
-      // A failed read keeps what is on screen instead of blanking the name and photo.
+    void supabase.from('profiles').select('display_name').eq('id', userId).maybeSingle().then(({ data, error }) => {
+      // A failed read keeps what is on screen instead of blanking the name.
       if (!active || error) return;
       serverAnswered = true;
       const name = data?.display_name ?? '';
-      const avatarPath = data?.avatar_path ?? null;
-      writePersisted(cacheKey(userId, 'customer-profile'), { name, avatarPath });
-      setProfileName(name); setProfileNameDraft(name); setProfileAvatarPath(avatarPath);
-      if (!avatarPath) { setProfileAvatarUrl(null); return; }
-      const signedAvatar = await signedImageUrl('profile-avatars', avatarPath);
-      if (active) setProfileAvatarUrl(signedAvatar);
+      writePersisted(cacheKey(userId, 'customer-profile'), { name });
+      setProfileName(name); setProfileNameDraft(name);
     });
     return () => { active = false; };
   }, [userId]);
-  const pickProfileAvatar = async () => {
-    const result = await launchPhotoPicker({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.78, exif: false });
-    if (!result) return;
-    if (result.canceled || !result.assets[0]) return;
-    const picked = result.assets[0];
-    // A profile photo is shown at most ~120 px wide: 512 px keeps it sharp at a fraction of the size.
-    setAvatarPreparing(true);
-    const shrunk = await shrinkPhoto(picked, 512, 0.8).finally(() => setAvatarPreparing(false));
-    const asset = shrunk ? { ...picked, uri: shrunk.uri, mimeType: shrunk.mimeType, fileSize: undefined } : picked;
-    if (asset.fileSize && asset.fileSize > 5 * 1024 * 1024) { setProfileMessage('حجم الصورة أكبر من 5 ميغابايت. اختار صورة أصغر.'); return; }
-    const mimeType = asset.mimeType?.toLowerCase() ?? 'image/jpeg';
-    const extension = ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif' } as Record<string, string>)[mimeType];
-    if (!extension) { setProfileMessage('اختار صورة JPEG أو PNG أو WebP أو HEIC.'); return; }
-    setProfileAvatarDraft({ uri: asset.uri, mimeType, extension });
-    setProfileMessage('اختيرت الصورة. احفظ التعديلات لتثبيتها.');
-  };
   const saveProfile = async () => {
     if (!supabase || !online) { setProfileMessage('تعديل الحساب يحتاج اتصالاً بالإنترنت.'); return; }
     if (profileNameDraft.trim().length < 2) { setProfileMessage('اكتب اسمك بشكل صحيح.'); return; }
     setProfileBusy(true); setProfileMessage('');
-    let uploadedAvatarPath: string | null = null;
-    if (profileAvatarDraft) {
-      try {
-        const body = await fetch(profileAvatarDraft.uri).then((response) => response.arrayBuffer());
-        const path = `${userId}/${newRequestKey()}.${profileAvatarDraft.extension}`;
-        const { error: uploadError } = await supabase.storage.from('profile-avatars').upload(path, body, { contentType: profileAvatarDraft.mimeType, cacheControl: '3600', upsert: false });
-        if (uploadError) throw uploadError;
-        uploadedAvatarPath = path;
-      } catch {
-        setProfileBusy(false); setProfileMessage('ما قدرنا نرفع الصورة. جرّب صورة ثانية أو أعد المحاولة.'); return;
-      }
-    }
-    const { data, error } = await supabase.from('profiles').update({ display_name: profileNameDraft.trim(), ...(uploadedAvatarPath ? { avatar_path: uploadedAvatarPath } : {}) }).eq('id', userId).select('display_name,avatar_path').single();
-    if (error || !data) {
-      if (uploadedAvatarPath) await supabase.storage.from('profile-avatars').remove([uploadedAvatarPath]);
-      setProfileBusy(false); setProfileMessage('ما قدرنا نحفظ التعديلات. جرّب مرة ثانية.'); return;
-    }
-    const previousAvatarPath = profileAvatarPath;
-    const localAvatarUri = profileAvatarDraft?.uri ?? null;
-    setProfileName(data.display_name); setProfileNameDraft(data.display_name); setProfileAvatarPath(data.avatar_path); setProfileAvatarDraft(null);
-    writePersisted(cacheKey(userId, 'customer-profile'), { name: data.display_name, avatarPath: data.avatar_path });
-    // Saved: return at once showing the photo already on the device; signing its link and deleting
-    // the old file continue in the background instead of holding the screen.
-    if (uploadedAvatarPath && localAvatarUri) setProfileAvatarUrl(localAvatarUri);
+    const { data, error } = await supabase.from('profiles').update({ display_name: profileNameDraft.trim() }).eq('id', userId).select('display_name').single();
+    if (error || !data) { setProfileBusy(false); setProfileMessage('ما قدرنا نحفظ التعديلات. جرّب مرة ثانية.'); return; }
+    setProfileName(data.display_name); setProfileNameDraft(data.display_name);
+    writePersisted(cacheKey(userId, 'customer-profile'), { name: data.display_name });
     setProfileBusy(false); setProfileMessage('تم حفظ تعديلات الحساب.'); goBack();
-    if (uploadedAvatarPath && data.avatar_path) {
-      const savedPath = data.avatar_path;
-      void signedImageUrl('profile-avatars', savedPath).then((url) => { if (url) setProfileAvatarUrl(url); });
-      if (previousAvatarPath && previousAvatarPath !== savedPath) void supabase.storage.from('profile-avatars').remove([previousAvatarPath]);
-    }
   };
   const applyCustomerOrders = useCallback((rows: CustomerOrder[]) => {
     // Older pages are loaded: orders that new ones pushed out of the newest page move to the older list
@@ -5067,9 +5018,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:8}}><Text style={[s.pageTitle,{flex:1}]}>تعديل الملف الشخصي</Text><Pressable onPress={() => navigate('profile')} style={[s.backNavigation,{alignSelf:'auto',marginBottom:0,marginLeft:12}]} accessibilityRole="button" accessibilityLabel="العودة إلى حسابي"><Text style={s.backNavigationText}>رجوع</Text></Pressable></View>
         <View style={s.profileCard}>
           <View style={s.profileEditPhotoWrap}>
-            {profileAvatarDraft ? <Image source={{ uri: profileAvatarDraft.uri }} cachePolicy="none" style={s.profileEditPhoto} contentFit="cover" accessibilityLabel="معاينة الصورة الجديدة"/> : profileAvatarUrl ? <Image source={avatarSource(profileAvatarUrl, profileAvatarPath)} cachePolicy="memory-disk" style={s.profileEditPhoto} contentFit="cover" accessibilityLabel="صورة الحساب"/> : <Text style={s.profileEditInitial}>{accountInitial}</Text>}
+            <Text style={s.profileEditInitial}>{accountInitial}</Text>
           </View>
-          <Pressable onPress={() => void pickProfileAvatar()} disabled={profileBusy || avatarPreparing} style={[s.profilePhotoButton, (profileBusy || avatarPreparing) && s.disabled]} accessibilityRole="button"><Text style={s.profilePhotoButtonText}>{avatarPreparing ? 'عم نجهّز الصورة…' : profileAvatarDraft || profileAvatarPath ? 'تغيير الصورة' : 'اختيار صورة'}</Text></Pressable>
           {showDriverFlow&&<View style={s.accountRoleTag}><Text style={s.accountRoleTagText}>متقدم لمساحة السائق</Text></View>}
           {email.includes('@') ? <><Text style={s.label}>البريد الإلكتروني</Text>
           <View style={s.readOnlyEmail}><Text selectable style={s.readOnlyEmailText}>{email}</Text><Text style={s.readOnlyEmailHint}>بريد تسجيل الدخول · غير قابل للتعديل</Text></View></> : null}
@@ -5083,10 +5033,10 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         <View style={s.profileSectionCard}>
           <View style={s.profileSectionHeading}><Text style={s.profileSectionTitle}>الملف الشخصي</Text></View>
           <View style={s.profileIdentityRow}>
-            <View style={s.customerIdentityAvatar}>{profileAvatarUrl ? <Image source={avatarSource(profileAvatarUrl, profileAvatarPath)} cachePolicy="memory-disk" style={s.avatarImage} contentFit="cover" accessibilityLabel="صورة الحساب"/> : <Text style={s.accountAvatarLargeText}>{accountInitial}</Text>}</View>
+            <View style={s.customerIdentityAvatar}><Text style={s.accountAvatarLargeText}>{accountInitial}</Text></View>
             <View style={s.profileIdentityCopy}>{showDriverFlow&&<View style={s.accountRoleTag}><Text style={s.accountRoleTagText}>متقدم لمساحة السائق</Text></View>}<Text style={s.profileIdentityName} numberOfLines={2}>{profileName || 'حساب لَبّيك'}</Text><Text style={s.profileEmail} numberOfLines={1}>{ltrText(email)}</Text></View>
           </View>
-          <Pressable onPress={() => { setProfileNameDraft(profileName); setProfileAvatarDraft(null); navigate('profile-edit'); }} style={[s.profileSectionAction,s.profileSectionActionPrimary]} accessibilityRole="button"><Text style={[s.profileSectionActionText,s.profileSectionActionTextPrimary]}>تعديل الملف الشخصي</Text><SymbolView name={{ ios: 'pencil', android: 'edit', web: 'edit' }} tintColor={theme === 'light' ? '#17210F' : c.background} size={17}/></Pressable>
+          <Pressable onPress={() => { setProfileNameDraft(profileName); navigate('profile-edit'); }} style={[s.profileSectionAction,s.profileSectionActionPrimary]} accessibilityRole="button"><Text style={[s.profileSectionActionText,s.profileSectionActionTextPrimary]}>تعديل الملف الشخصي</Text><SymbolView name={{ ios: 'pencil', android: 'edit', web: 'edit' }} tintColor={theme === 'light' ? '#17210F' : c.background} size={17}/></Pressable>
         </View>
         {offerEnabled && <View style={s.profileSectionCard}>
           <View style={[s.profileSectionHeading,{flexDirection:'row'}]}><Text style={[s.profileSectionTitle,{flex:0}]}>نقاط لَبّيك</Text><View style={s.profileHeadingIcon}><SymbolView name={{ios:'star.fill',android:'stars',web:'stars'}} tintColor={c.primary} size={20}/></View></View>
