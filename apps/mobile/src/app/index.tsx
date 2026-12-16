@@ -227,6 +227,14 @@ type ScrollHandle = React.ComponentRef<typeof ScrollView>;
 // It also tells the lists inside it when the user nears the bottom (load-on-scroll, see scroll-end).
 // On Android the window does not shrink for the keyboard (edge-to-edge), so the ScrollView does not bring the
 // field you tapped above it: once the keyboard is up, the page scrolls just enough to show the focused field.
+// A field can ask for room under it (its confirm button) and for a fresh check when it takes focus while the
+// keyboard is already up, which fires no keyboard event.
+const keyboardReveal = { extra: 0, top: null as number | null, pages: new Set<(keyboardTop: number) => void>() };
+function revealFocusedField(extra = 0) {
+  keyboardReveal.extra = extra;
+  const top = keyboardReveal.top;
+  if (top !== null) setTimeout(() => keyboardReveal.pages.forEach((reveal) => reveal(top)), 80);
+}
 function KeyboardScroll({ children, onScroll, ref, ...props }: ScrollViewProps & { ref?: React.Ref<ScrollHandle> }) {
   const ios = Platform.OS === 'ios';
   const hub = useScrollEndHub();
@@ -250,17 +258,21 @@ function KeyboardScroll({ children, onScroll, ref, ...props }: ScrollViewProps &
           // only fields inside this page; a tall field needs its first lines in view, not all of it
           if (y < scrollTop - 4 || y > scrollTop + scrollHeight + 400) return;
           const limit = Math.min(keyboardTop, scrollTop + scrollHeight) - 20;
-          const bottom = y + Math.min(height, 150);
+          const bottom = y + Math.min(height, 150) + keyboardReveal.extra;
           if (bottom > limit) scroll.scrollTo({ y: offsetY.current + (bottom - limit), animated: true });
         });
       });
     };
+    const pages = keyboardReveal.pages;
+    pages.add(reveal);
     const show = Keyboard.addListener('keyboardDidShow', (event) => {
       clearTimeout(timer);
+      keyboardReveal.top = event.endCoordinates.screenY;
       // after the page has made room for the keyboard
       timer = setTimeout(() => reveal(event.endCoordinates.screenY), 140);
     });
-    return () => { clearTimeout(timer); show.remove(); };
+    const hide = Keyboard.addListener('keyboardDidHide', () => { keyboardReveal.top = null; });
+    return () => { clearTimeout(timer); show.remove(); hide.remove(); pages.delete(reveal); };
   }, []);
   const scroll = <ScrollView {...props} ref={setRef} onScroll={handleScroll} scrollEventThrottle={props.scrollEventThrottle ?? 100} keyboardShouldPersistTaps="handled" keyboardDismissMode={ios ? 'interactive' : 'on-drag'} automaticallyAdjustKeyboardInsets={ios}><ScrollEndProvider hub={hub}>{children}</ScrollEndProvider></ScrollView>;
   return Platform.OS === 'android' ? <KeyboardAvoidingView style={{ flex: 1 }} behavior="height">{scroll}</KeyboardAvoidingView> : scroll;
@@ -1500,7 +1512,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       {order.status === 'shopping' && <View style={{ backgroundColor: c.background, borderColor: c.border, borderWidth: 1, borderRadius: 16, padding: 12, gap: 9 }}>
         <Text style={{ color: c.text, fontSize: 14.5, fontWeight: '900', lineHeight: 23, textAlign: 'right' }}>{shop?.storeId ? `💵 المبلغ اللي دفعته عند ${shop.storeName ?? 'المحل'} · ل.س` : '💵 المبلغ اللي دفعته عند الصندوق · ل.س'}</Text>
         {shop?.storeId ? <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{`اشترِ الطلب من ${shop.storeName ?? 'المحل'} وادفع ثمنه، واكتب هون المبلغ اللي دفعته بالظبط، بعدين أكّد الاستلام.`}</Text> : null}
-        <TextInput value={purchaseDrafts[order.id] ?? (order.purchase_amount_minor !== null ? String(order.purchase_amount_minor) : '')} onChangeText={(value) => setPurchaseDrafts((current) => ({ ...current, [order.id]: normalizeDigits(value).replace(/\D/g, '').slice(0, 9) }))} maxLength={11} keyboardType="number-pad" textAlign="left" placeholder="مثال: 25000" placeholderTextColor="#839188" style={[s.field, { fontSize: 20, fontWeight: '900', color: c.primary, textAlign: 'left', writingDirection: 'ltr' }]} accessibilityLabel="قيمة المشتريات" />
+        <TextInput value={purchaseDrafts[order.id] ?? (order.purchase_amount_minor !== null ? String(order.purchase_amount_minor) : '')} onChangeText={(value) => setPurchaseDrafts((current) => ({ ...current, [order.id]: normalizeDigits(value).replace(/\D/g, '').slice(0, 9) }))} maxLength={11} keyboardType="number-pad" inputMode="numeric" onFocus={() => revealFocusedField(84)} onBlur={() => { keyboardReveal.extra = 0; }} textAlign="left" placeholder="مثال: 25000" placeholderTextColor="#839188" style={[s.field, { fontSize: 20, fontWeight: '900', color: c.primary, textAlign: 'left', writingDirection: 'ltr' }]} accessibilityLabel="قيمة المشتريات" />
         <Pressable disabled={locked || shopPending} onPress={() => void confirmPurchase(order.id)} accessibilityRole="button" style={[bigButton, shopPending && { opacity: 0.55 }]}><Text style={bigText}>{busy ? 'لحظة…' : storeFacts[order.id]?.storeId ? `دفعت واستلمت من ${storeFacts[order.id].storeName ?? 'المحل'} ←` : 'تأكيد الشراء ←'}</Text></Pressable>
       </View>}
       {!operationsAreStale && order.status === 'purchased' && <Pressable disabled={locked} onPress={() => void startDelivery(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>بدء التوصيل ←</Text></Pressable>}
