@@ -1,0 +1,65 @@
+name: Publish mobile OTA updates
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "apps/mobile/**"
+      - "packages/shared/**"
+      - "packages/design-tokens/**"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish ${{ matrix.channel }} OTA
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - channel: preview
+            environment: preview
+          - channel: production
+            environment: production
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - name: Check out master
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+
+      - name: Install workspace dependencies
+        working-directory: .
+        run: pnpm install --frozen-lockfile
+
+      - name: Publish OTA update
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          CHANNEL: ${{ matrix.channel }}
+          EAS_ENVIRONMENT: ${{ matrix.environment }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: >-
+          pnpm dlx eas-cli@latest update
+          --channel "$CHANNEL"
+          --environment "$EAS_ENVIRONMENT"
+          --platform all
+          --message "master $COMMIT_SHA"
+          --non-interactive
