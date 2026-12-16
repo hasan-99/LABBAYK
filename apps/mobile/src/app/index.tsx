@@ -2460,9 +2460,8 @@ type AdminTabKey = 'orders' | 'drivers' | 'money' | 'stores';
 type AdminBadgeKey = AdminTabKey | 'account';
 type AdminBadgeSetter = (key: AdminBadgeKey, count: number) => void;
 type AdminPage = 'account' | 'feedback' | 'reports' | 'loyalty';
-// What every admin screen header needs from the workspace: the account circle (with the unread
-// feedback count) and whether the floating tab bar covers the bottom of the screen.
-type AdminChrome = { openAccount: () => void; accountBadge: number; tabBar: boolean };
+// What every admin screen needs from the workspace: whether the bottom bar covers the bottom of the screen.
+type AdminChrome = { tabBar: boolean };
 const AdminChromeContext = createContext<AdminChrome | null>(null);
 const adminTone = { ok: { bg: 'rgba(82,213,160,0.16)', fg: '#52D5A0' }, warn: { bg: '#3A2D18', fg: '#F0CC83' }, bad: { bg: '#451E21', fg: '#FF8A8A' }, info: { bg: '#1C2F3A', fg: '#80CAFF' } } as const;
 const adminToneLight = { ok: { bg: '#E3F1DD', fg: '#2F6B21' }, warn: { bg: '#FFF1D1', fg: '#7A5200' }, bad: { bg: '#FCE4E2', fg: '#A3261F' }, info: { bg: '#E1EEF8', fg: '#1E5A85' } } as const;
@@ -2653,20 +2652,8 @@ function AdminBackButton({ onPress, label = 'رجوع' }: { onPress: () => void;
   return <AdminIconButton label={label} symbol={ADMIN_BACK_SYMBOL} onPress={onPress} />;
 }
 
-/** «م» circle at the top of every admin tab: opens «حسابي والإعدادات». */
-function AdminAccountButton() {
-  const { colors: color } = useMobileTheme();
-  const chrome = useContext(AdminChromeContext);
-  if (!chrome) return null;
-  const count = chrome.accountBadge;
-  return <Pressable onPress={chrome.openAccount} accessibilityRole="button" accessibilityLabel={count ? `حسابي والإعدادات، ${count} ملاحظة جديدة` : 'حسابي والإعدادات'} hitSlop={4} style={{ width: 42, height: 42, borderRadius: 21, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}>
-    <Text style={{ color: color.primary, fontSize: 16, fontWeight: '900' }}>م</Text>
-    {count ? <View style={{ position: 'absolute', top: -4, right: -4, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, backgroundColor: '#F0CC83', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#2A1D00', fontSize: 11, fontWeight: '900' }}>{count}</Text></View> : null}
-  </Pressable>;
-}
-
-/** Screen title row: back button (sub pages) on the right, then the title, then the actions and the account circle. */
-function AdminHeader({ title, subtitle, back, actions, account = true }: { title: string; subtitle?: string; back?: ReactNode; actions?: ReactNode; account?: boolean }) {
+/** Screen title row: back button (sub pages) on the right, then the title, then the actions. */
+function AdminHeader({ title, subtitle, back, actions }: { title: string; subtitle?: string; back?: ReactNode; actions?: ReactNode }) {
   const { colors: color } = useMobileTheme();
   return <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10 }}>
     {back}
@@ -2675,7 +2662,6 @@ function AdminHeader({ title, subtitle, back, actions, account = true }: { title
       {subtitle ? <Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl', marginTop: 1 }}>{subtitle}</Text> : null}
     </View>
     {actions}
-    {account && !back ? <AdminAccountButton /> : null}
   </View>;
 }
 
@@ -2722,7 +2708,7 @@ async function loadAdminStoreMeta(): Promise<AdminStoreMeta> {
 }
 
 // Admin screen frame. A back button (onBack, or the older headerActionLeft + headerAction pair) makes it a
-// sub page: no account circle, and no room kept for the tab bar, which is hidden there.
+// sub page: no room kept for the bottom bar, which is hidden there.
 function AdminTabShell({ title, subtitle, onRefresh, refreshing, headerAction, headerActionLeft = false, onBack, actions, children }: { title: string; subtitle: string; onRefresh?: () => void; refreshing?: boolean; headerAction?: ReactNode; headerActionLeft?: boolean; onBack?: () => void; actions?: ReactNode; children: ReactNode }) {
   const { colors: color, styles: style } = useMobileTheme();
   const chrome = useContext(AdminChromeContext);
@@ -2743,7 +2729,9 @@ const ADMIN_TABS: { key: AdminTabKey; label: string; symbol: { ios: SFSymbol; an
   { key: 'money', label: 'المال', symbol: { ios: 'banknote', android: 'payments', web: 'payments' } },
   { key: 'stores', label: 'المتاجر', symbol: { ios: 'storefront', android: 'storefront', web: 'storefront' } },
 ];
-/** Floating capsule with the four admin tabs: the open one widens and shows its name on lime. */
+type AdminBarKey = AdminTabKey | 'account';
+// The bar's fifth entry is not a tab of its own: it opens the «حسابي والإعدادات» page over the tabs.
+const ADMIN_BAR: { key: AdminBarKey; label: string; symbol: { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol } }[] = [...ADMIN_TABS, { key: 'account', label: 'حسابي', symbol: { ios: 'person.crop.circle', android: 'person', web: 'person' } }];
 // Loading rows of the admin orders list; the launch skeleton uses the same rows so it flows straight into the list.
 function AdminOrderRowsSkeleton() {
   const { colors: color } = useMobileTheme();
@@ -2754,21 +2742,18 @@ function AdminOrderRowsSkeleton() {
 function AdminShellSkeleton() {
   const { colors: color, styles: style } = useMobileTheme();
   const insets = useSafeAreaInsets();
-  const dark = color.primary !== '#343A32';
   return <SafeAreaView edges={['top']} style={[style.safe, { flex: 1 }]}>
     <View accessibilityRole="progressbar" accessibilityLabel="جاري التحميل" style={{ flex: 1 }}>
       <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10 }}>
         <View style={{ flex: 1 }}>{sk(104, 26, { alignSelf: 'flex-start', marginVertical: 2 })}</View>
-        {sk(42, 42, { borderRadius: 21 })}
-        {sk(42, 42, { borderRadius: 21 })}
+        {sk(42, 42, { borderRadius: 14 })}
       </View>
       <View style={{ paddingHorizontal: 14, paddingTop: 2, gap: 12 }}>
         <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8 }}>{[0, 1, 2].map((item) => <View key={item} style={{ flex: 1, gap: 7, paddingHorizontal: 12, paddingVertical: 12, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface }}>{sk('70%', 11, { alignSelf: 'flex-start' })}{sk(26, 18, { alignSelf: 'flex-start' })}</View>)}</View>
         <AdminOrderRowsSkeleton />
       </View>
-      <View style={{ position: 'absolute', left: 12, right: 12, bottom: 12 + insets.bottom, height: 62, borderRadius: 31, direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 4, padding: 6, backgroundColor: dark ? '#1C2A22' : '#18201A', borderWidth: dark ? 1 : 0, borderColor: '#2E4236' }}>
-        <View style={{ flex: 2.1, height: 50, borderRadius: 25, backgroundColor: '#B7FF30', opacity: 0.35 }} />
-        {[0, 1, 2].map((item) => <View key={item} style={{ flex: 1, alignItems: 'center' }}><View style={{ width: 22, height: 22, borderRadius: 7, backgroundColor: '#93A69A', opacity: 0.3 }} /></View>)}
+      <View style={[style.footer, { position: 'absolute', left: 0, right: 0, bottom: 0, direction: 'rtl', paddingBottom: 6 + insets.bottom }]}>
+        {[0, 1, 2, 3, 4].map((item) => <View key={item} style={[style.footerButton, { gap: 6 }, item === 0 && { backgroundColor: color.primary, opacity: 0.35 }]}><View style={{ width: 22, height: 22, borderRadius: 7, backgroundColor: '#93A69A', opacity: 0.3 }} />{sk(30, 7)}</View>)}
       </View>
     </View>
   </SafeAreaView>;
@@ -2779,25 +2764,24 @@ function BootSkeleton({ shell }: { shell: BootShell }) {
   return shell === 'admin' ? <AdminShellSkeleton /> : <AppShellSkeleton />;
 }
 
-function AdminTabBar({ tab, badges, theme, onOpen }: { tab: AdminTabKey; badges: Record<string, number>; theme: 'dark' | 'light'; onOpen: (key: AdminTabKey) => void }) {
+/** The admin's bottom bar, drawn like the customer's: icon over its name, the open one on lime. */
+function AdminTabBar({ current, badges, theme, onOpen }: { current: AdminBarKey; badges: Record<string, number>; theme: 'dark' | 'light'; onOpen: (key: AdminBarKey) => void }) {
+  const { colors: c, styles: s } = useMobileTheme();
   const insets = useSafeAreaInsets();
-  const idle = theme === 'dark' ? '#93A69A' : '#AEB8AE';
-  const ground = theme === 'dark' ? '#1C2A22' : '#18201A';
-  return <View testID="admin-tabbar" pointerEvents="box-none" style={{ position: 'absolute', left: 12, right: 12, bottom: 12 + insets.bottom }}>
-    <View accessibilityRole="tablist" style={{ direction: 'rtl', height: 62, borderRadius: 31, flexDirection: 'row', alignItems: 'center', gap: 4, padding: 6, backgroundColor: ground, borderWidth: theme === 'dark' ? 1 : 0, borderColor: '#2E4236', shadowColor: '#000', shadowOpacity: 0.28, shadowRadius: 18, shadowOffset: { width: 0, height: 10 }, elevation: 12 }}>
-      {ADMIN_TABS.map((item) => {
-        const on = tab === item.key;
-        const count = badges[item.key] ?? 0;
-        return <Pressable key={item.key} onPress={() => onOpen(item.key)} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={count ? `${item.label}، ${count}` : item.label} style={{ flex: on ? 2.1 : 1, height: 50, borderRadius: 25, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: on ? '#B7FF30' : 'transparent' }}>
-          <SymbolView name={item.symbol} tintColor={on ? '#0B1411' : idle} size={22} />
-          {on ? <Text numberOfLines={1} style={{ color: '#0B1411', fontSize: 14, fontWeight: '900' }}>{item.label}</Text> : null}
-          {count ? <View style={on ? { minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, backgroundColor: '#0B1411', alignItems: 'center', justifyContent: 'center' } : { position: 'absolute', top: 5, left: '50%', marginLeft: -21, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, backgroundColor: '#F0CC83', borderWidth: 2, borderColor: ground, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: on ? '#B7FF30' : '#2A1D00', fontSize: 10.5, fontWeight: '900' }}>{count}</Text></View> : null}
-        </Pressable>;
-      })}
-    </View>
+  return <View testID="admin-tabbar" accessibilityRole="tablist" style={[s.footer, { position: 'absolute', left: 0, right: 0, bottom: 0, direction: 'rtl', paddingBottom: 6 + insets.bottom }]}>
+    {ADMIN_BAR.map((item) => {
+      const on = current === item.key;
+      const count = badges[item.key] ?? 0;
+      return <Pressable key={item.key} onPress={() => onOpen(item.key)} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={count ? `${item.label}، ${count}` : item.label} style={[s.footerButton, on && s.footerButtonActive]}>
+        <View style={s.footerIconWrap}>
+          <View style={s.footerIcon}><SymbolView name={item.symbol} tintColor={on ? (theme === 'light' ? '#17210F' : c.background) : c.muted} size={21} /></View>
+          {count ? <View style={[s.navigationNotificationBadge, { backgroundColor: '#F0CC83', borderColor: on ? c.primary : c.background }]}><Text style={[s.navigationNotificationBadgeText, { color: '#2A1D00' }]}>{count > 99 ? '99+' : count}</Text></View> : null}
+        </View>
+        <Text numberOfLines={1} style={[s.footerItem, on && s.footerActive]}>{item.label}</Text>
+      </Pressable>;
+    })}
   </View>;
 }
-
 function AdminEmpty({ title, hint }: { title: string; hint: string }) {
   const { colors: color } = useMobileTheme();
   return <View style={{ alignItems: 'center', padding: 32, gap: 6 }}><Text style={{ color: color.text, fontSize: 17, fontWeight: '900' }}>{title}</Text><Text style={{ color: color.muted, fontSize: 13.5, textAlign: 'center' }}>{hint}</Text></View>;
@@ -3540,7 +3524,7 @@ function AdminGroup({ title, end, children }: { title?: string; end?: ReactNode;
 }
 
 /** «حسابي والإعدادات»: opened from the «م» circle on every tab. */
-function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnread, onOpen, onBack }: { email: string; theme: 'dark' | 'light'; onToggleTheme: () => void; onSignOut: () => void; feedbackUnread: number; onOpen: (page: AdminPage) => void; onBack: () => void }) {
+function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnread, onOpen }: { email: string; theme: 'dark' | 'light'; onToggleTheme: () => void; onSignOut: () => void; feedbackUnread: number; onOpen: (page: AdminPage) => void }) {
   const { colors: color } = useMobileTheme();
   const adminTone = useAdminTone();
   const [loyalty, setLoyalty] = useState<boolean | null>(null);
@@ -3564,7 +3548,7 @@ function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnre
     finally { setRefreshing(false); }
   };
   const toggle = <View style={{ width: 46, height: 27, borderRadius: 14, backgroundColor: theme === 'dark' ? color.primary : color.border, justifyContent: 'center', paddingHorizontal: 3 }}><View style={{ alignSelf: theme === 'dark' ? 'flex-start' : 'flex-end', width: 21, height: 21, borderRadius: 11, backgroundColor: '#F5F5F5' }} /></View>;
-  return <AdminTabShell title="حسابي والإعدادات" subtitle="" onBack={onBack} onRefresh={() => void refresh()} refreshing={refreshing}>
+  return <AdminTabShell title="حسابي والإعدادات" subtitle="" onRefresh={() => void refresh()} refreshing={refreshing}>
     <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18 }}>
       <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'person.crop.circle', android: 'admin_panel_settings', web: 'admin_panel_settings' }} tintColor={color.primary} size={22} /></View>
       <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: color.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>مدير لَبّيك</Text><Text selectable numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'ltr', marginTop: 1 }}>{ltrText(email)}</Text></View>
@@ -3607,7 +3591,7 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
   const openTab = useCallback((key: AdminTabKey) => { setPage(null); setTab(key); setVisited((current) => current[key] ? current : { ...current, [key]: true }); }, []);
   const online = useInternetAvailable();
   const clearFeedbackBadge = useCallback(() => setBadge('account', 0), [setBadge]);
-  // Account circle badge = unread «ملاحظة جديدة» alerts (count only). Refreshed on open, on return to the app,
+  // The «حسابي» badge = unread «ملاحظة جديدة» alerts (count only). Refreshed on open, on return to the app,
   // and live when a new alert row arrives for this admin.
   useEffect(() => {
     if (!supabase || !online) return;
@@ -3659,15 +3643,16 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
     const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') void loadCounts(); });
     return () => { active = false; subscription.remove(); };
   }, [online, setBadge]);
-  // Android back: a page under the account circle goes up one level, then back to the tab.
+  // Android back: a page under «حسابي» goes up one level, then back to the tab.
   useEffect(() => {
     if (!page || Platform.OS === 'web') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => { setPage(page === 'account' ? null : 'account'); return true; });
     return () => subscription.remove();
   }, [page]);
-  const openAccount = useCallback(() => setPage('account'), []);
-  const tabBar = !page && !detailOpen[tab];
-  const chrome = useMemo<AdminChrome>(() => ({ openAccount, accountBadge: badges.account ?? 0, tabBar }), [openAccount, badges.account, tabBar]);
+  // The bar stays on the tabs and on «حسابي»; a sub page (an order, a store, the feedback list…) covers it.
+  const tabBar = page === 'account' || (!page && !detailOpen[tab]);
+  const chrome = useMemo<AdminChrome>(() => ({ tabBar }), [tabBar]);
+  const openBar = useCallback((key: AdminBarKey) => { if (key === 'account') setPage('account'); else openTab(key); }, [openTab]);
   const openOrder = useCallback((id: string) => { setFocusOrderId(id); openTab('orders'); }, [openTab]);
   const pane = (key: AdminTabKey) => ({ flex: 1, display: !page && tab === key ? 'flex' : 'none' } as const);
   const toAccount = () => setPage('account');
@@ -3676,11 +3661,11 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
     {visited.drivers ? <View style={pane('drivers')}><AdminDriversTab userId={userId} active={!page && tab === 'drivers'} onBadge={setBadge} /></View> : null}
     {visited.money ? <View style={pane('money')}><AdminMoneyTab userId={userId} active={!page && tab === 'money'} onBadge={setBadge} onOpenOrder={openOrder} onDetail={detailSetter.money} /></View> : null}
     {visited.stores ? <View style={pane('stores')}><AdminStoresPage theme={theme} Shell={AdminTabShell} onDetail={detailSetter.stores} onChanged={invalidateAdminStoreMeta} /></View> : null}
-    {page === 'account' ? <AdminAccountPage email={email} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} feedbackUnread={badges.account ?? 0} onOpen={setPage} onBack={() => setPage(null)} /> : null}
+    {page === 'account' ? <AdminAccountPage email={email} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} feedbackUnread={badges.account ?? 0} onOpen={setPage} /> : null}
     {page === 'feedback' ? <AdminFeedbackPage onBack={toAccount} onSeen={clearFeedbackBadge} /> : null}
     {page === 'reports' ? <AdminReportsPage userId={userId} onBack={toAccount} /> : null}
     {page === 'loyalty' ? <AdminLoyaltyPage onBack={toAccount} /> : null}
-    {tabBar ? <AdminTabBar tab={tab} badges={badges} theme={theme} onOpen={openTab} /> : null}
+    {tabBar ? <AdminTabBar current={page === 'account' ? 'account' : tab} badges={badges} theme={theme} onOpen={openBar} /> : null}
   </View></AdminChromeContext.Provider>;
 }
 

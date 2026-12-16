@@ -4,9 +4,9 @@ import { Image } from 'expo-image';
 import { shrinkPhoto, type ShrunkPhoto } from '@/lib/image-compress';
 import { launchPhotoPicker } from '@/lib/photo-picker';
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Switch, TextInput, View } from 'react-native';
-import { SymbolView, type AndroidSymbol } from 'expo-symbols';
+import { SymbolView } from 'expo-symbols';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { sfName } from '@/lib/sf-symbols';
+import { sfName, type MappedSymbol } from '@/lib/sf-symbols';
 import { AppText as Text } from '@/components/AppText';
 import { useAppToast } from '@/components/Toast';
 import { supabase } from '@/lib/supabase';
@@ -40,9 +40,9 @@ const DURATIONS: { key: string; label: string; days: number | null }[] = [
 ];
 const endsIn = (days: number | null) => (days ? new Date(Date.now() + days * 86400000).toISOString() : null);
 const isEnded = (endsAt: string | null) => !!endsAt && Date.parse(endsAt) <= Date.parse(new Date().toISOString());
-const ICON_SYMBOL: Record<StoreIcon, AndroidSymbol> = { storefront: 'storefront', restaurant: 'restaurant', bakery_dining: 'bakery_dining', shopping_cart: 'shopping_cart', local_cafe: 'local_cafe', icecream: 'icecream' };
+const ICON_SYMBOL: Record<StoreIcon, MappedSymbol> = { storefront: 'storefront', restaurant: 'restaurant', bakery_dining: 'bakery_dining', shopping_cart: 'shopping_cart', local_cafe: 'local_cafe', icecream: 'icecream' };
 
-function Sym({ name, size = 18, color }: { name: AndroidSymbol; size?: number; color: string }) {
+function Sym({ name, size = 18, color }: { name: MappedSymbol; size?: number; color: string }) {
   return <SymbolView name={{ ios: sfName(name), android: name, web: name }} tintColor={color} size={size} />;
 }
 const ask = (title: string, message: string, label: string) => confirmDialog(title, message, label, { danger: true });
