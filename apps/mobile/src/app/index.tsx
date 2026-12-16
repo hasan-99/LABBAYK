@@ -942,6 +942,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   const { colors: c, styles: s } = useMobileTheme();
   const { height: windowHeight } = useWindowDimensions();
   const offerBodyHeight = Math.max(240, windowHeight - 470); // what the new-offer sheet has left for the order once its header, fee and buttons are counted
+  const offerItemsHeight = Math.max(112, offerBodyHeight - 205); // and what the order's own text or items get, after the shop and the address
   const online = useInternetAvailable();
   const [profile, setProfile] = useState<{ is_online: boolean }>({ is_online: false });
   const [offers, setOffers] = useState<DriverOfferCard[]>([]);
@@ -1579,7 +1580,10 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
           {/* The items scroll in their own box; on a short screen this whole part scrolls too, so the fee and the accept button never leave the screen. */}
           <ScrollView style={{ maxHeight: offerBodyHeight, flexGrow: 0 }} contentContainerStyle={{ gap: 10 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
           <BuyFromRow shop={offerShops[live.order.id]} pending={!shopsKnown.has(live.order.id)} />
-          <OrderItemRows body={live.order.request_text} compact scrollHeight={Math.max(112, offerBodyHeight - 205)}><View style={s.liveRow}><View style={[s.liveDot,{backgroundColor:c.primary}]}/><Text style={s.liveRowLabel}>الطلب:</Text><Text numberOfLines={offerShops[live.order.id] ? 8 : 2} style={s.liveRowValue}>{live.order.request_text}</Text></View></OrderItemRows>
+          <OrderItemRows body={splitPickup(live.order.request_text).body} compact scrollHeight={offerItemsHeight}>
+            {/* An ordinary order is shown in full: the driver reads all of it before accepting, and a long one scrolls in place. */}
+            <OrderRequestText text={splitPickup(live.order.request_text).body} height={offerItemsHeight} />
+          </OrderItemRows>
           <View style={s.liveDivider}/>
           <DeliverToRow address={live.order.address} />
           <OrderImageGallery orderId={live.order.id} defaultOpen hideWhenEmpty/>
@@ -2295,6 +2299,18 @@ function BuyFromRow({ shop, pending = false }: { shop?: string | null; pending?:
 }
 // A shop order's items as rows (quantity, name, price, note for the shop) so each one reads on its own.
 // An ordinary order has no item lines: it shows as the text passed in `children`.
+// An order typed in the customer's own words, shown whole; a long one scrolls inside `height` and says so.
+function OrderRequestText({ text, height }: { text: string; height: number }) {
+  const { colors: c } = useMobileTheme();
+  const [overflows, setOverflows] = useState(false);
+  return <View style={{ gap: 3 }}>
+    <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>المطلوب</Text>
+    <ScrollView style={{ maxHeight: height, flexGrow: 0 }} nestedScrollEnabled persistentScrollbar keyboardShouldPersistTaps="handled" onContentSizeChange={(_, contentHeight) => setOverflows(contentHeight > height + 1)}>
+      <Text selectable style={{ color: c.text, fontSize: 15.5, fontWeight: '900', lineHeight: 25, textAlign: 'right' }}>{text}</Text>
+    </ScrollView>
+    {overflows ? <Text style={{ color: c.primary, fontSize: 11.5, fontWeight: '800', textAlign: 'center', paddingTop: 2 }}>↕ الطلب طويل · اسحب لتقراه كامل</Text> : null}
+  </View>;
+}
 // scrollHeight: every item is listed, and a long order scrolls inside that height so what sits under it stays in place.
 function OrderItemRows({ body, max, compact = false, scrollHeight, children }: { body: string; max?: number; compact?: boolean; scrollHeight?: number; children: ReactNode }) {
   const { colors: c } = useMobileTheme();
