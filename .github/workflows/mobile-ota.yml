@@ -15,6 +15,11 @@ on:
 permissions:
   contents: read
 
+# one publish at a time; a newer push waits instead of racing the older one
+concurrency:
+  group: mobile-ota-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   publish:
     name: Publish ${{ matrix.channel }} OTA
@@ -34,6 +39,11 @@ jobs:
       - name: Check out master
         uses: actions/checkout@v4
 
+      # pnpm first: setup-node's pnpm cache needs the pnpm binary. The version comes from
+      # "packageManager" in package.json (giving it here too makes the action fail).
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -41,14 +51,29 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 11.25.0
-
       - name: Install workspace dependencies
         working-directory: .
         run: pnpm install --frozen-lockfile
+
+      # The app reads the Supabase address and publishable key at bundle time. There is no .env file
+      # here (it is git-ignored), so they must come from the EAS environment on expo.dev or from GitHub
+      # repository variables. Without them the update would reach every phone with no server: stop instead.
+      - name: Check the app's public settings
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EAS_ENVIRONMENT: ${{ matrix.environment }}
+          VAR_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
+          VAR_SUPABASE_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then echo "::error::The EXPO_TOKEN secret is missing."; exit 1; fi
+          if [ -n "$VAR_SUPABASE_URL" ] && [ -n "$VAR_SUPABASE_KEY" ]; then exit 0; fi
+          names="$(pnpm dlx eas-cli@latest env:list --environment "$EAS_ENVIRONMENT" --non-interactive 2>&1 || true)"
+          for name in EXPO_PUBLIC_SUPABASE_URL EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY; do
+            if ! printf '%s' "$names" | grep -q "$name"; then
+              echo "::error::$name is not set for the $EAS_ENVIRONMENT environment on expo.dev, nor as a GitHub repository variable."
+              exit 1
+            fi
+          done
 
       - name: Publish OTA update
         env:
@@ -56,10 +81,15 @@ jobs:
           CHANNEL: ${{ matrix.channel }}
           EAS_ENVIRONMENT: ${{ matrix.environment }}
           COMMIT_SHA: ${{ github.sha }}
-        run: >-
-          pnpm dlx eas-cli@latest update
-          --channel "$CHANNEL"
-          --environment "$EAS_ENVIRONMENT"
-          --platform all
-          --message "master $COMMIT_SHA"
-          --non-interactive
+          VAR_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
+          VAR_SUPABASE_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          # GitHub variables only when set, so an empty value never hides the EAS environment's one
+          if [ -n "$VAR_SUPABASE_URL" ]; then export EXPO_PUBLIC_SUPABASE_URL="$VAR_SUPABASE_URL"; fi
+          if [ -n "$VAR_SUPABASE_KEY" ]; then export EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$VAR_SUPABASE_KEY"; fi
+          pnpm dlx eas-cli@latest update \
+            --channel "$CHANNEL" \
+            --environment "$EAS_ENVIRONMENT" \
+            --platform all \
+            --message "master $COMMIT_SHA" \
+            --non-interactive
