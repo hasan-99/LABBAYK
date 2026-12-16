@@ -194,7 +194,7 @@ function DriverApplySheet({ theme, online, defaultName, onClose, onApplied }: { 
               <View style={{ flex: 2 }}>{label('رقم التواصل')}
                 <View style={{ flexDirection: 'row', direction: 'ltr', alignItems: 'stretch', gap: 6 }}>
                   <View style={{ minHeight: 52, paddingHorizontal: 11, borderRadius: 14, backgroundColor: p.raised, borderWidth: 1.5, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.muted, fontSize: 14, fontWeight: '800', writingDirection: 'ltr' }}>+963</Text></View>
-                  <TextInput value={draft.phone} onChangeText={(v) => set({ phone: asciiDigits(v).replace(/[^\d\s]/g, '').slice(0, 13) })} editable={!sending} keyboardType="phone-pad" placeholder="9XX XXX XXX" placeholderTextColor={p.muted} accessibilityLabel="رقم التواصل" style={[field(!!shown.phone), { flex: 1, textAlign: 'left', writingDirection: 'ltr' }]} />
+                  <TextInput value={draft.phone} onChangeText={(v) => set({ phone: asciiDigits(v).replace(/[^\d\s]/g, '').slice(0, 13) })} editable={!sending} keyboardType="phone-pad" placeholder="9XX XXX XXX" placeholderTextColor={p.muted} accessibilityLabel="رقم التواصل" style={[field(!!shown.phone), { flex: 1, textAlign: 'right', writingDirection: 'ltr' }]} />
                 </View>
                 {hint(shown.phone)}
               </View>
