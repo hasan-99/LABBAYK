@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from 'react';
-import { AccessibilityInfo, Animated, Easing, Keyboard, Modal, Platform, ScrollView, StyleSheet, TextInput, View, type LayoutChangeEvent } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, TextInput, View, type LayoutChangeEvent } from 'react-native';
 import { Pressable } from '@/components/PressableFeedback';
 import { useItemSearch } from '@/lib/stores-data';
 import { Image } from 'expo-image';
@@ -760,16 +760,30 @@ export function StoreBasket({ store, lines, theme, onContinue, onCancel, onChang
 function BasketSheet({ visible, store, lines, gifts, p, theme, onClose, onContinue, onChangeLine, onRemoveLine, onSetLineNote }: { visible: boolean; store: Store; lines: StoreLine[]; gifts: StoreOffer[]; p: Palette; theme: Theme; onClose: () => void; onContinue: () => void; onChangeLine: (lineId: string, delta: 1 | -1) => void; onRemoveLine: (lineId: string) => void; onSetLineNote: (lineId: string, note: string) => void }) {
   const ink = theme === 'dark' ? LIME : '#405D1B';
   const amountTotal = requestedAmount(lines); const hasAmount = lines.some((l) => l.mode === 'amount'); const hasFixed = lines.some((l) => l.mode === 'fixed'); const hasWeight = lines.some((l) => l.mode === 'weight');
+  // The sheet rises above the keyboard, and the note being typed is scrolled to the top of what is left of the list.
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const listRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const lineTops = useRef<Record<string, number>>({});
+  const noteTops = useRef<Record<string, number>>({});
+  const focusedLine = useRef<string | null>(null);
+  const revealNote = useCallback((lineId: string, delay: number) => {
+    setTimeout(() => listRef.current?.scrollTo({ y: Math.max(0, (lineTops.current[lineId] ?? 0) + (noteTops.current[lineId] ?? 0) - 8), animated: true }), delay);
+  }, []);
+  useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => { setKeyboardOpen(true); if (focusedLine.current) revealNote(focusedLine.current, Platform.OS === 'ios' ? 300 : 120); });
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardOpen(false));
+    return () => { show.remove(); hide.remove(); };
+  }, [revealNote]);
   return <Modal visible={visible} transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
-    <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: p.scrim }}>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined} style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: p.scrim }}>
       <Pressable style={{ flex: 1 }} onPress={onClose} accessibilityLabel="إغلاق" />
-      <View style={{ direction: 'rtl', maxHeight: '86%', width: '100%', maxWidth: 560, alignSelf: 'center', backgroundColor: p.sheet, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: p.border, paddingTop: 10, paddingBottom: 18 }}>
+      <View style={{ direction: 'rtl', maxHeight: keyboardOpen ? '94%' : '86%', width: '100%', maxWidth: 560, alignSelf: 'center', backgroundColor: p.sheet, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: p.border, paddingTop: 10, paddingBottom: 18 }}>
         <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: p.border, marginBottom: 10 }} />
         <Text style={{ color: p.text, fontSize: 18, fontWeight: '900', paddingHorizontal: 18 }}>🧺 سلة {store.name}</Text>
         <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, paddingHorizontal: 18, paddingTop: 2, paddingBottom: 8 }}>{isFixedMenuStore(store.kind) ? 'راجع أصنافك. سعر كل صنف ثابت، والطلب الخاص بيتحدد سعره من المحل.' : 'راجع أصنافك. الكمية بتنضرب بالمبلغ أو بالوزن اللي اخترته.'}</Text>
-        <ScrollView style={{ flexGrow: 0 }}>
+        <ScrollView ref={listRef} style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled">
           {lines.map((line, index) => { const item = itemOf(store, line.itemId); const name = line.customName ?? item?.name; if (!name) return null;
-            return <View key={line.id} style={{ paddingHorizontal: 14, paddingVertical: 12, borderTopWidth: index ? 1 : 0, borderTopColor: p.divider }}>
+            return <View key={line.id} onLayout={(event) => { lineTops.current[line.id] = event.nativeEvent.layout.y; }} style={{ paddingHorizontal: 14, paddingVertical: 12, borderTopWidth: index ? 1 : 0, borderTopColor: p.divider }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                 <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 23 }}>{line.customName ? '✍️' : item?.emoji}</Text></View>
                 <View style={{ flex: 1, minWidth: 0 }}>
@@ -787,9 +801,9 @@ function BasketSheet({ visible, store, lines, gifts, p, theme, onClose, onContin
                 <Text style={{ flex: 1, minWidth: 0, color: p.muted, fontSize: 11.5, lineHeight: 18 }}>{isFixedMenuStore(store.kind) && line.mode === 'fixed' ? `الإجمالي: ${amountLabel(line.value * line.qty)}` : line.customNote ? `ملاحظة: ${line.customNote}` : line.mode === 'request' ? 'الطلب الخاص غير داخل بالمجموع' : line.mode === 'amount' || line.mode === 'fixed' ? `الإجمالي: ${amountLabel(line.value * line.qty)}` : PRICE_BY_SHOP}</Text>
                 <Pressable onPress={() => onRemoveLine(line.id)} hitSlop={6} accessibilityRole="button" accessibilityLabel={`حذف ${name} ${lineValueLabel(line)}`} style={{ height: 34, paddingHorizontal: 10, justifyContent: 'center' }}><Text style={{ color: '#FF8A8A', fontSize: 12.5, fontWeight: '800' }}>حذف</Text></Pressable>
               </View>
-              {isFixedMenuStore(store.kind) && line.mode === 'fixed' && !line.customName ? <View style={{ marginTop: 10, gap: 6 }}>
+              {isFixedMenuStore(store.kind) && line.mode === 'fixed' && !line.customName ? <View onLayout={(event) => { noteTops.current[line.id] = event.nativeEvent.layout.y; }} style={{ marginTop: 10, gap: 6 }}>
                 <Text style={{ color: p.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>ملاحظة للمحل · اختياري</Text>
-                <TextInput value={line.customNote ?? ''} onChangeText={(value) => onSetLineNote(line.id, value)} placeholder="مثلاً: بدون توم، زيادة توم، أو دبس رمان" placeholderTextColor={p.muted} accessibilityLabel={`ملاحظة للمحل على ${name}`} maxLength={160} multiline style={{ minHeight: 44, maxHeight: 84, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, borderWidth: 1, borderColor: p.border, backgroundColor: p.field, color: p.text, fontSize: 12.5, lineHeight: 18, fontFamily: 'Tajawal_500Medium', textAlign: 'right', textAlignVertical: 'top', writingDirection: 'rtl' }} />
+                <TextInput value={line.customNote ?? ''} onChangeText={(value) => onSetLineNote(line.id, value)} onFocus={() => { focusedLine.current = line.id; if (keyboardOpen) revealNote(line.id, 60); }} onBlur={() => { if (focusedLine.current === line.id) focusedLine.current = null; }} placeholder="مثلاً: بدون توم، زيادة توم، أو دبس رمان" placeholderTextColor={p.muted} accessibilityLabel={`ملاحظة للمحل على ${name}`} maxLength={160} multiline style={{ minHeight: 44, maxHeight: 84, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, borderWidth: 1, borderColor: p.border, backgroundColor: p.field, color: p.text, fontSize: 12.5, lineHeight: 18, fontFamily: 'Tajawal_500Medium', textAlign: 'right', textAlignVertical: 'top', writingDirection: 'rtl' }} />
               </View> : null}
             </View>; })}
         </ScrollView>
@@ -804,7 +818,7 @@ function BasketSheet({ visible, store, lines, gifts, p, theme, onClose, onContin
           <Pressable onPress={onClose} accessibilityRole="button" style={{ height: 46, borderRadius: 15, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 14, fontWeight: '800' }}>أضف أصناف</Text></Pressable>
         </View>
       </View>
-    </View>
+    </KeyboardAvoidingView>
   </Modal>;
 }
 
