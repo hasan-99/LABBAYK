@@ -46,7 +46,7 @@ import { StoreBasket, StoreCelebration, StoreCirclesRow, StoreLogoBadge, StoresF
 import { useStores } from '@/lib/stores-data';
 import { AdminStoresPage } from '@/components/AdminStores';
 import { onRoleRefresh } from '@/lib/role-refresh';
-import { addCustomLine, addLine, buildOrderBlock, changeLineQty, earnedOffers, isSoldOut, parseOrderText, qtyByItem, setLineNote, stripOrderBlock, type Store, type StoreLine, type StoreMode } from '@/lib/stores';
+import { addCustomLine, addLine, buildOrderBlock, changeLineQty, earnedOffers, isSoldOut, orderTextTotal, parseOrderText, qtyByItem, setLineNote, stripOrderBlock, type Store, type StoreLine, type StoreMode } from '@/lib/stores';
 import { AppExtrasSection } from '@/components/AppExtrasSection';
 import { DriverJoinCard } from '@/components/DriverJoin';
 import { WelcomeOfferModal, WelcomeOfferStrip, isFreeDelivery, markWelcomeOfferSeen, ordersLabel, wasWelcomeOfferSeen, type WelcomeOffer } from '@/components/WelcomeOffer';
@@ -1427,6 +1427,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     const locked = busy || !online || operationsAreStale;
     const bigButton = { minHeight: 56, borderRadius: 18, backgroundColor: '#B7FF30', alignItems: 'center' as const, justifyContent: 'center' as const, opacity: locked ? 0.55 : 1 };
     const bigText = { color: '#0B1411', fontSize: 16.5, fontWeight: '900' as const };
+    const purchasePaid = ['purchased', 'delivering'].includes(order.status) ? order.purchase_amount_minor : null; // what the driver paid at the shop, once the customer owes it
     // Filled green is always the next step; the two call buttons (shop, customer) share one outlined look.
     const callButton = { minHeight: 46, borderRadius: 14, borderWidth: 1.5, borderColor: '#B7FF30', backgroundColor: 'rgba(183,255,48,0.08)', flexDirection: 'row-reverse' as const, alignItems: 'center' as const, justifyContent: 'center' as const, gap: 9 };
     const callText = { color: '#B7FF30', fontSize: 14.5, fontWeight: '900' as const };
@@ -1502,11 +1503,12 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
           <Pressable onPress={() => void Linking.openURL(`tel:${addr.contact_phone}`)} accessibilityRole="button" accessibilityLabel="اتصال بالزبون" style={[callButton, { marginTop: 8 }]}><Text style={callText}>📞 اتصال بالزبون</Text><Text style={[callText, { fontSize: 13.5, fontWeight: '800', writingDirection: 'ltr' }]}>{ltrPhone(addr.contact_phone)}</Text></Pressable>
         </> : <Text style={{ color: c.muted, fontSize: 13, textAlign: 'right' }}>{operationsAreStale ? 'يظهر العنوان عند رجوع الاتصال.' : 'عم نحمل العنوان…'}</Text>}
       </View>
-      <View style={{ flexDirection: 'row-reverse', backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, paddingVertical: 7, paddingHorizontal: 6 }}>
-        {([...(order.purchase_amount_minor !== null && ['purchased', 'delivering'].includes(order.status) ? [['مشتريات دفعتها', numberFormatter.format(order.purchase_amount_minor), false]] as const : []), ['أجرة التوصيل', numberFormatter.format(order.delivery_fee_minor), true]] as const).map(([label, value, strong], index) => <View key={label} style={{ flex: 1, alignItems: 'center', borderLeftWidth: index ? 1 : 0, borderLeftColor: c.border }}><Text style={{ color: c.muted, fontSize: 10.5, fontWeight: '700' }}>{label}</Text><Text style={{ color: strong ? c.primary : c.text, fontSize: 13.5, fontWeight: '900', marginTop: 1 }}>{value}</Text></View>)}
-      </View>
+      {purchasePaid !== null ? <View style={{ backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 18, paddingTop: 14, paddingBottom: 13, paddingHorizontal: 12, alignItems: 'center' }}>
+        <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800' }}>حصّل من الزبون</Text>
+        <Text style={{ color: c.primary, fontSize: 34, fontWeight: '900', lineHeight: 48 }}>{numberFormatter.format(purchasePaid + order.delivery_fee_minor - (order.loyalty_discount_minor ?? 0))}<Text style={{ fontSize: 15 }}> ل.س</Text></Text>
+        <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 21, textAlign: 'center' }}><Text style={{ color: c.text, fontWeight: '800' }}>{numberFormatter.format(purchasePaid)}</Text> مشتريات + <Text style={{ color: c.text, fontWeight: '800' }}>{numberFormatter.format(order.delivery_fee_minor)}</Text> توصيل{order.loyalty_discount_minor ? <> − <Text style={{ color: c.text, fontWeight: '800' }}>{numberFormatter.format(order.loyalty_discount_minor)}</Text> خصم</> : null}</Text>
+      </View> : <View style={{ backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, paddingVertical: 7, paddingHorizontal: 6, alignItems: 'center' }}><Text style={{ color: c.muted, fontSize: 10.5, fontWeight: '700' }}>أجرة التوصيل</Text><Text style={{ color: c.primary, fontSize: 13.5, fontWeight: '900', marginTop: 1 }}>{numberFormatter.format(order.delivery_fee_minor)}</Text></View>}
       {order.loyalty_discount_minor ? <Text style={{ color: c.muted, fontSize: 11.5, textAlign: 'right' }}>{isFreeDelivery(order.delivery_fee_minor, order.loyalty_discount_minor) ? 'توصيل ببلاش للزبون (هدية الترحيب): لا تاخد منه أجرة توصيل. ما عليك عمولة عن هالطلب، والإدارة بتتفاهم معك عليه.' : 'خصم النقاط بينخصم من عمولة لَبّيك أول، فربحك من الأجرة ما بيتأثر إلا إذا الخصم أكبر من العمولة.'}</Text> : null}
-      {['purchased', 'delivering'].includes(order.status) && order.purchase_amount_minor !== null && <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#B7FF30', borderRadius: 13, paddingHorizontal: 13, minHeight: 40 }}><Text style={{ color: '#0B1411', fontSize: 12.5, fontWeight: '800' }}>المطلوب تحصيله من الزبون</Text><Text style={{ color: '#0B1411', fontSize: 16, fontWeight: '900' }}>{numberFormatter.format(order.purchase_amount_minor + order.delivery_fee_minor - (order.loyalty_discount_minor ?? 0))} ل.س</Text></View>}
       <DriverImagesRow orderId={order.id} />
       {['accepted', 'assigned'].includes(order.status) && <Pressable disabled={locked || shopPending} onPress={() => void startShopping(order.id)} accessibilityRole="button" style={[bigButton, shopPending && { opacity: 0.55 }]}><Text style={bigText}>{storeFacts[order.id]?.storeId ? '🏪 عالطريق للمحل ←' : 'بدء التسوق ←'}</Text></Pressable>}
       {order.status === 'shopping' && <View style={{ backgroundColor: c.background, borderColor: c.border, borderWidth: 1, borderRadius: 16, padding: 12, gap: 9 }}>
@@ -1515,8 +1517,8 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
         <TextInput value={purchaseDrafts[order.id] ?? (order.purchase_amount_minor !== null ? String(order.purchase_amount_minor) : '')} onChangeText={(value) => setPurchaseDrafts((current) => ({ ...current, [order.id]: normalizeDigits(value).replace(/\D/g, '').slice(0, 9) }))} maxLength={11} keyboardType="number-pad" inputMode="numeric" onFocus={() => revealFocusedField(84)} onBlur={() => { keyboardReveal.extra = 0; }} textAlign="right" placeholder="مثال: 25000" placeholderTextColor="#839188" style={[s.field, { fontSize: 20, fontWeight: '900', color: c.primary, textAlign: 'right', writingDirection: 'rtl' }]} accessibilityLabel="قيمة المشتريات" />
         <Pressable disabled={locked || shopPending} onPress={() => void confirmPurchase(order.id)} accessibilityRole="button" style={[bigButton, shopPending && { opacity: 0.55 }]}><Text style={bigText}>{busy ? 'لحظة…' : storeFacts[order.id]?.storeId ? `دفعت واستلمت من ${storeFacts[order.id].storeName ?? 'المحل'} ←` : 'تأكيد الشراء ←'}</Text></Pressable>
       </View>}
-      {!operationsAreStale && order.status === 'purchased' && <Pressable disabled={locked} onPress={() => void startDelivery(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>بدء التوصيل ←</Text></Pressable>}
-      {order.status === 'delivering' && <Pressable disabled={locked} onPress={() => void startDeliveryPhoto(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>📷 تصوير التسليم</Text></Pressable>}
+      {!operationsAreStale && order.status === 'purchased' && <Pressable disabled={locked} onPress={() => void startDelivery(order.id)} accessibilityRole="button" style={[bigButton, { marginTop: 6 }]}><Text style={bigText}>بدء التوصيل ←</Text></Pressable>}
+      {order.status === 'delivering' && <Pressable disabled={locked} onPress={() => void startDeliveryPhoto(order.id)} accessibilityRole="button" style={[bigButton, { marginTop: 6 }]}><Text style={bigText}>📷 تصوير التسليم</Text></Pressable>}
       <SupportIssueForm orderId={order.id} status={order.status} disabled={operationsAreStale} userId={userId} compactLink />
     </View>;
   };
@@ -2296,6 +2298,7 @@ function OrderItemRows({ body, max, children }: { body: string; max?: number; ch
   const { items, extra } = parseOrderText(body);
   if (!items.length) return <>{children}</>;
   const shown = max ? items.slice(0, max) : items;
+  const sum = orderTextTotal(items);
   return <View>
     {shown.map((item, index) => <View key={index} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 9, borderTopWidth: index ? 1 : 0, borderTopColor: c.border }}>
       <View style={{ minWidth: 36, height: 30, borderRadius: 10, paddingHorizontal: 6, backgroundColor: c.raised, borderWidth: 1, borderColor: c.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: c.primary, fontSize: 13.5, fontWeight: '900' }}>{item.qty ? `×${item.qty}` : '•'}</Text></View>
@@ -2306,6 +2309,13 @@ function OrderItemRows({ body, max, children }: { body: string; max?: number; ch
       </View>
     </View>)}
     {items.length > shown.length ? <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right', paddingTop: 6 }}>و{items.length - shown.length} غيرها، بتشوفها كاملة بعد القبول</Text> : null}
+    {sum ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4, paddingTop: 10, paddingBottom: 2, borderTopWidth: 1, borderTopColor: c.border }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>{sum.complete ? 'مجموع الأصناف' : 'مجموع الأصناف المسعّرة'}</Text>
+        {sum.complete ? null : <Text style={{ color: c.muted, fontSize: 11, lineHeight: 17, textAlign: 'right' }}>الباقي سعره بيتحدد عند المحل</Text>}
+      </View>
+      <Text style={{ color: c.text, fontSize: 14.5, fontWeight: '900' }}>{numberFormatter.format(sum.total)} ل.س</Text>
+    </View> : null}
     {extra ? <View style={{ marginTop: 6, paddingTop: 9, borderTopWidth: 1, borderTopColor: c.border, gap: 2 }}><Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>ملاحظة الزبون</Text><Text selectable style={{ color: c.text, fontSize: 14, fontWeight: '800', lineHeight: 23, textAlign: 'right' }}>{extra}</Text></View> : null}
   </View>;
 }

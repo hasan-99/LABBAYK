@@ -170,6 +170,13 @@ assert.equal(m.parseAmount(''), null); assert.equal(m.parseAmount('abc'), null);
   assert.equal(parsed.items[2].detail, 'بالوزن 500 غ');
   assert.equal(parsed.extra, 'دقّوا الباب', 'what the customer typed after the items');
   assert.deepEqual(m.parseOrderText('ربطة خبز وكيلو بندورة'), { items: [], extra: 'ربطة خبز وكيلو بندورة' }, 'an ordinary order has no item lines');
+  assert.deepEqual(m.orderTextTotal(parsed.items), { total: 16000, complete: false }, 'weight and special-request lines are priced at the shop');
+  const priced = m.parseOrderText('• 2 × عصير برتقال — 8,000 ل.س للوحدة (الإجمالي 16,000 ل.س)\n• 3 × بزر — بمبلغ 5,000 ل.س — ملاحظة: مملّح\n• 🎁 كاسة عصير (عرض: اشترِ 2 وخود هدية)');
+  assert.deepEqual(m.orderTextTotal(priced.items), { total: 31000, complete: true }, 'fixed and by-amount lines add up, a gift does not hold the total open');
+  assert.equal(m.orderTextTotal(m.parseOrderText('• 1 × تفاح — بالوزن 500 غ').items), null, 'nothing priced, no total');
+  assert.equal(m.orderTextTotal([]), null);
+  const built = m.buildOrderBlock(store, [L('a', 'i1', 'fixed', 12500, 3), L('b', 'i1', 'amount', 5000, 2), L('c', 'i1', 'weight', 500, 1)], now);
+  assert.deepEqual(m.orderTextTotal(m.parseOrderText(built.text).items), { total: 47500, complete: false }, 'reads back what buildOrderBlock wrote');
 }
 
 console.log('stores: all checks passed');
