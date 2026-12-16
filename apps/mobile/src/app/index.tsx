@@ -2,7 +2,7 @@ import { Children, Component, Fragment, createContext, isValidElement, useCallba
 import { confirmDialog, setConfirmTheme } from '@/components/ConfirmDialog';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import type { Metadata } from 'expo-router/server';
-import { AccessibilityInfo, ActivityIndicator, Animated, AppState, BackHandler, Easing, KeyboardAvoidingView, Linking, Modal, Platform, RefreshControl, ScrollView, Share, StyleSheet, Switch, TextInput, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, AppState, BackHandler, Easing, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, RefreshControl, ScrollView, Share, StyleSheet, Switch, TextInput, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from 'react-native';
 import { Pressable } from '@/components/PressableFeedback';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import * as Notifications from 'expo-notifications';
@@ -226,11 +226,44 @@ const orderStatus: Record<string, string> = { requested:'بانتظار تحدي
 // Scroll container that keeps the focused input visible above the keyboard on every page.
 type ScrollHandle = React.ComponentRef<typeof ScrollView>;
 // It also tells the lists inside it when the user nears the bottom (load-on-scroll, see scroll-end).
-function KeyboardScroll({ children, onScroll, ...props }: ScrollViewProps & { ref?: React.Ref<ScrollHandle> }) {
+// On Android the window does not shrink for the keyboard (edge-to-edge), so the ScrollView does not bring the
+// field you tapped above it: once the keyboard is up, the page scrolls just enough to show the focused field.
+function KeyboardScroll({ children, onScroll, ref, ...props }: ScrollViewProps & { ref?: React.Ref<ScrollHandle> }) {
   const ios = Platform.OS === 'ios';
   const hub = useScrollEndHub();
-  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => { hub.onScroll(event); onScroll?.(event); }, [hub, onScroll]);
-  const scroll = <ScrollView {...props} onScroll={handleScroll} scrollEventThrottle={props.scrollEventThrottle ?? 100} keyboardShouldPersistTaps="handled" keyboardDismissMode={ios ? 'interactive' : 'on-drag'} automaticallyAdjustKeyboardInsets={ios}><ScrollEndProvider hub={hub}>{children}</ScrollEndProvider></ScrollView>;
+  const scrollRef = useRef<ScrollHandle | null>(null);
+  const offsetY = useRef(0);
+  const setRef = useCallback((node: ScrollHandle | null) => {
+    scrollRef.current = node;
+    if (typeof ref === 'function') ref(node);
+    else if (ref) (ref as React.RefObject<ScrollHandle | null>).current = node;
+  }, [ref]);
+  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => { offsetY.current = event.nativeEvent.contentOffset.y; hub.onScroll(event); onScroll?.(event); }, [hub, onScroll]);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const reveal = (keyboardTop: number) => {
+      const input = TextInput.State.currentlyFocusedInput() as unknown as { measureInWindow?: (done: (x: number, y: number, width: number, height: number) => void) => void } | null | undefined;
+      const scroll = scrollRef.current as unknown as { measureInWindow?: (done: (x: number, y: number, width: number, height: number) => void) => void; scrollTo: (options: { y: number; animated: boolean }) => void } | null;
+      if (!input?.measureInWindow || !scroll?.measureInWindow) return;
+      scroll.measureInWindow((_sx, scrollTop, _sw, scrollHeight) => {
+        input.measureInWindow?.((_x, y, _w, height) => {
+          // only fields inside this page; a tall field needs its first lines in view, not all of it
+          if (y < scrollTop - 4 || y > scrollTop + scrollHeight + 400) return;
+          const limit = Math.min(keyboardTop, scrollTop + scrollHeight) - 20;
+          const bottom = y + Math.min(height, 150);
+          if (bottom > limit) scroll.scrollTo({ y: offsetY.current + (bottom - limit), animated: true });
+        });
+      });
+    };
+    const show = Keyboard.addListener('keyboardDidShow', (event) => {
+      clearTimeout(timer);
+      // after the page has made room for the keyboard
+      timer = setTimeout(() => reveal(event.endCoordinates.screenY), 140);
+    });
+    return () => { clearTimeout(timer); show.remove(); };
+  }, []);
+  const scroll = <ScrollView {...props} ref={setRef} onScroll={handleScroll} scrollEventThrottle={props.scrollEventThrottle ?? 100} keyboardShouldPersistTaps="handled" keyboardDismissMode={ios ? 'interactive' : 'on-drag'} automaticallyAdjustKeyboardInsets={ios}><ScrollEndProvider hub={hub}>{children}</ScrollEndProvider></ScrollView>;
   return Platform.OS === 'android' ? <KeyboardAvoidingView style={{ flex: 1 }} behavior="height">{scroll}</KeyboardAvoidingView> : scroll;
 }
 
