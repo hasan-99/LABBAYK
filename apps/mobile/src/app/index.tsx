@@ -927,6 +927,7 @@ function DriverOperationsSkeleton({ screen }: { screen: 'home' | 'orders' }) {
 const driverLastSync = new Map<string, number>();
 function DriverOperations({ userId, screen = 'orders', isActive = true, profileComplete = true, onCompleteProfile = () => {}, onOpenOrders = () => {}, onRegisterRefresh }: { onRegisterRefresh?: (refresh: (forceNetwork?: boolean) => Promise<void>) => void; isActive?: boolean; userId: string; screen?: 'home' | 'orders'; profileComplete?: boolean; onCompleteProfile?: () => void; onOpenOrders?: () => void }) {
   const { colors: c, styles: s } = useMobileTheme();
+  const { height: windowHeight } = useWindowDimensions();
   const online = useInternetAvailable();
   const [profile, setProfile] = useState<{ is_online: boolean }>({ is_online: false });
   const [offers, setOffers] = useState<DriverOfferCard[]>([]);
@@ -1559,10 +1560,14 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
         </View>
         <View style={s.liveCard}>
           <View style={s.liveCardTop}><LiveOfferBadge expiresAt={live.expires_at}/><Text style={s.liveCardCode}>{'#'+live.id.slice(0,8)}</Text></View>
+          {/* A long order scrolls here, so the fee and the accept button never leave the screen. */}
+          <ScrollView style={{ maxHeight: Math.max(180, windowHeight * 0.44), flexGrow: 0 }} contentContainerStyle={{ gap: 12 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
           <BuyFromRow shop={offerShops[live.order.id]} pending={!shopsKnown.has(live.order.id)} />
           <OrderItemRows body={live.order.request_text} max={5}><View style={s.liveRow}><View style={[s.liveDot,{backgroundColor:c.primary}]}/><Text style={s.liveRowLabel}>الطلب:</Text><Text numberOfLines={offerShops[live.order.id] ? 8 : 2} style={s.liveRowValue}>{live.order.request_text}</Text></View></OrderItemRows>
-          <View style={s.liveRow}><View style={[s.liveDot,{backgroundColor:c.accent}]}/><Text style={s.liveRowLabel}>التسليم:</Text><Text numberOfLines={2} style={s.liveRowValue}>{live.order.address?`${live.order.address.neighborhood}، ${live.order.address.city}`:'عم نحمل عنوان التوصيل…'}</Text></View>
+          <View style={s.liveDivider}/>
+          <DeliverToRow address={live.order.address} />
           <OrderImageGallery orderId={live.order.id} defaultOpen hideWhenEmpty/>
+          </ScrollView>
           <View style={s.liveDivider}/>
           <View style={s.liveStats}><Text style={s.liveStat}>الأجرة: <Text style={s.liveStatValue}>{numberFormatter.format(live.order.delivery_fee_minor)} ل.س</Text></Text></View>
           <Pressable disabled={!can} onPress={() => void accept(live.id)} style={[s.liveAccept,!can&&s.disabled]} accessibilityRole="button"><Text style={s.liveAcceptText}>{pendingAction===`accept-${live.id}`?'لحظة… عم نثبّت القبول':'قبول العرض الآن'}</Text></Pressable>
@@ -2239,6 +2244,21 @@ function OrderTrack({ status }: { status: string }) {
 // The driver of an order doesn't change once assigned: one request per order per session, not per visit.
 const driverContactCache = new Map<string, { display_name: string; phone: string | null }>();
 // Where the driver buys the order: the shop it was ordered from, or the nearest one for an ordinary order.
+// Where the order goes, in full: area first (what a driver decides on), then street, building and landmark.
+function DeliverToRow({ address }: { address: Pick<Address, 'label' | 'street' | 'city' | 'neighborhood' | 'building' | 'landmark'> | null }) {
+  const { colors: c } = useMobileTheme();
+  const detail = address ? [address.street, address.building ? 'بناء ' + address.building : '', address.landmark].filter(Boolean).join(' · ') : '';
+  return <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 11 }}>
+    <View style={{ width: 42, height: 42, borderRadius: 13, backgroundColor: c.raised, borderWidth: 1, borderColor: c.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 20 }}>📍</Text></View>
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>{address?.label ? `التوصيل إلى · ${address.label}` : 'التوصيل إلى'}</Text>
+      {address ? <>
+        <Text selectable style={{ color: c.text, fontSize: 15.5, fontWeight: '900', lineHeight: 25, textAlign: 'right' }}>{address.neighborhood}، {address.city}</Text>
+        {detail ? <Text selectable style={{ color: c.text, fontSize: 13.5, fontWeight: '700', lineHeight: 22, textAlign: 'right' }}>{detail}</Text> : null}
+      </> : <Text style={{ color: c.muted, fontSize: 14.5, fontWeight: '800', lineHeight: 25, textAlign: 'right' }}>عم نحمل عنوان التوصيل…</Text>}
+    </View>
+  </View>;
+}
 function BuyFromRow({ shop, pending = false }: { shop?: string | null; pending?: boolean }) {
   const { colors: c } = useMobileTheme();
   // Not known yet whether this is a shop order: never show «nearest shop» on a guess.
