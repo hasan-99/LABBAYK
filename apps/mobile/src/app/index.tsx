@@ -1,4 +1,4 @@
-import { Children, Component, Fragment, createContext, isValidElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Children, Component, Fragment, createContext, isValidElement, memo, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { confirmDialog, setConfirmTheme } from '@/components/ConfirmDialog';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import type { Metadata } from 'expo-router/server';
@@ -370,6 +370,26 @@ function StaggeredSections({ children, transitionKey, animateSingle = false, ins
   if (sections.length === 1 && !animateSingle) return <>{sections[0]}</>;
   return <>{sections.map((section, index) => <EntranceSection key={`${transitionKey}-${index}`} transitionKey={transitionKey} delay={Math.min(index * 30, 90)}>{section}</EntranceSection>)}</>;
 }
+
+// The bottom bar re-renders on its own: a tap lights the new tab at once, and the page behind it (heavy on
+// older phones) is drawn right after as a transition, instead of the tap waiting for the whole page.
+const CustomerFooter = memo(function CustomerFooter({ tab, previousTab, notificationCount, activeOrders, theme, navigate }: { tab: string; previousTab: string | undefined; notificationCount: number; activeOrders: number; theme: string; navigate: (tab: string) => void }) {
+  const { colors: c, styles: s } = useMobileTheme();
+  const [pending, setPending] = useState<{ from: string; to: string } | null>(null);
+  const target = pending && pending.from === tab ? pending.to : null;
+  return <>
+      <View style={s.footer}>
+        {[{ key: 'home', label: 'الرئيسية', symbol: 'house.fill' }, { key: 'stores', label: 'المتاجر', symbol: 'storefront.fill' }, { key: 'orders', label: 'طلباتي', symbol: 'list.bullet.rectangle' }, { key: 'profile', label: 'حسابي', symbol: 'person.crop.circle.fill' }].map(({ key, label, symbol }) => {
+          const materialSymbol = (key === 'home' ? 'home' : key === 'stores' ? 'storefront' : key === 'orders' ? 'receipt_long' : key === 'notifications' ? 'notifications' : 'person') as AndroidSymbol;
+          const selected = target ? target === key : tab === key || (((tab === 'addresses' || tab === 'profile-edit') && key === 'profile') || (tab === 'offers' && key === (previousTab === 'profile' ? 'profile' : 'home')));
+          return <Pressable key={key} accessibilityRole="button" accessibilityLabel={key === 'notifications' && notificationCount > 0 ? `${label}، ${notificationCount} غير مقروء` : label} accessibilityState={{ selected }} onPress={() => { setPending({ from: tab, to: key }); startTransition(() => navigate(key)); }} style={[s.footerButton, selected && s.footerButtonActive]}>
+            <View style={s.footerIconWrap}><View style={s.footerIcon}><SymbolView name={{ ios: symbol as SFSymbol, android: materialSymbol, web: materialSymbol }} tintColor={selected ? (theme === 'light' ? '#17210F' : c.background) : c.muted} size={21}/></View>{key === 'notifications' && notificationCount > 0 ? <View style={s.navigationNotificationBadge}><Text style={s.navigationNotificationBadgeText}>{notificationCount > 99 ? '99+' : notificationCount}</Text></View> : null}{key === 'orders' && activeOrders > 0 ? <View style={[s.navigationNotificationBadge, { backgroundColor: '#B7FF30', borderColor: theme === 'light' ? '#FFFFFF' : '#0B1411' }]}><Text style={[s.navigationNotificationBadgeText, { color: '#0B1411' }]}>{activeOrders}</Text></View> : null}</View>
+            <Text style={[s.footerItem, selected && s.footerActive]}>{label}</Text>
+          </Pressable>;
+        })}
+      </View>
+  </>;
+});
 
 function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress = null }: { userId: string; onBack: () => void; backLabel: string; onAddressSaved: (address: Address) => void; initialAddress?: SavedAddress | null }) {
   const { colors: c, styles: s } = useMobileTheme();
@@ -5147,16 +5167,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       <StickySlotHost slot={storeBarSlot}/>
       </View></StickySlotProvider>
       {tab === 'stores' && openStoreObj && openStoreObj.itemsReady !== false ? <StoreBasket store={openStoreObj} lines={linesForOpenStore} theme={theme} onContinue={continueStoreOrder} onCancel={() => setStoreCart({ storeId: null, lines: [] })} onChangeLine={(id, delta) => changeStoreLine(openStoreObj, id, delta)} onRemoveLine={(id) => removeStoreLine(openStoreObj, id)} onSetLineNote={(id, note) => setStoreLineNote(openStoreObj, id, note)} /> : null}
-      <View style={s.footer}>
-        {[{ key: 'home', label: 'الرئيسية', symbol: 'house.fill' }, { key: 'stores', label: 'المتاجر', symbol: 'storefront.fill' }, { key: 'orders', label: 'طلباتي', symbol: 'list.bullet.rectangle' }, { key: 'profile', label: 'حسابي', symbol: 'person.crop.circle.fill' }].map(({ key, label, symbol }) => {
-          const materialSymbol = (key === 'home' ? 'home' : key === 'stores' ? 'storefront' : key === 'orders' ? 'receipt_long' : key === 'notifications' ? 'notifications' : 'person') as AndroidSymbol;
-          const selected = tab === key || (((tab === 'addresses' || tab === 'profile-edit') && key === 'profile') || (tab === 'offers' && key === (tabHistory[tabHistory.length - 1] === 'profile' ? 'profile' : 'home')));
-          return <Pressable key={key} accessibilityRole="button" accessibilityLabel={key === 'notifications' && notificationCount > 0 ? `${label}، ${notificationCount} غير مقروء` : label} accessibilityState={{ selected }} onPress={() => navigate(key)} style={[s.footerButton, selected && s.footerButtonActive]}>
-            <View style={s.footerIconWrap}><View style={s.footerIcon}><SymbolView name={{ ios: symbol as SFSymbol, android: materialSymbol, web: materialSymbol }} tintColor={selected ? (theme === 'light' ? '#17210F' : c.background) : c.muted} size={21}/></View>{key === 'notifications' && notificationCount > 0 ? <View style={s.navigationNotificationBadge}><Text style={s.navigationNotificationBadgeText}>{notificationCount > 99 ? '99+' : notificationCount}</Text></View> : null}{key === 'orders' && activeCustomerOrders.length > 0 ? <View style={[s.navigationNotificationBadge, { backgroundColor: '#B7FF30', borderColor: theme === 'light' ? '#FFFFFF' : '#0B1411' }]}><Text style={[s.navigationNotificationBadgeText, { color: '#0B1411' }]}>{activeCustomerOrders.length}</Text></View> : null}</View>
-            <Text style={[s.footerItem, selected && s.footerActive]}>{label}</Text>
-          </Pressable>;
-        })}
-      </View>
+      <CustomerFooter tab={tab} previousTab={tabHistory[tabHistory.length - 1]} notificationCount={notificationCount} activeOrders={activeCustomerOrders.length} theme={theme} navigate={navigate} />
       <StoreCelebration event={celebration} />
     </View>
   </SafeAreaView>;
