@@ -187,6 +187,24 @@ export function buildOrderBlock(store: Store, lines: StoreLine[], now: Date = ne
   for (const offer of gifts) out.push(`• ${offer.emoji} ${offer.reward} (عرض: ${offerTitle(store, offer)})`);
   return { text: out.length ? `${out.join('\n')}\n` : '', count: linesCount(kept), gifts };
 }
+export type OrderTextItem = { qty: string; name: string; detail: string; note: string };
+/** Reads an order request back into its item lines (as buildOrderBlock wrote them) and whatever the customer typed around them. */
+export function parseOrderText(body: string): { items: OrderTextItem[]; extra: string } {
+  const items: OrderTextItem[] = [];
+  const extra: string[] = [];
+  for (const raw of body.split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (!line.startsWith('•')) { extra.push(line); continue; }
+    let text = line.replace(/^•\s*/, '');
+    let note = '';
+    const noteAt = text.indexOf(' — ملاحظة: ');
+    if (noteAt >= 0) { note = text.slice(noteAt + ' — ملاحظة: '.length).trim(); text = text.slice(0, noteAt).trim(); }
+    const match = /^(\d+)\s*×\s*(.+?)(?:\s+—\s+(.+))?$/.exec(text);
+    items.push(match ? { qty: match[1], name: match[2], detail: match[3] ?? '', note } : { qty: '', name: text, detail: '', note });
+  }
+  return { items, extra: extra.join('\n') };
+}
 /** Removes a block written by buildOrderBlock when it is still the start of the text. */
 export const stripOrderBlock = (request: string, block: string) => block && request.startsWith(block) ? request.slice(block.length) : request;
 

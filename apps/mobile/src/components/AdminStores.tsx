@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ComponentType, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { confirmDialog } from '@/components/ConfirmDialog';
 import { Image } from 'expo-image';
 import { shrinkPhoto, type ShrunkPhoto } from '@/lib/image-compress';
@@ -10,6 +10,7 @@ import { sfName } from '@/lib/sf-symbols';
 import { AppText as Text } from '@/components/AppText';
 import { useAppToast } from '@/components/Toast';
 import { supabase } from '@/lib/supabase';
+import { isSchemaError } from '@/lib/postgrest-errors';
 import { OnScrollEnd } from '@/lib/scroll-end';
 import { storeItemImageUrl } from '@/lib/stores-data';
 import { HOUR_OPTIONS, MAX_FIXED_PRICE, STORE_ICONS, STORE_KINDS, STORE_TONES, STORE_TONE_COLORS, amountLabel, formatHour, hoursLabel, isFixedMenuStore, isPaused, isSoldOut, kindLabel, parseWhole, pauseEndLabel, pauseUntil, untilLabel, type StoreIcon, type StoreKind, type StoreTone } from '@/lib/stores';
@@ -29,6 +30,10 @@ type AStore = { id: string; name: string; kind: StoreKind; area: string; open_ho
 type AItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; fixed_price_minor: number | null; image_path?: string | null; sold_out_until?: string | null };
 type AOffer = { id: string; store_id: string; item_id: string; need: number; reward: string; emoji: string; ends_at: string | null; active: boolean };
 type Write = PromiseLike<{ error: { message: string } | null }>;
+// switches being saved right now (a second tap on the same one waits for the first)
+const pendingQuick = new Set<string>();
+// «خلص» has no end date: the item stays off the menu until an administrator switches it back on
+const soldOutForever = () => new Date(Date.now() + 100 * 365 * 86400000).toISOString();
 
 const DURATIONS: { key: string; label: string; days: number | null }[] = [
   { key: 'none', label: 'بدون تاريخ', days: null }, { key: '3', label: '3 أيام', days: 3 }, { key: '7', label: 'أسبوع', days: 7 }, { key: '14', label: 'أسبوعين', days: 14 }, { key: '30', label: 'شهر', days: 30 },
@@ -52,26 +57,26 @@ async function fetchAll() {
   if (!supabase) return null;
   const storeColumns = (columns: string) => supabase!.from('stores').select(columns).order('sort_order').order('created_at');
   const base = 'id,name,kind,area,open_hour,close_hour,tags,icon,tone,logo_path,visible,sort_order';
-  const [s, o] = await Promise.all([
+  const [s, o, ct] = await Promise.all([
     (async () => {
       // the item count comes counted by the server, not as the items themselves
       // The cover column comes with a newer database: without it the cover field is hidden.
       // So does the pause column: without it the pause card is hidden.
-      let result = await storeColumns(`${base},paused_until,cover_path,store_items(count)`);
-      if (result.error) result = await storeColumns(`${base},cover_path,store_items(count)`);
-      if (result.error) result = await storeColumns(`${base},store_items(count)`);
-      if (result.error) result = await storeColumns(base);
-      if (result.error) result = await storeColumns(base.replace('logo_path,', ''));
+      const lists = [`${base},paused_until,cover_path,store_items(count)`, `${base},cover_path,store_items(count)`, `${base},store_items(count)`, base, base.replace('logo_path,', '')];
+      let result = await storeColumns(lists[0]);
+      // Only a missing column moves on to a shorter list. A lost connection is a failure, not an older database
+      // (it used to hide the pause card and the «خلص» switches until the next load).
+      for (let index = 1; index < lists.length && result.error && isSchemaError(result.error); index += 1) result = await storeColumns(lists[index]);
       return result;
     })(),
     supabase.from('store_offers').select('id,store_id,item_id,need,reward,emoji,ends_at,active').order('created_at', { ascending: false }),
+    // Store phone numbers (administrators only); older databases lack the table, then the phone field is hidden.
+    supabase.from('store_contacts').select('store_id,phone'),
   ]);
   if (s.error || o.error) return null;
   const rows = (s.data ?? []) as unknown as (AStore & { store_items?: { count: number }[] })[];
   const itemCounts: Record<string, number | null> = Object.fromEntries(rows.map((row) => [row.id, Array.isArray(row.store_items) ? row.store_items[0]?.count ?? 0 : null]));
   const stores = rows.map(({ store_items: _counted, ...store }) => store as AStore);
-  // Store phone numbers (administrators only); older databases lack the table, then the phone field is hidden.
-  const ct = await supabase.from('store_contacts').select('store_id,phone');
   const contacts: Record<string, string> = ct.error ? {} : Object.fromEntries((ct.data ?? []).map((r) => [r.store_id, r.phone]));
   const coversSupported = rows.some((row) => 'cover_path' in row) || (rows.length === 0 && !s.error);
   const pauseSupported = rows.some((row) => 'paused_until' in row);
@@ -83,7 +88,7 @@ async function fetchStoreItems(storeId: string): Promise<AItem[] | null> {
   const read = (list: string) => supabase!.from('store_items').select(list).eq('store_id', storeId).order('sort_order').order('created_at');
   // The photo and «خلص» columns come with a newer database: without them those two controls are hidden.
   let result = await read(`${columns},image_path,sold_out_until`);
-  if (result.error) result = await read(columns);
+  if (result.error && isSchemaError(result.error)) result = await read(columns);
   return result.error ? null : (result.data as unknown as AItem[]);
 }
 /** Only the three numbers of the «المزيد» card: no items. */
@@ -157,14 +162,28 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
   useEffect(() => { if (openStoreId) void Promise.resolve().then(() => loadItems(openStoreId)); }, [loadItems, openStoreId]);
   const refresh = async () => { setRefreshing(true); await load(); setRefreshing(false); };
 
+  // A sheet covers the page, and the toast with it: a failed save is also written inside the open sheet.
+  const [sheetError, setSheetError] = useState<{ key: string; text: string }>({ key: '', text: '' });
+  const sheetKey = sheet ? `${sheet.kind}-${sheet.id ?? 'new'}` : infoPart ? `info-${infoPart}` : '';
   const run = async (action: () => Write, ok: string, after?: () => void) => {
-    if (busy) return false; setBusy(true);
+    if (busy) return false; setBusy(true); setSheetError({ key: '', text: '' });
     try {
-      const { error } = await action();
-      if (error) { toast('ما انحفظ. تأكد من الاتصال وصلاحية المدير.'); return false; }
+      const { error } = await Promise.resolve(action()).then((result) => result, () => ({ error: { message: 'network' } }));
+      if (error) { const text = 'ما انحفظ. تأكد من الاتصال وصلاحية المدير.'; toast(text); setSheetError({ key: sheetKey, text }); return false; }
       toast(ok); onChanged?.(); await load(); after?.(); return true;
     } finally { setBusy(false); }
   };
+  // A switch flips at once and goes back if saving fails. Nothing else on the page waits for it, and nothing is reloaded.
+  const quick = async (key: string, apply: () => void, undo: () => void, action: () => Write, ok: string) => {
+    if (pendingQuick.has(key)) return;
+    pendingQuick.add(key); apply();
+    const { error } = await Promise.resolve(action()).then((result) => result, () => ({ error: { message: 'network' } }));
+    pendingQuick.delete(key);
+    if (error) { undo(); toast('ما انحفظ. تأكد من الاتصال وصلاحية المدير.'); return; }
+    toast(ok); onChanged?.();
+  };
+  const patchStore = (id: string, patch: Partial<AStore>) => setData((current) => current && { ...current, stores: current.stores.map((row) => row.id === id ? { ...row, ...patch } : row) });
+  const patchItem = (storeId: string, id: string, patch: Partial<AItem>) => setItemsByStore((current) => current[storeId] ? { ...current, [storeId]: current[storeId].map((row) => row.id === id ? { ...row, ...patch } : row) } : current);
   const del = async (title: string, message: string, action: () => Write, ok: string, after?: () => void) => { if (await ask(title, message, 'حذف')) await run(action, ok, after); };
 
   const backBtn = (onPress: () => void) => <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel="رجوع" style={{ width: 44, height: 44, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}><Sym name="arrow_forward" color={p.text} /></Pressable>;
@@ -222,11 +241,19 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
     for (const item of myItems.slice(0, shownCount)) { const g = groups.find((x) => x.category === item.category); if (g) g.rows.push(item); else groups.push({ category: item.category, rows: [item] }); }
     const hiddenItems = Math.max(0, myItems.length - shownCount);
     const showMoreItems = () => { if (store) setItemsShown({ id: store.id, count: shownCount + ITEMS_STEP }); };
-    const setVisible = (v: boolean) => { if (store) void run(() => supabase!.from('stores').update({ visible: v }).eq('id', store.id), v ? 'صار المحل ظاهر للزبائن.' : 'انخفى المحل عن الزبائن.'); };
-    const setPaused = (until: string | null) => { if (store) void run(() => supabase!.from('stores').update({ paused_until: until }).eq('id', store.id), until ? 'وقّفنا استقبال الطلبات. الزباين بيشوفوا المحل معلّق.' : 'رجع المحل يستقبل طلبات.'); };
+    const setVisible = (v: boolean) => { if (store) void quick(`visible-${store.id}`, () => patchStore(store.id, { visible: v }), () => patchStore(store.id, { visible: store.visible }), () => supabase!.from('stores').update({ visible: v }).eq('id', store.id), v ? 'صار المحل ظاهر للزبائن.' : 'انخفى المحل عن الزبائن.'); };
+    const setPaused = (until: string | null) => { if (store) void quick(`paused-${store.id}`, () => patchStore(store.id, { paused_until: until }), () => patchStore(store.id, { paused_until: store.paused_until ?? null }), () => supabase!.from('stores').update({ paused_until: until }).eq('id', store.id), until ? 'وقّفنا استقبال الطلبات. الزباين بيشوفوا المحل معلّق.' : 'رجع المحل يستقبل طلبات.'); };
+    // Open orders would lose their shop (name, number) if it were deleted: hide it now, delete it when they are done.
+    const deleteStore = async () => {
+      if (!store || busy) return;
+      const { count, error } = await supabase!.from('orders').select('id', { count: 'exact', head: true }).eq('store_id', store.id).not('status', 'in', '(cancelled,delivered,settled)');
+      if (error) { toast('ما قدرنا نتأكد من طلبات المحل. تأكد من الاتصال وجرّب مرة ثانية.'); return; }
+      if (count) { await confirmDialog('في طلبات مفتوحة من هالمحل', `${store.name} عليه ${count === 1 ? 'طلب واحد لسا ما خلص' : count === 2 ? 'طلبين لسا ما خلصوا' : `${count} طلبات لسا ما خلصت`}. أخفيه عن الزباين هلق، واحذفه بعد ما تخلص الطلبات.`, 'تمام'); return; }
+      await del(`حذف ${store.name}؟`, 'رح تنحذف كل أصنافه وعروضه، وما فينا نرجّعهن.', () => supabase!.from('stores').delete().eq('id', store.id), 'انحذف المحل.', toList);
+    };
     const confirmPause = async (kind: 'hour' | 'tomorrow') => { if (await confirmDialog('توقيف استقبال الطلبات؟', kind === 'hour' ? 'المحل رح يظهر معلّق عند الزباين لمدة ساعة.' : 'المحل رح يظهر معلّق عند الزباين لبكرا الصبح.', 'توقيف')) setPaused(pauseUntil(kind)); };
     // «خلص»: the item leaves the customers' menu until it is switched back on.
-    const setItemAvailable = (item: AItem, available: boolean) => void run(() => supabase!.from('store_items').update({ sold_out_until: available ? null : new Date(Date.now() + 100 * 365 * 86400000).toISOString() }).eq('id', item.id), available ? `رجع ${item.name} متوفر.` : `${item.name} خلص: انشال من قائمة الزباين لحتى ترجّعه.`);
+    const setItemAvailable = (item: AItem, available: boolean) => { const until = available ? null : soldOutForever(); void quick(`item-${item.id}`, () => patchItem(item.store_id, item.id, { sold_out_until: until }), () => patchItem(item.store_id, item.id, { sold_out_until: item.sold_out_until ?? null }), () => supabase!.from('store_items').update({ sold_out_until: until }).eq('id', item.id), available ? `رجع ${item.name} متوفر.` : `${item.name} خلص: انشال من قائمة الزباين لحتى ترجّعه.`); };
     const saveItem = (initial: AItem | null, v: ItemValues, photo: ItemPhotoChange) => void run(async () => {
       if (!store) return { error: { message: 'no store' } };
       // undefined = the photo is unchanged (also on a database without the photo column)
@@ -294,7 +321,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
       {store && tab === 'info' ? <>
         <View style={[box, { ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12 }]}>
           <View style={{ flex: 1, gap: 2 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>ظاهر للزبائن</Text><Text style={{ color: p.muted, fontSize: 12.5, textAlign: 'right' }}>{store.visible ? 'الزباين بيشوفوا المحل وبيطلبوا منه' : 'المحل مخفي عن الزباين'}</Text></View>
-          <Switch value={store.visible} disabled={busy} onValueChange={setVisible} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={`إظهار ${store.name} للزبائن`} />
+          <Switch value={store.visible} onValueChange={setVisible} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={`إظهار ${store.name} للزبائن`} />
         </View>
         {pauseSupported ? (() => { const paused = isPaused({ pausedUntil: store.paused_until ?? null }); return <View style={{ ...rtl, gap: 10, padding: 14, borderRadius: 19, borderWidth: 1, borderColor: paused ? p.goldFg : p.border, backgroundColor: paused ? p.goldBg : p.surface }}>
           <Text style={{ color: paused ? p.goldFg : p.text, fontSize: 14.5, fontWeight: '900', textAlign: 'right' }}>{paused ? `⏸️ استقبال الطلبات موقّف ${pauseEndLabel(store.paused_until ?? null)}` : '🟢 المحل عم يستقبل طلبات'}</Text>
@@ -308,7 +335,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
           {infoRow('hours', contactsSupported ? 'الدوام ورقم المحل' : 'الدوام', `${hoursLabel({ openHour: store.open_hour, closeHour: store.close_hour })}${contacts[store.id] ? ` · ${contacts[store.id]}` : ''}`, false)}
           {infoRow('look', coversSupported ? 'الغلاف والشعار والأيقونة' : 'الشعار والأيقونة وكلمات البحث', store.tags.length ? `${store.tags.length} كلمات` : 'بدون كلمات بحث', false)}
         </View>
-        <Pressable onPress={() => void del(`حذف ${store.name}؟`, 'رح تنحذف كل أصنافه وعروضه، وما فينا نرجّعهن.', () => supabase!.from('stores').delete().eq('id', store.id), 'انحذف المحل.', toList)} accessibilityRole="button" accessibilityLabel="حذف المحل" style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg, marginTop: 8 }}><Sym name="delete" size={19} color={p.danger} /><Text style={{ color: p.danger, fontSize: 15, fontWeight: '900' }}>حذف المحل</Text></Pressable>
+        <Pressable onPress={() => void deleteStore()} accessibilityRole="button" accessibilityLabel="حذف المحل" style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg, marginTop: 8 }}><Sym name="delete" size={19} color={p.danger} /><Text style={{ color: p.danger, fontSize: 15, fontWeight: '900' }}>حذف المحل</Text></Pressable>
         {infoPart ? <Sheet_ p={p} title={infoPart === 'basic' ? 'الاسم والنوع والمنطقة' : infoPart === 'hours' ? (contactsSupported ? 'الدوام ورقم المحل' : 'الدوام') : coversSupported ? 'الغلاف والشعار والأيقونة' : 'الشعار والأيقونة وكلمات البحث'} onClose={() => setInfoPart(null)}>
           <StoreForm key={`${store.id}-${infoPart}`} p={p} part={infoPart} busy={busy} initial={store} phoneInitial={contacts[store.id] ?? ''} phoneSupported={contactsSupported} coversSupported={coversSupported} onSave={(v, logo, phone, cover) => saveStore(v, logo, phone, cover, () => setInfoPart(null))} />
         </Sheet_> : null}
@@ -327,7 +354,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
             {item.image_path ? <Image source={{ uri: storeItemImageUrl(item.image_path) }} cachePolicy="memory-disk" contentFit="cover" style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: p.raised }} accessibilityLabel={`صورة ${item.name}`} /> : tile(item.emoji)}
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}><Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{item.name}</Text><Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{item.unit}{item.fixed_price_minor ? ` · ${amountLabel(item.fixed_price_minor)}` : ''}{item.description ? ` · ${item.description}` : ''}</Text>{out || myOffers.some((o) => o.item_id === item.id) ? <View style={{ flexDirection: 'row', gap: 6 }}>{out ? chip('خلص · مخفي عن الزباين', 'mute') : null}{myOffers.some((o) => o.item_id === item.id) ? chip('🎁 عليه عرض', 'gold') : null}</View> : null}</View>
           </Pressable>
-            {'sold_out_until' in item ? <Switch value={!out} disabled={busy} onValueChange={(next) => setItemAvailable(item, next)} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={`${item.name}: ${out ? 'خلص' : 'متوفر'}`} /> : <Sym name="chevron_left" size={18} color={p.muted} />}
+            {'sold_out_until' in item ? <Switch value={!out} onValueChange={(next) => setItemAvailable(item, next)} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={`${item.name}: ${out ? 'خلص' : 'متوفر'}`} /> : <Sym name="chevron_left" size={18} color={p.muted} />}
           </View>; })}</View>
         </View>)}
         {hiddenItems > 0 ? <Pressable onPress={showMoreItems} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 13.5, fontWeight: '800' }}>عرض باقي الأصناف ({hiddenItems})</Text></Pressable> : null}
@@ -358,7 +385,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
         onSave={(v) => void run(() => sheet.id ? supabase!.from('store_offers').update(v).eq('id', sheet.id) : supabase!.from('store_offers').insert({ ...v, store_id: store.id, active: true }), 'انحفظ العرض.', () => setSheet(null))} /> : null}
     </Shell>;
   }
-  return <>{content}</>;
+  return <SheetError.Provider value={sheetError.key && sheetError.key === sheetKey ? sheetError.text : ''}>{content}</SheetError.Provider>;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -371,14 +398,16 @@ function Chips<T extends string | number>({ p, label, options, value, onChange, 
   const list = options.map((o) => { const on = o.key === value; return <Pressable key={String(o.key)} onPress={() => onChange(o.key)} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ paddingHorizontal: 15, minHeight: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? p.accent : p.bg, borderWidth: 1, borderColor: on ? p.accent : p.border }}><Text style={{ color: on ? p.onAccent : p.text, fontSize: 13.5, fontWeight: '800' }}>{o.label}</Text></Pressable>; });
   return <View style={{ gap: 7 }}><Label p={p}>{label}</Label>{scroll ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, flexDirection: 'row' }}>{list}</ScrollView> : <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{list}</View>}</View>;
 }
+const SheetError = createContext('');
 function Sheet_({ p, title, onClose, children }: { p: Palette; title: string; onClose: () => void; children: ReactNode }) {
   const insets = useSafeAreaInsets();
+  const error = useContext(SheetError);
   return <Modal transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={onClose}>
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined} style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: p.scrim }}>
       <Pressable onPress={onClose} accessibilityLabel="إغلاق" style={{ flex: 1 }} />
       <View style={{ ...rtl, maxHeight: '90%', backgroundColor: p.sheet, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: p.border, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 22 + insets.bottom }}>
         <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: p.border, marginBottom: 12 }} />
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14, paddingBottom: 8 }}><Text style={{ color: p.text, fontSize: 19, fontWeight: '900', textAlign: 'right' }}>{title}</Text>{children}</ScrollView>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14, paddingBottom: 8 }}><Text style={{ color: p.text, fontSize: 19, fontWeight: '900', textAlign: 'right' }}>{title}</Text>{error ? <View accessibilityLiveRegion="polite" style={{ padding: 11, borderRadius: 14, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg }}><Text style={{ color: p.danger, fontSize: 13.5, fontWeight: '800', lineHeight: 21, textAlign: 'right' }}>{error}</Text></View> : null}{children}</ScrollView>
       </View>
     </KeyboardAvoidingView>
   </Modal>;
@@ -517,15 +546,16 @@ function ItemSheet({ p, busy, fixedPriceRequired, photoSupported, initial, categ
   const [photoDraft, setPhotoDraft] = useState<ShrunkPhoto | null>(null);
   const [photoRemoved, setPhotoRemoved] = useState(false);
   const [pickingPhoto, setPickingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState('');
   const pickPhoto = async () => {
     setPickingPhoto(true);
     try {
       const picked = await launchPhotoPicker({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.75, exif: false });
       if (!picked || picked.canceled || !picked.assets[0]) return;
       const shrunk = await shrinkPhoto(picked.assets[0], 720, 0.58);
-      if (!shrunk) { toast('ما قدرنا نضغط الصورة. جرّب صورة ثانية.'); return; }
-      setPhotoDraft(shrunk); setPhotoRemoved(false);
-    } catch { toast('ما قدرنا نفتح الصور. حاول مرة ثانية.'); }
+      if (!shrunk) { toast('ما قدرنا نضغط الصورة. جرّب صورة ثانية.'); setPhotoError('ما قدرنا نضغط الصورة. جرّب صورة ثانية.'); return; }
+      setPhotoDraft(shrunk); setPhotoRemoved(false); setPhotoError('');
+    } catch { toast('ما قدرنا نفتح الصور. حاول مرة ثانية.'); setPhotoError('ما قدرنا نفتح الصور. حاول مرة ثانية.'); }
     finally { setPickingPhoto(false); }
   };
   const shownPhoto = photoDraft ? photoDraft.uri : initial?.image_path && !photoRemoved ? storeItemImageUrl(initial.image_path) : null;
@@ -556,6 +586,7 @@ function ItemSheet({ p, busy, fixedPriceRequired, photoSupported, initial, categ
           {shownPhoto ? <Pressable disabled={busy || pickingPhoto} onPress={() => { setPhotoDraft(null); setPhotoRemoved(!!initial?.image_path); }} accessibilityRole="button" style={{ minHeight: 32, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.danger, fontSize: 12, fontWeight: '800' }}>إزالة الصورة</Text></Pressable> : <Text style={{ color: p.muted, fontSize: 11, lineHeight: 16, textAlign: 'right' }}>بنصغّر الصورة قبل رفعها. بلا صورة بيظهر الإيموجي.</Text>}
         </View>
       </View>
+      {photoError ? <Text style={{ color: p.danger, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>{photoError}</Text> : null}
     </View> : null}
     <View style={{ gap: 8 }}><Label p={p}>القسم</Label>
       <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 38, paddingHorizontal: 10, borderRadius: 12, backgroundColor: p.raised }}><Text style={{ color: p.muted, fontSize: 12 }}>القسم المختار</Text><Text numberOfLines={1} style={{ color: p.accent, fontSize: 13, fontWeight: '900', flex: 1, textAlign: 'right' }}>{category || '—'}</Text></View>

@@ -1231,6 +1231,10 @@ export type Database = {
       store_mark_order_ready: { Args: { p_order_id: string }; Returns: undefined }
       store_add_order_item: { Args: { p_order_id: string; p_text: string; p_price_minor: number }; Returns: undefined }
       store_mark_order_picked: { Args: { p_order_id: string }; Returns: undefined }
+      driver_order_shops: {
+        Args: never
+        Returns: { order_id: string; store_id: string; name: string; area: string; phone: string | null }[]
+      }
       driver_store_phones: { Args: never; Returns: { order_id: string; phone: string }[] }
       store_set_paused: { Args: { p_store_id: string; p_until: string | null }; Returns: undefined }
       store_set_owner_phone: { Args: { p_store_id: string; p_phone: string | null }; Returns: undefined }

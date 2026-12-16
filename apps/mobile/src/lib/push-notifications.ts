@@ -59,7 +59,7 @@ export async function ensureAndroidAlertChannels(): Promise<void> {
     };
     await create('order_alerts', { name: 'تنبيهات الطلبات', description: 'تحديثات الطلبات والتنبيهات المهمة', importance: Notifications.AndroidImportance.MAX, vibrationPattern: [0, 400, 200, 400, 200, 400], lightColor: '#B7FF30', lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC, enableVibrate: true, showBadge: true },
       { name: 'تنبيهات الطلبات', importance: Notifications.AndroidImportance.MAX });
-    await create('urgent_ring', { name: 'تنبيهات عاجلة (رنين)', description: 'طلب جديد لمحلك، أو شي لازم تردّ عليه فوراً', importance: Notifications.AndroidImportance.MAX, sound: 'order_ring.wav', vibrationPattern: [0, 800, 400, 800, 400, 800, 400, 800], lightColor: '#B7FF30', lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC, enableVibrate: true, bypassDnd: true, audioAttributes: { usage: Notifications.AndroidAudioUsage.ALARM, contentType: Notifications.AndroidAudioContentType.SONIFICATION } },
+    await create('urgent_ring', { name: 'تنبيهات عاجلة (رنين)', description: 'طلب أو عرض جديد، أو شي لازم تردّ عليه فوراً', importance: Notifications.AndroidImportance.MAX, sound: 'order_ring.wav', vibrationPattern: [0, 800, 400, 800, 400, 800, 400, 800], lightColor: '#B7FF30', lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC, enableVibrate: true, bypassDnd: true, audioAttributes: { usage: Notifications.AndroidAudioUsage.ALARM, contentType: Notifications.AndroidAudioContentType.SONIFICATION } },
       { name: 'تنبيهات عاجلة (رنين)', importance: Notifications.AndroidImportance.MAX, sound: 'order_ring.wav' });
   } catch { /* notifications are optional */ }
 }

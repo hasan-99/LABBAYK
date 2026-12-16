@@ -9,7 +9,7 @@ type ToastContextValue = { showToast: (message: string, tone?: ToastTone) => voi
 const ToastContext = createContext<ToastContextValue | null>(null);
 function toneFor(message: string): ToastTone {
   if (/ما قدرنا|ما انحفظ|ما تمت|ما انضاف|ما انرسل|تعذر|خطأ|غير صحيح|غير صحيحة|انتهى العرض|ما فينا|غير متاح|ناقص/.test(message)) return 'error';
-  if (/اختار|اكتب|أدخل|تحقق|لازم|انتظر|بانتظار|غير مؤكدة|تحتاج اتصال|يحتاج اتصال|منطقة.*فعالة/.test(message)) return 'warning';
+  if (/اختار|اكتب|أدخل|تحقق|لازم|انتظر|بانتظار|غير مؤكدة|تحتاج اتصال|يحتاج اتصال|منطقة.*فعالة|وقّف استقبال|مسكّر|مو متاح|خلص من|ما بيصير/.test(message)) return 'warning';
   if (/تم |تمت |تأكد|انحفظ|انحذ|انرسل|وصلنا|وصل البلاغ|انضاف|انضافت|وافقت|رفضت|اعتذرت|بدأ التوصيل|الرابط جاهز/.test(message)) return 'success';
   return 'info';
 }

@@ -162,4 +162,14 @@ assert.equal(m.agoLabel(at(8, 0).toISOString(), at(8, 30)), 'قبل 30 دقيق�
 assert.equal(m.parseAmount('45000'), 45000); assert.equal(m.parseAmount('٤٥٬٠٠٠'), 45000, 'Arabic-Indic digits and separators'); assert.equal(m.parseAmount('45,000 ل.س'), 45000);
 assert.equal(m.parseAmount(''), null); assert.equal(m.parseAmount('abc'), null); assert.equal(m.parseAmount('999999999999'), null, 'over the limit');
 
+{
+  const parsed = m.parseOrderText('• 2 × عصير برتقال — 8,000 ل.س للوحدة (الإجمالي 16,000 ل.س) — ملاحظة: بلا سكر\n• طلب خاص: كاسة تلج\n• 1 × تفاح — بالوزن 500 غ\n\nدقّوا الباب');
+  assert.equal(parsed.items.length, 3);
+  assert.deepEqual(parsed.items[0], { qty: '2', name: 'عصير برتقال', detail: '8,000 ل.س للوحدة (الإجمالي 16,000 ل.س)', note: 'بلا سكر' });
+  assert.deepEqual(parsed.items[1], { qty: '', name: 'طلب خاص: كاسة تلج', detail: '', note: '' });
+  assert.equal(parsed.items[2].detail, 'بالوزن 500 غ');
+  assert.equal(parsed.extra, 'دقّوا الباب', 'what the customer typed after the items');
+  assert.deepEqual(m.parseOrderText('ربطة خبز وكيلو بندورة'), { items: [], extra: 'ربطة خبز وكيلو بندورة' }, 'an ordinary order has no item lines');
+}
+
 console.log('stores: all checks passed');

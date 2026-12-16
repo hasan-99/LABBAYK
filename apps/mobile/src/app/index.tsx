@@ -46,7 +46,7 @@ import { StoreBasket, StoreCelebration, StoreCirclesRow, StoreLogoBadge, StoresF
 import { useStores } from '@/lib/stores-data';
 import { AdminStoresPage } from '@/components/AdminStores';
 import { onRoleRefresh } from '@/lib/role-refresh';
-import { addCustomLine, addLine, buildOrderBlock, changeLineQty, earnedOffers, qtyByItem, setLineNote, stripOrderBlock, type Store, type StoreLine, type StoreMode } from '@/lib/stores';
+import { addCustomLine, addLine, buildOrderBlock, changeLineQty, earnedOffers, isSoldOut, parseOrderText, qtyByItem, setLineNote, stripOrderBlock, type Store, type StoreLine, type StoreMode } from '@/lib/stores';
 import { AppExtrasSection } from '@/components/AppExtrasSection';
 import { DriverJoinCard } from '@/components/DriverJoin';
 import { WelcomeOfferModal, WelcomeOfferStrip, isFreeDelivery, markWelcomeOfferSeen, ordersLabel, wasWelcomeOfferSeen, type WelcomeOffer } from '@/components/WelcomeOffer';
@@ -969,7 +969,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   const [purchaseDrafts, setPurchaseDrafts] = useState<Record<string,string>>({});
   // Orders placed with a partner store: the store's own invoice total (entered by its owner) is what the driver pays.
   const [storeFacts, setStoreFacts] = useState<Record<string, { storeId: string | null; storeName: string | null; storeArea?: string | null; phone?: string | null }>>({});
-  const [storeFactsLoaded, setStoreFactsLoaded] = useState(false);
+  const [shopsKnown, setShopsKnown] = useState<ReadonlySet<string>>(() => new Set());
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [, setMessage] = useToastMessage();
@@ -1000,56 +1000,72 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     }
     // One wave: profile, wallet, offers and assigned orders, with each order's address embedded in the
     // same request. This used to take four sequential round trips before a new offer could be accepted.
-    const [driver, wallet, offerRows, assigned] = await Promise.all([
+    const [driver, wallet, offerRows, assigned, shopRows] = await Promise.all([
       supabase.from('driver_profiles').select('is_online').eq('user_id', userId).single(),
       supabase.rpc('get_driver_wallet_balances'),
       supabase.from('order_offers').select('id,order_id,expires_at,order:orders(id,is_urgent,status,request_text,delivery_fee_minor,address_id,address:addresses(id,label,street,city,neighborhood,building,landmark))').eq('driver_id', userId).eq('status', 'pending').gt('expires_at', new Date().toISOString()).order('expires_at'),
       supabase.from('orders').select('id,is_urgent,status,accepted_at,request_text,delivery_fee_minor,purchase_amount_minor,purchase_approved_at,created_at,address_id,loyalty_discount_minor,address:addresses(id,label,street,city,neighborhood,contact_phone,building,landmark)').eq('driver_id', userId).neq('status', 'delivered').neq('status', 'settled').neq('status', 'cancelled').order('created_at', { ascending: false }),
+      // The shop of every order and waiting offer, in the same wave (it also knows shops hidden meanwhile).
+      // A failure, or a database from before this function, falls back to the older reads below.
+      Promise.resolve(supabase.rpc('driver_order_shops')).then((result) => result, () => ({ data: null, error: true as const })),
     ]);
     const { data: walletRows, error: walletError } = wallet;
     if (!walletError) { setWalletBalance(walletRows?.find((row) => row.driver_id === userId)?.balance_minor ?? 0); setWalletUnavailable(false); }
     else { setWalletBalance(null); setWalletUnavailable(true); }
     if (driver.data) setProfile(driver.data);
+    const shopByOrder = shopRows.error ? null : new Map((shopRows.data ?? []).map((row) => [row.order_id, row]));
+    const known = new Set<string>();
+    let shopsFailed = false;
     let currentOrders: DriverActiveOrder[] | null = null;
     if (!assigned.error) {
       currentOrders = (assigned.data ?? []).map((order) => ({ ...order, address: order.address ?? null }));
       setActiveOrders(currentOrders);
       setActiveOrdersCount(currentOrders.length);
-      setStoreFactsLoaded(false);
-      if (currentOrders.length) {
+      if (shopByOrder) {
+        setStoreFacts(Object.fromEntries(currentOrders.flatMap((order) => { const row = shopByOrder.get(order.id); return row ? [[order.id, { storeId: row.store_id, storeName: row.name, storeArea: row.area, phone: row.phone }]] : []; })));
+        for (const order of currentOrders) known.add(order.id);
+      } else if (currentOrders.length) {
         // Which shop each order is bought from, and that shop's number (the number needs a newer database: without it there is just no call button).
         const [{ data: facts, error: factsError }, phoneResult] = await Promise.all([
           supabase.from('orders').select('id,store_id').in('id', currentOrders.map((order) => order.id)),
           Promise.resolve(supabase.rpc('driver_store_phones')).then((result) => result, () => ({ data: null, error: true as const })),
         ]);
         const storePhones: Record<string, string> = Object.fromEntries((phoneResult.error ? [] : phoneResult.data ?? []).map((row) => [row.order_id, row.phone]));
-        if (factsError || !facts) setStoreFacts({});
+        if (factsError || !facts) shopsFailed = true; // what was known stays on screen; an order not known yet shows as «being checked»
         else {
           const storeIds = [...new Set(facts.flatMap((row) => row.store_id ? [row.store_id] : []))];
           const { data: stores } = storeIds.length ? await supabase.from('stores').select('id,name,area').in('id', storeIds) : { data: [] };
           const storeNames = Object.fromEntries((stores ?? []).map((row) => [row.id, row.name]));
           const storeAreas = Object.fromEntries((stores ?? []).map((row) => [row.id, row.area]));
           setStoreFacts(Object.fromEntries(facts.map((row) => [row.id, { storeId: row.store_id, storeName: row.store_id ? storeNames[row.store_id] ?? 'المحل' : null, storeArea: row.store_id ? storeAreas[row.store_id] ?? null : null, phone: row.store_id ? storePhones[row.id] ?? null : null }])));
-          setStoreFactsLoaded(true);
+          for (const order of currentOrders) known.add(order.id);
         }
-      } else { setStoreFacts({}); setStoreFactsLoaded(true); }
+      } else setStoreFacts({});
       void saveDriverOrdersSnapshot(userId, currentOrders).then((snapshot) => setOrdersSyncedAt(snapshot.syncedAt)).catch(() => {});
     }
     if (!offerRows.error) {
       const cards: DriverOfferCard[] = (offerRows.data ?? []).flatMap((offer) => offer.order ? [{ id: offer.id, expires_at: offer.expires_at, order: { ...offer.order, address: offer.order.address ?? null } }] : []);
       setOffers(cards);
       setOffersCount(cards.length);
-      // Which shop each offered order is from (a failure just leaves the shop line off).
       const offerOrderIds = cards.map((card) => card.order.id);
-      if (offerOrderIds.length) {
-        const { data: shopRows, error: shopError } = await supabase.from('orders').select('id,store_id').in('id', offerOrderIds).not('store_id', 'is', null);
-        const shopIds = [...new Set((shopRows ?? []).flatMap((row) => row.store_id ? [row.store_id] : []))];
-        const { data: shops } = !shopError && shopIds.length ? await supabase.from('stores').select('id,name,area').in('id', shopIds) : { data: [] };
-        const names = Object.fromEntries((shops ?? []).map((row) => [row.id, row.area ? `${row.name} · ${row.area}` : row.name]));
-        setOfferShops(shopError ? {} : Object.fromEntries((shopRows ?? []).map((row) => [row.id, names[row.store_id as string] ?? 'المحل'])));
+      if (shopByOrder) {
+        setOfferShops(Object.fromEntries(cards.flatMap((card) => { const row = shopByOrder.get(card.order.id); return row ? [[card.order.id, row.area ? `${row.name} · ${row.area}` : row.name]] : []; })));
+        for (const id of offerOrderIds) known.add(id);
+      } else if (offerOrderIds.length) {
+        const { data: shopRowsOld, error: shopError } = await supabase.from('orders').select('id,store_id').in('id', offerOrderIds).not('store_id', 'is', null);
+        if (shopError) shopsFailed = true;
+        else {
+          const shopIds = [...new Set((shopRowsOld ?? []).flatMap((row) => row.store_id ? [row.store_id] : []))];
+          const { data: shops } = shopIds.length ? await supabase.from('stores').select('id,name,area').in('id', shopIds) : { data: [] };
+          const names = Object.fromEntries((shops ?? []).map((row) => [row.id, row.area ? `${row.name} · ${row.area}` : row.name]));
+          setOfferShops(Object.fromEntries((shopRowsOld ?? []).map((row) => [row.id, names[row.store_id as string] ?? 'المحل'])));
+          for (const id of offerOrderIds) known.add(id);
+        }
       } else setOfferShops({});
     }
-    const syncFailed = !!driver.error || !!offerRows.error || !!assigned.error;
+    // An order is drawn as «from the nearest shop» only once we know it is not a shop order.
+    setShopsKnown((current) => shopsFailed ? new Set([...current, ...known]) : known);
+    const syncFailed = !!driver.error || !!offerRows.error || !!assigned.error || shopsFailed;
     setOperationsAreStale(syncFailed);
     if (!syncFailed) { setMessage(''); driverLastSync.set(userId, Date.now()); }
     } catch {
@@ -1230,18 +1246,22 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   };
   const confirmPurchase = async (orderId: string) => {
     if (!supabase || !online || operationsAreStale) { setMessage('هالإجراء يحتاج اتصالاً بالخادم. تأكد من الإنترنت وحدّث الصفحة.'); return; }
-    if (!storeFactsLoaded || !Object.prototype.hasOwnProperty.call(storeFacts, orderId)) { setMessage('عم نتحقق من بيانات المحل. حدّث القائمة بعد لحظة.'); return; }
+    if (!shopsKnown.has(orderId)) { setMessage('عم نتحقق من مكان الشراء. حدّث القائمة بعد لحظة.'); return; }
     const existing = activeOrders.find((order) => order.id === orderId)?.purchase_amount_minor ?? null;
-    const draft = (purchaseDrafts[orderId] ?? '').trim();
+    const typed = purchaseDrafts[orderId];
     const fact = storeFacts[orderId]?.storeId ? storeFacts[orderId] : undefined;
-    const amount = draft ? Number(draft) : existing;
-    if (amount === null || !Number.isSafeInteger(amount) || amount < 0) { setMessage('أدخل قيمة المشتريات بالليرة السورية كرقم صحيح.'); return; }
+    // What the field shows is what gets saved: untouched means the amount already recorded, emptied means nothing.
+    const amount = typed === undefined ? existing : typed.trim() ? Number(typed) : null;
+    if (amount === null || !Number.isSafeInteger(amount) || amount < 0) { setMessage(fact ? `اكتب المبلغ اللي دفعته عند ${fact.storeName ?? 'المحل'} بالليرة السورية.` : 'أدخل قيمة المشتريات بالليرة السورية كرقم صحيح.'); return; }
+    if (fact && amount === 0) { setMessage(`المبلغ ما بيصير صفر. اكتب اللي دفعته عند ${fact.storeName ?? 'المحل'}.`); return; }
+    if (amount > 100000000) { setMessage('المبلغ أكبر من المسموح. تأكد من الرقم.'); return; }
     setBusy(true); setMessage('');
     if (amount !== existing) {
       const { error: recordError } = await supabase.rpc('record_order_purchase', { p_order_id: orderId, p_purchase_amount_minor: amount });
       if (recordError) {
         setBusy(false);
         setMessage('ما قدرنا نسجل المشتريات. تأكد من حالة الطلب.');
+        void refreshNow();
         return;
       }
     }
@@ -1394,6 +1414,12 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     const locked = busy || !online || operationsAreStale;
     const bigButton = { minHeight: 56, borderRadius: 18, backgroundColor: '#B7FF30', alignItems: 'center' as const, justifyContent: 'center' as const, opacity: locked ? 0.55 : 1 };
     const bigText = { color: '#0B1411', fontSize: 16.5, fontWeight: '900' as const };
+    // Filled green is always the next step; the two call buttons (shop, customer) share one outlined look.
+    const callButton = { minHeight: 46, borderRadius: 14, borderWidth: 1.5, borderColor: '#B7FF30', backgroundColor: 'rgba(183,255,48,0.08)', flexDirection: 'row-reverse' as const, alignItems: 'center' as const, justifyContent: 'center' as const, gap: 9 };
+    const callText = { color: '#B7FF30', fontSize: 14.5, fontWeight: '900' as const };
+    const shop = storeFacts[order.id]?.storeId ? storeFacts[order.id] : undefined;
+    const shopLabel = shop ? `${shop.storeName ?? 'المحل'}${shop.storeArea ? ' · ' + shop.storeArea : ''}` : null;
+    const shopPending = !shop && !shopsKnown.has(order.id);
     const addr = order.address;
     if (order.status === 'disputed') return <View key={order.id} style={{ backgroundColor: c.surface, borderColor: '#C98A2B', borderWidth: 1, borderRadius: 22, padding: 13, gap: 11, marginTop: 10, marginBottom: 6 }}>
       <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -1411,9 +1437,12 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
         {support?.phone ? <Text selectable style={{ color: c.text, fontSize: 15, fontWeight: '900', textAlign: 'center' }}>{ltrPhone(prettyPhone(support.phone))}</Text> : null}
         <Text style={{ color: c.muted, fontSize: 12, textAlign: 'center' }}>الإدارة متاحة للرد على طلبك</Text>
       </View>
-      <View style={{ backgroundColor: c.background, borderColor: c.border, borderWidth: 1, borderRadius: 16, padding: 11, gap: 3 }}>
-        <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>{storeFacts[order.id]?.storeId ? `🏪 المطلوب من ${storeFacts[order.id].storeName ?? 'المحل'}${storeFacts[order.id].storeArea ? ' · ' + storeFacts[order.id].storeArea : ''}` : '🛒 المطلوب شراؤه من أقرب محل'}</Text>
-        <Text style={{ color: c.text, fontSize: 15.5, fontWeight: '900', lineHeight: 25, textAlign: 'right' }}>{splitPickup(order.request_text).body}</Text>
+      <View style={{ backgroundColor: c.background, borderColor: c.border, borderWidth: 1, borderRadius: 16, padding: 12, gap: 11 }}>
+        <BuyFromRow shop={shopLabel} pending={shopPending} />
+        <View style={{ borderTopWidth: 1, borderTopColor: c.border, paddingTop: 10, gap: 2 }}>
+          <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>المطلوب</Text>
+          <OrderItemRows body={splitPickup(order.request_text).body}><Text style={{ color: c.text, fontSize: 15.5, fontWeight: '900', lineHeight: 25, textAlign: 'right' }}>{splitPickup(order.request_text).body}</Text></OrderItemRows>
+        </View>
       </View>
       <View style={{ opacity: 0.45, flexDirection: 'row-reverse', alignItems: 'flex-start', justifyContent: 'space-between', marginHorizontal: 4 }}>
         <View style={{ position: 'absolute', top: 10, right: '12%', left: '12%', height: 3, backgroundColor: c.border }} />
@@ -1437,10 +1466,12 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
         <Text style={{ color: c.muted, fontSize: 12 }}>#{order.id.slice(0, 6)}</Text>
       </View>
       <DeliveryCountdownChip acceptedAt={order.accepted_at} status={order.status} online={online} audience="driver" />
-      <View style={{ backgroundColor: c.background, borderColor: c.border, borderWidth: 1, borderRadius: 16, padding: 11, gap: 9 }}>
-        <View style={{ gap: 3 }}>
-          <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>{storeFacts[order.id]?.storeId ? `🏪 المطلوب من ${storeFacts[order.id].storeName ?? 'المحل'}${storeFacts[order.id].storeArea ? ' · ' + storeFacts[order.id].storeArea : ''}` : '🛒 المطلوب شراؤه من أقرب محل'}</Text>
-          <Text selectable style={{ color: c.text, fontSize: 16, fontWeight: '900', lineHeight: 26, textAlign: 'right' }}>{splitPickup(order.request_text).body}</Text>
+      <View style={{ backgroundColor: c.background, borderColor: c.border, borderWidth: 1, borderRadius: 16, padding: 12, gap: 11 }}>
+        <BuyFromRow shop={shopLabel} pending={shopPending} />
+        {shop?.phone && ['accepted', 'assigned', 'shopping', 'awaiting_approval'].includes(order.status) ? <Pressable onPress={() => void Linking.openURL(`tel:${shop.phone}`).catch(() => setMessage('ما قدرنا نفتح الاتصال.'))} accessibilityRole="button" accessibilityLabel={`اتصال بـ ${shop.storeName ?? 'المحل'}`} style={callButton}><Text style={callText}>📞 اتصال بالمحل</Text><Text style={[callText, { fontSize: 13.5, fontWeight: '800', writingDirection: 'ltr' }]}>{ltrPhone(shop.phone)}</Text></Pressable> : null}
+        <View style={{ borderTopWidth: 1, borderTopColor: c.border, paddingTop: 10, gap: 2 }}>
+          <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>المطلوب</Text>
+          <OrderItemRows body={splitPickup(order.request_text).body}><Text selectable style={{ color: c.text, fontSize: 16, fontWeight: '900', lineHeight: 26, textAlign: 'right' }}>{splitPickup(order.request_text).body}</Text></OrderItemRows>
         </View>
       </View>
       <View style={{ flexDirection: 'row-reverse', alignItems: 'flex-start', justifyContent: 'space-between', marginHorizontal: 4 }}>
@@ -1455,7 +1486,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
         {addr ? <>
           <Text style={{ color: c.text, fontSize: 15, fontWeight: '900', lineHeight: 24, textAlign: 'right' }}>{addr.label}</Text>
           <Text style={{ color: c.muted, fontSize: 13, lineHeight: 21, textAlign: 'right' }}>{addr.neighborhood}، {addr.city}{'\n'}{[addr.street, addr.building ? 'بناء ' + addr.building : '', addr.landmark].filter(Boolean).join(' · ')}</Text>
-          <Pressable onPress={() => void Linking.openURL(`tel:${addr.contact_phone}`)} accessibilityRole="button" accessibilityLabel="اتصال بالزبون" style={{ marginTop: 8, minHeight: 46, borderRadius: 14, backgroundColor: '#B7FF30', flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 9 }}><Text style={{ color: '#0B1411', fontSize: 14.5, fontWeight: '900' }}>📞 اتصال بالزبون</Text><Text style={{ color: '#0B1411', fontSize: 13.5, fontWeight: '800', writingDirection: 'ltr' }}>{ltrPhone(addr.contact_phone)}</Text></Pressable>
+          <Pressable onPress={() => void Linking.openURL(`tel:${addr.contact_phone}`)} accessibilityRole="button" accessibilityLabel="اتصال بالزبون" style={[callButton, { marginTop: 8 }]}><Text style={callText}>📞 اتصال بالزبون</Text><Text style={[callText, { fontSize: 13.5, fontWeight: '800', writingDirection: 'ltr' }]}>{ltrPhone(addr.contact_phone)}</Text></Pressable>
         </> : <Text style={{ color: c.muted, fontSize: 13, textAlign: 'right' }}>{operationsAreStale ? 'يظهر العنوان عند رجوع الاتصال.' : 'عم نحمل العنوان…'}</Text>}
       </View>
       <View style={{ flexDirection: 'row-reverse', backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, paddingVertical: 7, paddingHorizontal: 6 }}>
@@ -1464,13 +1495,12 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       {order.loyalty_discount_minor ? <Text style={{ color: c.muted, fontSize: 11.5, textAlign: 'right' }}>{isFreeDelivery(order.delivery_fee_minor, order.loyalty_discount_minor) ? 'توصيل ببلاش للزبون (هدية الترحيب): لا تاخد منه أجرة توصيل. ما عليك عمولة عن هالطلب، والإدارة بتتفاهم معك عليه.' : 'خصم النقاط بينخصم من عمولة لَبّيك أول، فربحك من الأجرة ما بيتأثر إلا إذا الخصم أكبر من العمولة.'}</Text> : null}
       {['purchased', 'delivering'].includes(order.status) && order.purchase_amount_minor !== null && <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#B7FF30', borderRadius: 13, paddingHorizontal: 13, minHeight: 40 }}><Text style={{ color: '#0B1411', fontSize: 12.5, fontWeight: '800' }}>المطلوب تحصيله من الزبون</Text><Text style={{ color: '#0B1411', fontSize: 16, fontWeight: '900' }}>{numberFormatter.format(order.purchase_amount_minor + order.delivery_fee_minor - (order.loyalty_discount_minor ?? 0))} ل.س</Text></View>}
       <DriverImagesRow orderId={order.id} />
-      {storeFacts[order.id]?.phone && ['accepted', 'assigned', 'shopping', 'awaiting_approval'].includes(order.status) ? <Pressable onPress={() => void Linking.openURL(`tel:${storeFacts[order.id].phone}`).catch(() => setMessage('ما قدرنا نفتح الاتصال.'))} accessibilityRole="button" accessibilityLabel={`اتصال بـ ${storeFacts[order.id].storeName ?? 'المحل'}`} style={{ minHeight: 46, borderRadius: 15, borderWidth: 1, borderColor: c.border, backgroundColor: c.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: c.text, fontSize: 14, fontWeight: '900' }}>📞 اتصل بـ {storeFacts[order.id].storeName ?? 'المحل'}</Text></Pressable> : null}
-      {['accepted', 'assigned'].includes(order.status) && <Pressable disabled={locked} onPress={() => void startShopping(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>{storeFacts[order.id]?.storeId ? '🏪 عالطريق للمحل ←' : 'بدء التسوق ←'}</Text></Pressable>}
-      {order.status === 'shopping' && <View style={{ gap: 7 }}>
-        <Text style={{ color: c.text, fontSize: 13, fontWeight: '800', textAlign: 'right' }}>{storeFacts[order.id]?.storeId ? `المبلغ اللي دفعته عند ${storeFacts[order.id].storeName ?? 'المحل'} · ل.س` : 'المبلغ اللي دفعته عند الصندوق · ل.س'}</Text>
-        {storeFacts[order.id]?.storeId ? <Text style={{ color: c.muted, fontSize: 12, lineHeight: 19, textAlign: 'right' }}>{`🏪 اشترِ الطلب من ${storeFacts[order.id].storeName ?? 'المحل'} وادفع ثمنه، واكتب هون المبلغ اللي دفعته بالظبط، بعدين أكّد الاستلام.`}</Text> : null}
-        <TextInput value={purchaseDrafts[order.id] ?? (order.purchase_amount_minor !== null ? String(order.purchase_amount_minor) : '')} onChangeText={(value) => setPurchaseDrafts((current) => ({ ...current, [order.id]: value.replace(/\D/g, '') }))} keyboardType="number-pad" textAlign="left" placeholder="مثال: 25000" placeholderTextColor="#839188" style={[s.field, { fontSize: 20, fontWeight: '900', color: c.primary, textAlign: 'left', writingDirection: 'ltr' }]} accessibilityLabel="قيمة المشتريات" />
-        <Pressable disabled={locked || !storeFactsLoaded} onPress={() => void confirmPurchase(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>{busy ? 'لحظة…' : storeFacts[order.id]?.storeId ? `دفعت واستلمت من ${storeFacts[order.id].storeName ?? 'المحل'} ←` : 'تأكيد الشراء ←'}</Text></Pressable>
+      {['accepted', 'assigned'].includes(order.status) && <Pressable disabled={locked || shopPending} onPress={() => void startShopping(order.id)} accessibilityRole="button" style={[bigButton, shopPending && { opacity: 0.55 }]}><Text style={bigText}>{storeFacts[order.id]?.storeId ? '🏪 عالطريق للمحل ←' : 'بدء التسوق ←'}</Text></Pressable>}
+      {order.status === 'shopping' && <View style={{ backgroundColor: c.background, borderColor: c.border, borderWidth: 1, borderRadius: 16, padding: 12, gap: 9 }}>
+        <Text style={{ color: c.text, fontSize: 14.5, fontWeight: '900', lineHeight: 23, textAlign: 'right' }}>{shop?.storeId ? `💵 المبلغ اللي دفعته عند ${shop.storeName ?? 'المحل'} · ل.س` : '💵 المبلغ اللي دفعته عند الصندوق · ل.س'}</Text>
+        {shop?.storeId ? <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{`اشترِ الطلب من ${shop.storeName ?? 'المحل'} وادفع ثمنه، واكتب هون المبلغ اللي دفعته بالظبط، بعدين أكّد الاستلام.`}</Text> : null}
+        <TextInput value={purchaseDrafts[order.id] ?? (order.purchase_amount_minor !== null ? String(order.purchase_amount_minor) : '')} onChangeText={(value) => setPurchaseDrafts((current) => ({ ...current, [order.id]: normalizeDigits(value).replace(/\D/g, '').slice(0, 9) }))} maxLength={11} keyboardType="number-pad" textAlign="left" placeholder="مثال: 25000" placeholderTextColor="#839188" style={[s.field, { fontSize: 20, fontWeight: '900', color: c.primary, textAlign: 'left', writingDirection: 'ltr' }]} accessibilityLabel="قيمة المشتريات" />
+        <Pressable disabled={locked || shopPending} onPress={() => void confirmPurchase(order.id)} accessibilityRole="button" style={[bigButton, shopPending && { opacity: 0.55 }]}><Text style={bigText}>{busy ? 'لحظة…' : storeFacts[order.id]?.storeId ? `دفعت واستلمت من ${storeFacts[order.id].storeName ?? 'المحل'} ←` : 'تأكيد الشراء ←'}</Text></Pressable>
       </View>}
       {!operationsAreStale && order.status === 'purchased' && <Pressable disabled={locked} onPress={() => void startDelivery(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>بدء التوصيل ←</Text></Pressable>}
       {order.status === 'delivering' && <Pressable disabled={locked} onPress={() => void startDeliveryPhoto(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>📷 تصوير التسليم</Text></Pressable>}
@@ -1515,7 +1545,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       </View>
       
       <View style={orderSection === 'offers' ? undefined : s.hidden}>{!profile.is_online && <View style={s.driverOrdersHint}><SymbolView name={{ios:'pause.circle.fill',android:'pause_circle',web:'pause_circle'}} tintColor={c.accent} size={19}/><Text style={s.driverOrdersHintText}>الاستقبال متوقف. فعّله من الرئيسية حتى تقدر تقبل عرضاً.</Text></View>}
-    {offers.length ? offers.map((offer) => <View key={offer.id} style={s.driverIncomingCard}><View style={s.driverIncomingTop}><View style={s.driverFeeHighlight}><Text style={s.driverFeeLabel}>أجرة التوصيل</Text><Text style={s.driverFeeValue}>{numberFormatter.format(offer.order.delivery_fee_minor)} ل.س</Text></View></View>{offerShops[offer.order.id] ? <Text style={{ color: c.primary, fontSize: 13.5, fontWeight: '900', textAlign: 'right' }}>🏪 من {offerShops[offer.order.id]}</Text> : <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>🛒 من أقرب محل</Text>}<Text style={s.driverOfferRequest}>{offer.order.request_text}</Text><OrderImageGallery orderId={offer.order.id} defaultOpen hideWhenEmpty/><View style={s.driverOfferDestination}><View style={s.driverOfferSectionTitle}><SymbolView name={{ios:'mappin.and.ellipse',android:'location_on',web:'location_on'}} tintColor={c.primary} size={17}/><Text style={s.dropoffTitle}>مكان التوصيل</Text></View>{offer.order.address?<>{offer.order.address.label ? <Text style={[s.dropoffText, { color: c.text, fontSize: 14.5, fontWeight: '900' }]}>{offer.order.address.label}</Text> : null}{offer.order.address.street || offer.order.address.building ? <Text style={s.dropoffText}>{[offer.order.address.street, offer.order.address.building ? 'بناء ' + offer.order.address.building : ''].filter(Boolean).join('، ')}</Text> : null}<Text style={s.dropoffText}>{offer.order.address.neighborhood}، {offer.order.address.city}{offer.order.address.landmark?' · '+offer.order.address.landmark:''}</Text></>:<Text style={s.dropoffText}>عم نحمل عنوان التوصيل…</Text>}</View><OfferCountdown expiresAt={offer.expires_at}/><View style={s.offerActions}><Pressable disabled={busy || !profile.is_online || !online || operationsAreStale || !offer.order.address} onPress={() => void accept(offer.id)} style={[s.acceptOffer,(busy || !online || operationsAreStale || !offer.order.address)&&s.disabled]} accessibilityRole="button"><Text style={s.acceptOfferText}>{pendingAction===`accept-${offer.id}`?'لحظة…':'قبول العرض'}</Text></Pressable><Pressable disabled={busy || !online || operationsAreStale} onPress={() => void decline(offer.id)} style={[s.declineOffer,(busy || !online || operationsAreStale)&&s.disabled]} accessibilityRole="button"><Text style={s.declineOfferText}>رفض</Text></Pressable></View></View>) : <View style={s.noOffers}><View style={s.emptyIconWrap}><SymbolView name={{ios:'sparkles',android:'new_releases',web:'new_releases'}} tintColor={c.primary} size={26}/></View><Text style={s.noOffersTitle}>ما في عروض حالياً</Text><Text style={s.noOffersCopy}>لما يوصلك عرض جديد بيظهر هون. فيك تحدّث القائمة بأي وقت.</Text></View>}
+    {offers.length ? offers.map((offer) => <View key={offer.id} style={s.driverIncomingCard}><View style={s.driverIncomingTop}><View style={s.driverFeeHighlight}><Text style={s.driverFeeLabel}>أجرة التوصيل</Text><Text style={s.driverFeeValue}>{numberFormatter.format(offer.order.delivery_fee_minor)} ل.س</Text></View></View><BuyFromRow shop={offerShops[offer.order.id]} pending={!shopsKnown.has(offer.order.id)} /><OrderItemRows body={offer.order.request_text}><Text style={s.driverOfferRequest}>{offer.order.request_text}</Text></OrderItemRows><OrderImageGallery orderId={offer.order.id} defaultOpen hideWhenEmpty/><View style={s.driverOfferDestination}><View style={s.driverOfferSectionTitle}><SymbolView name={{ios:'mappin.and.ellipse',android:'location_on',web:'location_on'}} tintColor={c.primary} size={17}/><Text style={s.dropoffTitle}>مكان التوصيل</Text></View>{offer.order.address?<>{offer.order.address.label ? <Text style={[s.dropoffText, { color: c.text, fontSize: 14.5, fontWeight: '900' }]}>{offer.order.address.label}</Text> : null}{offer.order.address.street || offer.order.address.building ? <Text style={s.dropoffText}>{[offer.order.address.street, offer.order.address.building ? 'بناء ' + offer.order.address.building : ''].filter(Boolean).join('، ')}</Text> : null}<Text style={s.dropoffText}>{offer.order.address.neighborhood}، {offer.order.address.city}{offer.order.address.landmark?' · '+offer.order.address.landmark:''}</Text></>:<Text style={s.dropoffText}>عم نحمل عنوان التوصيل…</Text>}</View><OfferCountdown expiresAt={offer.expires_at}/><View style={s.offerActions}><Pressable disabled={busy || !profile.is_online || !online || operationsAreStale || !offer.order.address} onPress={() => void accept(offer.id)} style={[s.acceptOffer,(busy || !online || operationsAreStale || !offer.order.address)&&s.disabled]} accessibilityRole="button"><Text style={s.acceptOfferText}>{pendingAction===`accept-${offer.id}`?'لحظة…':'قبول العرض'}</Text></Pressable><Pressable disabled={busy || !online || operationsAreStale} onPress={() => void decline(offer.id)} style={[s.declineOffer,(busy || !online || operationsAreStale)&&s.disabled]} accessibilityRole="button"><Text style={s.declineOfferText}>رفض</Text></Pressable></View></View>) : <View style={s.noOffers}><View style={s.emptyIconWrap}><SymbolView name={{ios:'sparkles',android:'new_releases',web:'new_releases'}} tintColor={c.primary} size={26}/></View><Text style={s.noOffersTitle}>ما في عروض حالياً</Text><Text style={s.noOffersCopy}>لما يوصلك عرض جديد بيظهر هون. فيك تحدّث القائمة بأي وقت.</Text></View>}
     </View><View style={orderSection === 'active' ? undefined : s.hidden}>{!!activeOrders.length && <>{activeOrders.map(renderActiveOrder)}</>}
     {!activeOrders.length && <View style={s.noOffers}><View style={s.emptyIconWrap}><SymbolView name={{ios:'shippingbox.fill',android:'local_shipping',web:'local_shipping'}} tintColor={c.primary} size={26}/></View><Text style={s.noOffersTitle}>ما عندك طلبات نشطة</Text><Text style={s.noOffersCopy}>بعد قبول عرض، تفاصيله وخطوات التوصيل بتظهر هون.</Text></View>}</View><View style={orderSection === 'history' ? undefined : s.hidden}>{renderHistory()}</View></>}
     </></StaggeredSections>}
@@ -1529,8 +1559,8 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
         </View>
         <View style={s.liveCard}>
           <View style={s.liveCardTop}><LiveOfferBadge expiresAt={live.expires_at}/><Text style={s.liveCardCode}>{'#'+live.id.slice(0,8)}</Text></View>
-          <Text style={{ color: offerShops[live.order.id] ? c.primary : c.muted, fontSize: 13.5, fontWeight: '900', textAlign: 'right' }}>{offerShops[live.order.id] ? `🏪 من ${offerShops[live.order.id]}` : '🛒 من أقرب محل'}</Text>
-          <View style={s.liveRow}><View style={[s.liveDot,{backgroundColor:c.primary}]}/><Text style={s.liveRowLabel}>الطلب:</Text><Text numberOfLines={offerShops[live.order.id] ? 8 : 2} style={s.liveRowValue}>{live.order.request_text}</Text></View>
+          <BuyFromRow shop={offerShops[live.order.id]} pending={!shopsKnown.has(live.order.id)} />
+          <OrderItemRows body={live.order.request_text} max={5}><View style={s.liveRow}><View style={[s.liveDot,{backgroundColor:c.primary}]}/><Text style={s.liveRowLabel}>الطلب:</Text><Text numberOfLines={offerShops[live.order.id] ? 8 : 2} style={s.liveRowValue}>{live.order.request_text}</Text></View></OrderItemRows>
           <View style={s.liveRow}><View style={[s.liveDot,{backgroundColor:c.accent}]}/><Text style={s.liveRowLabel}>التسليم:</Text><Text numberOfLines={2} style={s.liveRowValue}>{live.order.address?`${live.order.address.neighborhood}، ${live.order.address.city}`:'عم نحمل عنوان التوصيل…'}</Text></View>
           <OrderImageGallery orderId={live.order.id} defaultOpen hideWhenEmpty/>
           <View style={s.liveDivider}/>
@@ -2208,6 +2238,45 @@ function OrderTrack({ status }: { status: string }) {
 }
 // The driver of an order doesn't change once assigned: one request per order per session, not per visit.
 const driverContactCache = new Map<string, { display_name: string; phone: string | null }>();
+// Where the driver buys the order: the shop it was ordered from, or the nearest one for an ordinary order.
+function BuyFromRow({ shop, pending = false }: { shop?: string | null; pending?: boolean }) {
+  const { colors: c } = useMobileTheme();
+  // Not known yet whether this is a shop order: never show «nearest shop» on a guess.
+  if (pending && !shop) return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}>
+    <View style={{ width: 42, height: 42, borderRadius: 13, backgroundColor: c.raised, borderWidth: 1, borderColor: c.border, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={c.muted} /></View>
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>الشراء من</Text>
+      <Text style={{ color: c.muted, fontSize: 14.5, fontWeight: '800', lineHeight: 25, textAlign: 'right' }}>عم نتحقق من مكان الشراء…</Text>
+    </View>
+  </View>;
+  return <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}>
+    <View style={{ width: 42, height: 42, borderRadius: 13, backgroundColor: c.raised, borderWidth: 1, borderColor: c.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 20 }}>{shop ? '🏪' : '🛒'}</Text></View>
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>الشراء من</Text>
+      <Text style={{ color: c.text, fontSize: 16, fontWeight: '900', lineHeight: 25, textAlign: 'right' }}>{shop || 'أقرب محل'}</Text>
+    </View>
+  </View>;
+}
+// A shop order's items as rows (quantity, name, price, note for the shop) so each one reads on its own.
+// An ordinary order has no item lines: it shows as the text passed in `children`.
+function OrderItemRows({ body, max, children }: { body: string; max?: number; children: ReactNode }) {
+  const { colors: c } = useMobileTheme();
+  const { items, extra } = parseOrderText(body);
+  if (!items.length) return <>{children}</>;
+  const shown = max ? items.slice(0, max) : items;
+  return <View>
+    {shown.map((item, index) => <View key={index} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 9, borderTopWidth: index ? 1 : 0, borderTopColor: c.border }}>
+      <View style={{ minWidth: 36, height: 30, borderRadius: 10, paddingHorizontal: 6, backgroundColor: c.raised, borderWidth: 1, borderColor: c.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: c.primary, fontSize: 13.5, fontWeight: '900' }}>{item.qty ? `×${item.qty}` : '•'}</Text></View>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text selectable style={{ color: c.text, fontSize: 15.5, fontWeight: '900', lineHeight: 24, textAlign: 'right' }}>{item.name}</Text>
+        {item.detail ? <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{item.detail}</Text> : null}
+        {item.note ? <Text selectable style={{ color: c.warning, fontSize: 13, fontWeight: '800', lineHeight: 21, textAlign: 'right' }}>📝 {item.note}</Text> : null}
+      </View>
+    </View>)}
+    {items.length > shown.length ? <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right', paddingTop: 6 }}>و{items.length - shown.length} غيرها، بتشوفها كاملة بعد القبول</Text> : null}
+    {extra ? <View style={{ marginTop: 6, paddingTop: 9, borderTopWidth: 1, borderTopColor: c.border, gap: 2 }}><Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>ملاحظة الزبون</Text><Text selectable style={{ color: c.text, fontSize: 14, fontWeight: '800', lineHeight: 23, textAlign: 'right' }}>{extra}</Text></View> : null}
+  </View>;
+}
 // Long orders: one summary row (count + first items) that opens/closes the full item list.
 function CollapsibleOrderText({ body }: { body: string }) {
   const { colors: c } = useMobileTheme();
@@ -2286,7 +2355,7 @@ function dayLabel(iso: string) {
   return diff <= 0 ? 'اليوم' : diff === 1 ? 'أمس' : notificationDateFormatter.format(date);
 }
 
-const eventLabels: Record<string, string> = { order_requested: 'أُرسل الطلب', delivery_quote_set: 'حُددت الأجرة', offers_dispatched: 'أُرسل للسائقين', driver_assigned: 'عُيّن سائق', order_accepted: 'قبل السائق الطلب', driver_accepted: 'قبل السائق الطلب', no_driver_response: 'ما رد أي سائق', store_accepted: 'قبل المحل الطلب', store_rejected: 'رفض المحل الطلب', store_unanswered: 'المحل ما رد', store_ready: 'الطلب جاهز بالمحل', store_picked: 'استلم السائق من المحل', delivery_quote_approved: 'وافق الزبون على الأجرة', delivery_quote_rejected: 'رفض الزبون الأجرة', delivery_code_issued: 'انبعت رمز التسليم', delivery_code_rejected: 'رمز التسليم غلط', customer_wait_notice: 'انبعت تنبيه انتظار للزبون', driver_declined_offer: 'اعتذر سائق', shopping_started: 'بدأ التسوق', purchase_amount_proposed_within_budget: 'سُجل مبلغ المشتريات', purchase_completed: 'تأكد الشراء', delivery_started: 'بدأ التوصيل', delivery_confirmed: 'تم تأكيد التسليم', order_disputed: 'وصل بلاغ', dispute_resolved: 'حُل البلاغ', order_paused_by_admin: 'أوقفه الأدمن مؤقتاً', admin_cancelled: 'ألغاه الأدمن', customer_cancelled: 'ألغاه العميل', cash_settled: 'تمت التسوية', loyalty_point_earned: 'كسبت نقطة لَبّيك', loyalty_points_refunded: 'رجعت نقاط لَبّيك إلى رصيدك' };
+const eventLabels: Record<string, string> = { order_requested: 'أُرسل الطلب', delivery_quote_set: 'حُددت الأجرة', offers_dispatched: 'أُرسل للسائقين', driver_assigned: 'عُيّن سائق', order_accepted: 'قبل السائق الطلب', driver_accepted: 'قبل السائق الطلب', no_driver_response: 'ما رد أي سائق', order_waiting_price: 'تذكير: الطلب ناطر تسعير', store_accepted: 'قبل المحل الطلب', store_rejected: 'رفض المحل الطلب', store_unanswered: 'المحل ما رد', store_ready: 'الطلب جاهز بالمحل', store_picked: 'استلم السائق من المحل', delivery_quote_approved: 'وافق الزبون على الأجرة', delivery_quote_rejected: 'رفض الزبون الأجرة', delivery_code_issued: 'انبعت رمز التسليم', delivery_code_rejected: 'رمز التسليم غلط', customer_wait_notice: 'انبعت تنبيه انتظار للزبون', driver_declined_offer: 'اعتذر سائق', shopping_started: 'بدأ التسوق', purchase_amount_proposed_within_budget: 'سُجل مبلغ المشتريات', purchase_completed: 'تأكد الشراء', delivery_started: 'بدأ التوصيل', delivery_confirmed: 'تم تأكيد التسليم', order_disputed: 'وصل بلاغ', dispute_resolved: 'حُل البلاغ', order_paused_by_admin: 'أوقفه الأدمن مؤقتاً', admin_cancelled: 'ألغاه الأدمن', customer_cancelled: 'ألغاه العميل', cash_settled: 'تمت التسوية', loyalty_point_earned: 'كسبت نقطة لَبّيك', loyalty_points_refunded: 'رجعت نقاط لَبّيك إلى رصيدك' };
 
 const adminStatusGroup = (status: string) => ['requested', 'quoted', 'disputed'].includes(status) ? 'action' : status === 'searching' ? 'searching' : ['accepted', 'assigned', 'shopping', 'awaiting_approval', 'purchased', 'delivering'].includes(status) ? 'active' : ['delivered', 'settled'].includes(status) ? 'done' : 'other';
 type AdminFilter = 'action' | 'active' | 'done' | 'cancelled' | 'all';
@@ -3480,18 +3549,22 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
     const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') void loadFeedbackBadge(); });
     return () => { active = false; void client.removeChannel(channel); subscription.remove(); };
   }, [online, userId, setBadge]);
-  // Tapping a «ملاحظة جديدة» push opens the feedback page; a driver application opens «السائقون».
+  // Tapping a «ملاحظة جديدة» push opens the feedback page; a driver application opens «السائقون»;
+  // any notification about an order (new, waiting for a price, nobody answered, collected, cancelled…) opens that order.
   useEffect(() => {
     if (Platform.OS === 'web') return;
     const handle = (response: NotificationResponse | null) => {
-      const eventType = response?.notification.request.content.data?.eventType;
-      if (!response || (eventType !== 'app_feedback' && eventType !== 'driver_application')) return;
+      const data = response?.notification.request.content.data;
+      const eventType = data?.eventType;
+      const orderId = typeof data?.orderId === 'string' && data.orderId ? data.orderId : null;
+      if (!response || (eventType !== 'app_feedback' && eventType !== 'driver_application' && !orderId)) return;
       const id = response.notification.request.identifier;
       if (handledFeedbackPushes.has(id)) return;
       handledFeedbackPushes.add(id);
       // «طلب انضمام سائق جديد» opens the drivers tab, where the application waits at the top.
       if (eventType === 'driver_application') { openTab('drivers'); return; }
-      setPage('feedback');
+      if (eventType === 'app_feedback') { setPage('feedback'); return; }
+      setFocusOrderId(orderId); openTab('orders');
     };
     handle(Notifications.getLastNotificationResponse());
     const subscription = Notifications.addNotificationResponseReceivedListener(handle);
@@ -3712,7 +3785,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   useEffect(() => { if (active && online) void refreshNow(); }, [active, online, refreshNow]);
   useEffect(() => {
     if (!supabase || !online || !active) return;
-    const channel = supabase.channel(`admin-mobile-orders-${userId}`).on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, scheduleRefresh).on('postgres_changes', { event: '*', schema: 'public', table: 'driver_profiles' }, scheduleRefresh).on('postgres_changes', { event: '*', schema: 'public', table: 'order_offers' }, scheduleRefresh).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'order_events' }, (payload) => { const row = payload.new as { event_type?: string; order_id?: string; actor_id?: string | null }; if (row.event_type === 'driver_declined_offer') { showToast(`اعتذر ${row.actor_id ? namesRef.current[row.actor_id] ?? 'سائق' : 'سائق'} عن الطلب #${(row.order_id ?? '').slice(0, 6)}. ما زال عند باقي السائقين.`, 'warning'); scheduleRefresh(); } else if (row.event_type === 'no_driver_response') { showToast(`ما حدا رد على الطلب #${(row.order_id ?? '').slice(0, 6)}. أعد إرساله أو أسنده لسائق.`, 'warning'); scheduleRefresh(); } else if (row.event_type === 'customer_cancelled' || row.event_type === 'admin_cancelled') { showToast(`تم إلغاء الطلب #${(row.order_id ?? '').slice(0, 6)}. تم تحديث قائمة الإدارة.`, 'warning'); scheduleRefresh(); } }).subscribe();
+    const channel = supabase.channel(`admin-mobile-orders-${userId}`).on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, scheduleRefresh).on('postgres_changes', { event: '*', schema: 'public', table: 'driver_profiles' }, scheduleRefresh).on('postgres_changes', { event: '*', schema: 'public', table: 'order_offers' }, scheduleRefresh).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'order_events' }, (payload) => { const row = payload.new as { event_type?: string; order_id?: string; actor_id?: string | null }; if (row.event_type === 'driver_declined_offer') { showToast(`اعتذر ${row.actor_id ? namesRef.current[row.actor_id] ?? 'سائق' : 'سائق'} عن الطلب #${(row.order_id ?? '').slice(0, 6)}. ما زال عند باقي السائقين.`, 'warning'); scheduleRefresh(); } else if (row.event_type === 'no_driver_response') { showToast(`ما حدا رد على الطلب #${(row.order_id ?? '').slice(0, 6)}. أعد إرساله أو أسنده لسائق.`, 'warning'); scheduleRefresh(); } else if (row.event_type === 'order_waiting_price') { showToast(`الطلب #${(row.order_id ?? '').slice(0, 6)} ناطر تسعير من أكتر من 5 دقايق.`, 'warning'); } else if (row.event_type === 'customer_cancelled' || row.event_type === 'admin_cancelled') { showToast(`تم إلغاء الطلب #${(row.order_id ?? '').slice(0, 6)}. تم تحديث قائمة الإدارة.`, 'warning'); scheduleRefresh(); } }).subscribe();
     return () => { void supabase?.removeChannel(channel); };
   }, [active, online, scheduleRefresh, showToast, userId]);
   useEffect(() => {
@@ -4004,13 +4077,14 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
             </>, address?.contact_phone ? callButton('اتصال بالزبون', () => dial(address.contact_phone!)) : null, true)}
             {party({ ios: 'storefront', android: 'storefront', web: 'storefront' }, 'الشراء من', sheetStoreId ? storeNames[sheetStoreId] ?? 'المحل' : 'أقرب محل للسائق', sheetStoreId ? <>
               {storeAreas[sheetStoreId] ? subLine(storeAreas[sheetStoreId]) : null}
+              {!storePhone ? subLine('ما في رقم لهالمحل. أضفه من المتاجر ليقدر السائق يتصل.') : null}
               {storeStatusText ? subLine(storeStatusText, false, storeInfo?.status === 'rejected' ? alertTone.bad.fg : undefined) : null}
             </> : subLine('طلب عادي، السائق بيختار المحل'), sheetStoreId && storePhone ? callButton('اتصل بالمحل', () => callStore(sheet)) : null)}
             {party({ ios: 'scooter', android: 'two_wheeler', web: 'two_wheeler' }, 'السائق', sheet.driver_id ? nameOf(sheet.driver_id) : 'لسا ما في سائق', sheet.driver_id ? subLine(driverPhone ? ltrPhone(driverPhone) : 'ما في رقم مسجّل', !!driverPhone) : null, driverPhone ? callButton('اتصال بالسائق', () => dial(driverPhone)) : null)}
           </View>
           {sec('الطلب')}
           <View style={[card, { paddingHorizontal: 14, paddingVertical: 12, gap: 10 }]}>
-            <Text selectable style={{ color: color.text, fontSize: 15, fontWeight: '700', lineHeight: 25, ...rtlText }}>{body}</Text>
+            <OrderItemRows body={body}><Text selectable style={{ color: color.text, fontSize: 15, fontWeight: '700', lineHeight: 25, ...rtlText }}>{body}</Text></OrderItemRows>
             <AdminImageStrip orderId={sheet.id} />
           </View>
           {feeAmount !== null || purchase !== null ? <>
@@ -4091,7 +4165,14 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     </SafeAreaView>;
   }
   // ---------- the list: three lanes and one line per order ----------
-  const firstItem = (order: AdminMobileOrder) => { const text = splitPickup(order.request_text).body.trim(); return (text.split(/[،,\n]/)[0] || text).trim(); };
+  const firstItem = (order: AdminMobileOrder) => {
+    const text = splitPickup(order.request_text).body.trim();
+    const info = storeOrders[order.id];
+    const { items } = parseOrderText(text);
+    if (info) return `🏪 ${storeNames[info.storeId] ?? 'محل'}${items.length ? ` · ${items.length} صنف` : ''}`;
+    if (items.length) return `${items[0].qty ? items[0].qty + ' × ' : ''}${items[0].name}`;
+    return (text.split(/[،,\n]/)[0] || text).trim();
+  };
   const areaOf = (order: AdminMobileOrder) => order.address_id && addresses[order.address_id] ? addresses[order.address_id].neighborhood || addresses[order.address_id].city : '';
   const decisionOf = (order: AdminMobileOrder): { title: string; button: string; tone: { bg: string; fg: string }; act: 'price' | 'send' | 'resend' | 'open' } => {
     if (openDisputes[order.id] || order.status === 'disputed') return { title: 'بلاغ مفتوح', button: 'افتح', tone: adminTone.warn, act: 'open' };
@@ -4372,6 +4453,19 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const openStoreObj = storesData.stores?.find((store) => store.id === openStoreId) ?? null;
   const linesForOpenStore: StoreLine[] = storeCart.storeId === openStoreId ? storeCart.lines : [];
   const lineSeq = useRef(0);
+  // An item the shop ran out of leaves the basket and the customer is told, instead of it vanishing from the
+  // order without a word (the basket is kept for two days, so this happens).
+  useEffect(() => {
+    if (!openStoreObj || storeCart.storeId !== openStoreObj.id || !storeCart.lines.length) return;
+    const gone = storeCart.lines.flatMap((line) => { const item = openStoreObj.items.find((entry) => entry.id === line.itemId); return item && isSoldOut(item) ? [{ id: line.id, name: item.name }] : []; });
+    if (!gone.length) return;
+    const ids = new Set(gone.map((entry) => entry.id));
+    const notice = `${[...new Set(gone.map((entry) => entry.name))].join('، ')}: خلص من ${openStoreObj.name} وانشال من سلتك.`;
+    void Promise.resolve().then(() => {
+      setStoreCart((cart) => ({ ...cart, lines: cart.lines.filter((line) => !ids.has(line.id)) }));
+      setRequestMessage(notice);
+    });
+  }, [openStoreObj, storeCart, setRequestMessage]);
   // The basket survives closing the app (or the system killing it on a low-memory phone) for two days.
   const cartRestored = useRef(false);
   useEffect(() => {
@@ -5083,7 +5177,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
             <Text style={{ color: c.muted, fontSize: 12, textAlign: 'right' }}>{order.delivery_quote_set_at ? `أجرة التوصيل ${numberFormatter.format(order.delivery_fee_minor)} − خصم النقاط ${numberFormatter.format(disc)} ل.س` : `استخدمت ${numberFormatter.format(order.loyalty_points_redeemed)} نقاط. الخصم بينحسب بعد ما نحدد الأجرة.`}</Text>
             {order.delivery_quote_set_at && order.purchase_amount_minor !== null ? <Text style={{ color: c.text, fontSize: 14, fontWeight: '900', textAlign: 'right' }}>المتوقع تدفعه: {numberFormatter.format(order.purchase_amount_minor + order.delivery_fee_minor - disc)} ل.س</Text> : null}
           </View>; })() : null}
-          {cancelled && !storeInfo[order.id] && !ordersAreStale ? <Pressable onPress={() => { draftDirty.current = true; setRequest(splitPickup(order.request_text).body); setOpenFinished(null); navigate('home'); }} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#0B1411', fontSize: 14, fontWeight: '900' }}>🔁 اطلب مرة ثانية</Text></Pressable> : null}
+          {cancelled && !storeInfo[order.id] && !parseOrderText(order.request_text).items.length && !ordersAreStale ? <Pressable onPress={() => { draftDirty.current = true; setRequest(splitPickup(order.request_text).body); setOpenFinished(null); navigate('home'); }} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#0B1411', fontSize: 14, fontWeight: '900' }}>🔁 اطلب مرة ثانية</Text></Pressable> : null}
           {done && !ordersAreStale ? <ReceiptButton customer data={{ id: order.id, createdAt: order.created_at, deliveredAt: order.delivered_at ?? null, deliveryProofPath: order.delivery_proof_path ?? null, request: order.request_text, address: null, purchase: order.purchase_amount_minor, fee: order.delivery_fee_minor, loyaltyDiscount: order.loyalty_discount_minor, collected: null, note: null, driverName: driverContactCache.get(order.id)?.display_name, storeName: storeInfo[order.id] ? storesData.stores?.find((store) => store.id === storeInfo[order.id].storeId)?.name : undefined }} /> : null}
           {done && !ordersAreStale && <AdminImageStrip orderId={order.id} bucket="delivery-proofs" proofPath={order.delivery_proof_path} emptyText="ما في صورة تسليم لهذا الطلب." compact />}
           {(['requested','quoted','searching','accepted','assigned','awaiting_approval'].includes(order.status) || (order.status === 'shopping' && order.purchase_amount_minor === null)) && <Pressable disabled={orderActionBusy === order.id || !online || ordersAreStale} onPress={() => setCancelTarget({ id: order.id, label: `طلب #${order.id.slice(0, 6)} · ${splitPickup(order.request_text).body}` })} style={[s.cancelOrder, (orderActionBusy === order.id || !online || ordersAreStale) && s.disabled]} accessibilityRole="button"><Text style={s.cancelOrderText}>{orderActionBusy === order.id ? 'عم نلغي الطلب…' : 'إلغاء الطلب'}</Text></Pressable>}
