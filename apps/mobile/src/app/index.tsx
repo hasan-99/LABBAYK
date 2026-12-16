@@ -19,6 +19,7 @@ import type { Database } from '@labbayk/shared/database.types';
 import { readStoredSession, recheckBackend, supabase, supabaseConfigured } from '@/lib/supabase';
 import { getBackendHealth, subscribeBackendHealth, type BackendHealth } from '@/lib/network-health';
 import { loginPhoneLabel, ltrText } from '@/lib/phone-login';
+import { asciiDigits } from '@/lib/driver-application';
 import { LoginPhoneCard } from '@/components/LoginPhoneCard';
 import { LoginEmailCard } from '@/components/LoginEmailCard';
 import { clearCustomerOrderDraft, clearCustomerOrdersSnapshot, loadCustomerOrderDraft, loadCustomerOrdersSnapshot, saveCustomerOrderDraft, saveCustomerOrdersSnapshot, type CustomerOrderImageDraft, type CustomerOrderSnapshot } from '@/lib/customer-order-draft';
@@ -543,7 +544,7 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress
       <Text style={s.label}>الحارة</Text><TextInput value={manualNeighborhood} onChangeText={typed(setManualNeighborhood)} maxLength={100} placeholder="مثلاً: الحارة الغربية" placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="الحارة"/>
       <Text style={s.label}>اسم العنوان</Text><TextInput value={label} onChangeText={typed(setLabel)} maxLength={60} placeholder="بيت أبو مالك الجاهوش، الشغل..." placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="اسم العنوان"/>
       <Text style={s.label}>مكان معروف قريب <Text style={s.optional}>اختياري</Text></Text><TextInput value={landmark} onChangeText={typed(setLandmark)} maxLength={160} placeholder="مقابل الجامع، جنب الصيدلية..." placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="مكان معروف قريب"/>
-      <Text style={s.label}>رقم اتصال أو واتساب <Text style={{ color: c.danger, fontSize: 12 }}>إلزامي</Text></Text><TextInput value={contactPhone} onChangeText={typed(setContactPhone)} maxLength={24} keyboardType="phone-pad" placeholder="09xx xxx xxx" placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'ltr'}]} accessibilityLabel="رقم اتصال أو واتساب"/>
+      <Text style={s.label}>رقم اتصال أو واتساب <Text style={{ color: c.danger, fontSize: 12 }}>إلزامي</Text></Text><TextInput value={contactPhone} onChangeText={(value) => typed(setContactPhone)(asciiDigits(value))} maxLength={24} keyboardType="phone-pad" placeholder="09xx xxx xxx" placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'ltr'}]} accessibilityLabel="رقم اتصال أو واتساب"/>
       <Pressable disabled={busy || addressLoading} onPress={() => void save()} style={[s.saveAddress,(busy || addressLoading)&&s.disabled]} accessibilityRole="button"><Text style={s.saveAddressText}>{addressLoading?'عم نحمّل عنوانك…':busy?'عم نحفظ…':editingAddress || provisional?'حفظ التعديلات':'حفظ العنوان'}</Text></Pressable>
     </View>
   </View>;

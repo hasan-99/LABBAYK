@@ -431,7 +431,7 @@ function HourSelect({ p, label, value, onChange }: { p: Palette; label: string; 
 
 type StorePart = 'basic' | 'hours' | 'look';
 type StoreValues = { name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; tags: string[]; icon: StoreIcon; tone: StoreTone };
-const normalizePhone = (text: string) => text.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[\s\-()]/g, '').replace(/^00/, '+');
+const normalizePhone = (text: string) => text.replace(/[٠-٩۰-۹]/g, (d) => String('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹'.indexOf(d) % 10)).replace(/[\s\-()]/g, '').replace(/^00/, '+');
 // The whole form for a new store; an existing store edits one part at a time (part) in a sheet.
 function StoreForm({ p, busy, initial, phoneInitial, phoneSupported, coversSupported, onSave, part }: { p: Palette; busy: boolean; initial: AStore | null; phoneInitial: string; phoneSupported: boolean; coversSupported: boolean; onSave: (v: StoreValues, logo: LogoChange, phone: string, cover: LogoChange) => void; part?: StorePart }) {
   const show = (key: StorePart) => !part || part === key;

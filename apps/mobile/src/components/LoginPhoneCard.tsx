@@ -97,7 +97,7 @@ export function LoginPhoneCard({ palette: c }: { palette: Palette }) {
       : step === 'number' ? <>
         <View style={{ flexDirection: 'row', direction: 'ltr', gap: 8 }}>
           <View style={{ height: 50, paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 7, borderWidth: 1, borderColor: c.border, borderRadius: 13, backgroundColor: c.background }}><SvgXml xml={SYRIA_FLAG} width={22} height={15} /><PlainText style={{ fontFamily: 'Tajawal_700Bold', color: c.text, fontSize: 15 }}>+963</PlainText></View>
-          <TextInput value={formatSyrianNational(input)} onChangeText={(value) => setInput(syrianMobileTyping(value))} autoFocus keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" maxLength={15} placeholder="9xx xxx xxx" placeholderTextColor={c.muted} style={[field, { flex: 1, textAlign: 'right', writingDirection: 'ltr' }]} accessibilityLabel="رقم موبايلك السوري" />
+          <TextInput value={formatSyrianNational(input)} onChangeText={(value) => setInput(syrianMobileTyping(value))} autoFocus keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" maxLength={15} placeholder="9xx xxx xxx" placeholderTextColor={c.muted} style={[field, { flex: 1, textAlign: 'left', writingDirection: 'ltr' }]} accessibilityLabel="رقم موبايلك السوري" />
         </View>
         <View style={{ flexDirection: 'row', gap: 8 }}>{button('ابعتلي الرمز', () => void submit('send'), { primary: true, disabled: !valid, loading: busy && !resending })}{button('إلغاء', cancel)}</View>
       </>
