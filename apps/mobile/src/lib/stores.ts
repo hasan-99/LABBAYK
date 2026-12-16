@@ -80,11 +80,11 @@ export function isOpenNow(store: Pick<Store, 'openHour' | 'closeHour'>, now: Dat
   return open < close ? hour >= open && hour < close : hour >= open || hour < close;
 }
 export const hoursLabel = (store: Pick<Store, 'openHour' | 'closeHour'>) => store.openHour === store.closeHour ? 'طول اليوم' : `${formatHour(store.openHour)} - ${formatHour(store.closeHour)}`;
-/** The owner stopped taking orders for a while («ساعة» / «لبكرا الصبح»). */
+/** The store stopped taking orders for a while («ساعة» / «لبكرا الصبح»); an administrator sets it. */
 export const isPaused = (store: Pick<Store, 'pausedUntil'>, now: Date = new Date()) => !!store.pausedUntil && Date.parse(store.pausedUntil) > now.getTime();
-/** Orders can be placed: inside opening hours and not paused by the owner. */
+/** Orders can be placed: inside opening hours and not paused. */
 export const acceptsOrders = (store: Pick<Store, 'openHour' | 'closeHour' | 'pausedUntil'>, now: Date = new Date()) => isOpenNow(store, now) && !isPaused(store, now);
-/** Hidden by the owner until they turn availability back on. */
+/** Marked «خلص» by an administrator until they turn availability back on. */
 export const isSoldOut = (item: Pick<StoreItem, 'soldOutUntil'>, now: Date = new Date()) => !!item.soldOutUntil && Date.parse(item.soldOutUntil) > now.getTime();
 /** When a pause ends, as words: «بعد ساعة» is not exact, so say the clock time in Damascus. */
 export function pauseEndLabel(until: string | null, now: Date = new Date()): string {
@@ -137,12 +137,12 @@ export const weightLabel = (grams: number) => grams >= 1000 ? `${plain(Math.roun
 /** «50,000 ل.س». */
 export const amountLabel = (amount: number) => `${plain(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ',')} ل.س`;
 export const lineValueLabel = (line: Pick<StoreLine, 'mode' | 'value'>) => line.mode === 'weight' ? weightLabel(line.value) : line.mode === 'request' ? 'طلب خاص' : amountLabel(line.value);
-export const PRICE_BY_SHOP = 'السعر يحدده المحل بعد التجهيز';
+export const PRICE_BY_SHOP = 'السعر بيتحدد عند الشراء من المحل';
 /** The size picked for a line, in words («نص كيلو» for 500 g) when it is one of the quick choices. */
 export const weightWords = (grams: number) => WEIGHT_PRESETS.find((p) => p.grams === grams)?.label ?? weightLabel(grams);
 export const qtyByItem = (lines: StoreLine[]): Cart => { const cart: Cart = {}; for (const line of lines) if (line.qty > 0 && !line.customName) cart[line.itemId] = (cart[line.itemId] ?? 0) + line.qty; return cart; };
 export const linesCount = (lines: StoreLine[]) => lines.reduce((total, line) => total + Math.max(0, line.qty), 0);
-/** Sum of the amounts the customer asked to spend. Weight lines are never priced here: the shop sets their price. */
+/** Sum of the amounts the customer asked to spend. Weight lines are never priced here: their price is known when the driver buys them. */
 export const requestedAmount = (lines: StoreLine[]) => lines.reduce((total, line) => line.mode === 'amount' || line.mode === 'fixed' ? total + line.value * line.qty : total, 0);
 /** Adds a selection, merging with an identical one (same item, mode and value) by raising its quantity. Returns null when the selection is invalid. */
 export function addLine(lines: StoreLine[], itemId: string, mode: StoreMode, value: number, qty: number, id: string): StoreLine[] | null {
@@ -236,22 +236,13 @@ export function groupItems(items: StoreItem[]): { category: string; items: Store
   return groups;
 }
 
-// ---------- Restaurant-owner screens ----------
-/** When a «pause» ends: an hour from now, or tomorrow at 7 am Damascus time (the server accepts at most 2 days). */
+// ---------- Pausing a store (administrators) ----------
+/** When a «pause» ends: an hour from now, or tomorrow at 7 am Damascus time. */
 export function pauseUntil(kind: 'hour' | 'tomorrow', now: Date = new Date()): string {
   if (kind === 'hour') return new Date(now.getTime() + 60 * 60 * 1000).toISOString();
   const OFFSET = 3 * 60 * 60 * 1000; // Syria has used UTC+3 year-round since 2022
   const local = new Date(now.getTime() + OFFSET);
   return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + 1, 7) - OFFSET).toISOString();
-}
-export type OwnerOrder = { orderId: string; storeStatus: string | null; status: string };
-/** Which list an order sits in on the owner's orders tab. */
-export function ownerOrderGroup(order: OwnerOrder): 'new' | 'preparing' | 'ready' | 'done' {
-  // Once the driver has paid for it (or it is on its way) the store has nothing left to do.
-  if (['cancelled', 'delivered', 'settled', 'purchased', 'delivering', 'disputed'].includes(order.status) || order.storeStatus === 'rejected' || order.storeStatus === 'picked') return 'done';
-  if (order.storeStatus === 'preparing') return 'preparing';
-  if (order.storeStatus === 'ready') return 'ready';
-  return 'new';
 }
 /** «قبل 5 دقائق» style label for how long ago something happened. */
 export function agoLabel(iso: string, now: Date = new Date()): string {

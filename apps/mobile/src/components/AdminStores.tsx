@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { confirmDialog } from '@/components/ConfirmDialog';
 import { Image } from 'expo-image';
-import { shrinkPhoto } from '@/lib/image-compress';
+import { shrinkPhoto, type ShrunkPhoto } from '@/lib/image-compress';
 import { launchPhotoPicker } from '@/lib/photo-picker';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Share, Switch, TextInput, View, Linking } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Switch, TextInput, View } from 'react-native';
 import { SymbolView, type AndroidSymbol } from 'expo-symbols';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { sfName } from '@/lib/sf-symbols';
@@ -11,11 +11,13 @@ import { AppText as Text } from '@/components/AppText';
 import { useAppToast } from '@/components/Toast';
 import { supabase } from '@/lib/supabase';
 import { OnScrollEnd } from '@/lib/scroll-end';
-import { HOUR_OPTIONS, MAX_FIXED_PRICE, STORE_ICONS, STORE_KINDS, STORE_TONES, STORE_TONE_COLORS, amountLabel, formatHour, hoursLabel, isFixedMenuStore, kindLabel, parseWhole, untilLabel, type StoreIcon, type StoreKind, type StoreTone } from '@/lib/stores';
+import { storeItemImageUrl } from '@/lib/stores-data';
+import { HOUR_OPTIONS, MAX_FIXED_PRICE, STORE_ICONS, STORE_KINDS, STORE_TONES, STORE_TONE_COLORS, amountLabel, formatHour, hoursLabel, isFixedMenuStore, isPaused, isSoldOut, kindLabel, parseWhole, pauseEndLabel, pauseUntil, untilLabel, type StoreIcon, type StoreKind, type StoreTone } from '@/lib/stores';
 
 // Admin: manage partner stores, items and offers from the phone (the «المتاجر» admin tab). The list is for
 // browsing only; showing, hiding and deleting a store happen on its page («معلومات / الأصناف / العروض»), where
 // each part of the store's details opens in its own sheet. Everything writes straight to Supabase (RLS: admins only).
+// A store has no owner account: the administrators run it (details, items and their photos, «خلص», pausing orders).
 
 type Palette = { bg: string; surface: string; raised: string; border: string; text: string; muted: string; accent: string; onAccent: string; danger: string; dangerBg: string; goldBg: string; goldFg: string; okBg: string; okFg: string; scrim: string; sheet: string };
 const palettes: Record<'dark' | 'light', Palette> = {
@@ -23,10 +25,9 @@ const palettes: Record<'dark' | 'light', Palette> = {
   light: { bg: '#F4F8F1', surface: '#FFFFFF', raised: '#EFF5E8', border: '#DCE4D8', text: '#20241F', muted: '#5D645B', accent: '#287A55', onAccent: '#FFFFFF', danger: '#B42318', dangerBg: '#FBE9E7', goldBg: '#FFF1D6', goldFg: '#8A5A00', okBg: '#E0F4EA', okFg: '#1B6B47', scrim: 'rgba(20,30,24,0.45)', sheet: '#FFFFFF' },
 };
 
-type AStore = { id: string; name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logo_path: string | null; cover_path?: string | null; visible: boolean; sort_order: number };
-type AItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; fixed_price_minor: number | null };
+type AStore = { id: string; name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logo_path: string | null; cover_path?: string | null; paused_until?: string | null; visible: boolean; sort_order: number };
+type AItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; fixed_price_minor: number | null; image_path?: string | null; sold_out_until?: string | null };
 type AOffer = { id: string; store_id: string; item_id: string; need: number; reward: string; emoji: string; ends_at: string | null; active: boolean };
-type AOwner = { store_id: string; user_id: string; name: string; phone: string | null };
 type Write = PromiseLike<{ error: { message: string } | null }>;
 
 const DURATIONS: { key: string; label: string; days: number | null }[] = [
@@ -45,7 +46,7 @@ const logoUrl = (path: string | null) => (path && supabase ? supabase.storage.fr
 const coverUrl = (path: string | null | undefined) => (path && supabase ? supabase.storage.from('store-covers').getPublicUrl(path).data.publicUrl : null);
 type LogoChange = { draft: { uri: string; mimeType: string; extension: string } | null; remove: boolean };
 
-// The overview (stores with their item counts, offers, owners, phones) is one load; a store's items are loaded
+// The overview (stores with their item counts, offers, phones) is one load; a store's items are loaded
 // only when that store is opened, instead of every item of every store at once.
 async function fetchAll() {
   if (!supabase) return null;
@@ -55,7 +56,9 @@ async function fetchAll() {
     (async () => {
       // the item count comes counted by the server, not as the items themselves
       // The cover column comes with a newer database: without it the cover field is hidden.
-      let result = await storeColumns(`${base},cover_path,store_items(count)`);
+      // So does the pause column: without it the pause card is hidden.
+      let result = await storeColumns(`${base},paused_until,cover_path,store_items(count)`);
+      if (result.error) result = await storeColumns(`${base},cover_path,store_items(count)`);
       if (result.error) result = await storeColumns(`${base},store_items(count)`);
       if (result.error) result = await storeColumns(base);
       if (result.error) result = await storeColumns(base.replace('logo_path,', ''));
@@ -67,29 +70,23 @@ async function fetchAll() {
   const rows = (s.data ?? []) as unknown as (AStore & { store_items?: { count: number }[] })[];
   const itemCounts: Record<string, number | null> = Object.fromEntries(rows.map((row) => [row.id, Array.isArray(row.store_items) ? row.store_items[0]?.count ?? 0 : null]));
   const stores = rows.map(({ store_items: _counted, ...store }) => store as AStore);
-  // Owners: older databases lack the table, then every store simply shows without an owner section.
-  let ow = await supabase.from('store_owners').select('store_id,user_id,phone');
-  // Before the owner-phone migration the column is missing: read without it.
-  if (ow.error) ow = (await supabase.from('store_owners').select('store_id,user_id')) as unknown as typeof ow;
-  const ownerRows = ow.error ? null : (ow.data ?? []);
-  let owners: AOwner[] = [];
-  if (ownerRows?.length) {
-    const names = await supabase.from('profiles').select('id,display_name').in('id', ownerRows.map((r) => r.user_id));
-    const byId = new Map((names.data ?? []).map((r) => [r.id, r.display_name as string | null]));
-    owners = ownerRows.map((r) => ({ store_id: r.store_id, user_id: r.user_id, name: byId.get(r.user_id)?.trim() || 'صاحب المحل', phone: (r as { phone?: string | null }).phone ?? null }));
-  }
   // Store phone numbers (administrators only); older databases lack the table, then the phone field is hidden.
   const ct = await supabase.from('store_contacts').select('store_id,phone');
   const contacts: Record<string, string> = ct.error ? {} : Object.fromEntries((ct.data ?? []).map((r) => [r.store_id, r.phone]));
   const coversSupported = rows.some((row) => 'cover_path' in row) || (rows.length === 0 && !s.error);
-  return { stores, itemCounts, offers: o.data as unknown as AOffer[], owners, ownersSupported: !!ownerRows, contacts, contactsSupported: !ct.error, coversSupported };
+  const pauseSupported = rows.some((row) => 'paused_until' in row);
+  return { stores, itemCounts, offers: o.data as unknown as AOffer[], contacts, contactsSupported: !ct.error, coversSupported, pauseSupported };
 }
 async function fetchStoreItems(storeId: string): Promise<AItem[] | null> {
   if (!supabase) return null;
-  const { data, error } = await supabase.from('store_items').select('id,store_id,category,name,unit,description,emoji,sort_order,fixed_price_minor').eq('store_id', storeId).order('sort_order').order('created_at');
-  return error ? null : (data as unknown as AItem[]);
+  const columns = 'id,store_id,category,name,unit,description,emoji,sort_order,fixed_price_minor';
+  const read = (list: string) => supabase!.from('store_items').select(list).eq('store_id', storeId).order('sort_order').order('created_at');
+  // The photo and «خلص» columns come with a newer database: without them those two controls are hidden.
+  let result = await read(`${columns},image_path,sold_out_until`);
+  if (result.error) result = await read(columns);
+  return result.error ? null : (result.data as unknown as AItem[]);
 }
-/** Only the three numbers of the «المزيد» card: no items, no owners. */
+/** Only the three numbers of the «المزيد» card: no items. */
 async function fetchCounts() {
   if (!supabase) return null;
   const [s, o] = await Promise.all([
@@ -130,7 +127,7 @@ type Sheet = { kind: 'item'; id: string | null } | { kind: 'offer'; id: string |
 export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: { theme: 'dark' | 'light'; Shell: ComponentType<ShellProps>; onBack?: () => void; onDetail?: (open: boolean) => void; onChanged?: () => void }) {
   const p = palettes[theme];
   const toast = useAppToast();
-  const [data, setData] = useState<{ stores: AStore[]; itemCounts: Record<string, number | null>; offers: AOffer[]; owners: AOwner[]; ownersSupported: boolean; contacts: Record<string, string>; contactsSupported: boolean; coversSupported: boolean } | null>(null);
+  const [data, setData] = useState<{ stores: AStore[]; itemCounts: Record<string, number | null>; offers: AOffer[]; contacts: Record<string, string>; contactsSupported: boolean; coversSupported: boolean; pauseSupported: boolean } | null>(null);
   // items of the stores opened so far (loaded when a store page opens)
   const [itemsByStore, setItemsByStore] = useState<Record<string, AItem[]>>({});
   const [itemsFailed, setItemsFailed] = useState<string | null>(null);
@@ -184,10 +181,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
       <View style={{ alignItems: 'center', padding: 30, gap: 12 }}>{failed ? <><Text style={{ color: p.muted, textAlign: 'center', lineHeight: 22 }}>ما قدرنا نحمّل المتاجر. إذا ما انطبقت هجرة المتاجر على قاعدة البيانات بعد، لازم تتطبّق أولاً.</Text><Pressable onPress={() => void load()} accessibilityRole="button" style={{ paddingHorizontal: 18, minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontWeight: '800' }}>إعادة المحاولة</Text></Pressable></> : <ActivityIndicator color={p.accent} />}</View>
     </Shell>;
   }
-  const { stores, itemCounts, offers, owners, ownersSupported, contacts, contactsSupported, coversSupported } = data;
-  const ownersOf = (storeId: string) => owners.filter((o) => o.store_id === storeId);
-  // A store can only be shown to customers once someone owns it: orders have to reach somebody.
-  const needsOwner = (storeId: string) => ownersSupported && ownersOf(storeId).length === 0;
+  const { stores, itemCounts, offers, contacts, contactsSupported, coversSupported, pauseSupported } = data;
   const activeCount = (storeId: string) => offers.filter((o) => o.store_id === storeId && o.active && !isEnded(o.ends_at)).length;
 
   // ---------- list ----------
@@ -207,7 +201,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
             <Text numberOfLines={1} style={{ color: p.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right' }}>{store.name}</Text>
             <Text numberOfLines={2} style={{ color: p.muted, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>{kindLabel(store.kind)} · {store.area}{extra ? ` · ${extra}` : ''}</Text>
           </View>
-          {needsOwner(store.id) ? chip('بدون صاحب', 'gold') : chip(store.visible ? 'ظاهر' : 'مخفي', store.visible ? 'ok' : 'mute')}
+          {store.visible && isPaused({ pausedUntil: store.paused_until ?? null }) ? chip('موقّف مؤقتاً', 'gold') : chip(store.visible ? 'ظاهر' : 'مخفي', store.visible ? 'ok' : 'mute')}
           <Sym name="chevron_left" size={18} color={p.muted} />
         </Pressable>;
       })}</View> : null}
@@ -229,6 +223,32 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
     const hiddenItems = Math.max(0, myItems.length - shownCount);
     const showMoreItems = () => { if (store) setItemsShown({ id: store.id, count: shownCount + ITEMS_STEP }); };
     const setVisible = (v: boolean) => { if (store) void run(() => supabase!.from('stores').update({ visible: v }).eq('id', store.id), v ? 'صار المحل ظاهر للزبائن.' : 'انخفى المحل عن الزبائن.'); };
+    const setPaused = (until: string | null) => { if (store) void run(() => supabase!.from('stores').update({ paused_until: until }).eq('id', store.id), until ? 'وقّفنا استقبال الطلبات. الزباين بيشوفوا المحل معلّق.' : 'رجع المحل يستقبل طلبات.'); };
+    const confirmPause = async (kind: 'hour' | 'tomorrow') => { if (await confirmDialog('توقيف استقبال الطلبات؟', kind === 'hour' ? 'المحل رح يظهر معلّق عند الزباين لمدة ساعة.' : 'المحل رح يظهر معلّق عند الزباين لبكرا الصبح.', 'توقيف')) setPaused(pauseUntil(kind)); };
+    // «خلص»: the item leaves the customers' menu until it is switched back on.
+    const setItemAvailable = (item: AItem, available: boolean) => void run(() => supabase!.from('store_items').update({ sold_out_until: available ? null : new Date(Date.now() + 100 * 365 * 86400000).toISOString() }).eq('id', item.id), available ? `رجع ${item.name} متوفر.` : `${item.name} خلص: انشال من قائمة الزباين لحتى ترجّعه.`);
+    const saveItem = (initial: AItem | null, v: ItemValues, photo: ItemPhotoChange) => void run(async () => {
+      if (!store) return { error: { message: 'no store' } };
+      // undefined = the photo is unchanged (also on a database without the photo column)
+      let image_path: string | null | undefined = photo.remove ? null : undefined;
+      let uploaded: string | null = null;
+      if (photo.draft) {
+        try {
+          const body = await fetch(photo.draft.uri).then((response) => response.arrayBuffer());
+          if (body.byteLength > 1_000_000) return { error: { message: 'item photo too large' } };
+          uploaded = `${store.id}/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.jpg`;
+          const { error: uploadError } = await supabase!.storage.from('store-item-images').upload(uploaded, body, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false });
+          if (uploadError) return { error: uploadError };
+        } catch { return { error: { message: 'item photo upload failed' } }; }
+        image_path = uploaded;
+      }
+      const values = { ...v, ...(image_path === undefined ? {} : { image_path }) };
+      const saved = initial ? await supabase!.from('store_items').update(values).eq('id', initial.id) : await supabase!.from('store_items').insert({ ...values, store_id: store.id, sort_order: myItems.length });
+      // The new file is not used when saving failed; the old one is not needed once it was replaced or removed.
+      if (saved.error && uploaded) void supabase!.storage.from('store-item-images').remove([uploaded]);
+      if (!saved.error && initial?.image_path && image_path !== undefined) void supabase!.storage.from('store-item-images').remove([initial.image_path]);
+      return saved;
+    }, 'انحفظ الصنف.', () => setSheet(null));
     const saveStore = (v: StoreValues, logo: LogoChange, phone: string, cover: LogoChange, after?: () => void) => void run(async () => {
       // Uploads a picked image to its bucket; undefined = unchanged, null = removed.
       const upload = async (bucket: 'store-logos' | 'store-covers', change: LogoChange): Promise<string | null | undefined> => {
@@ -266,18 +286,22 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
       <Sym name="chevron_left" size={18} color={p.muted} />
     </Pressable>;
     const groupTitle = (title: string) => <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right', marginTop: 4, paddingHorizontal: 2 }}>{title}</Text>;
-    content = <Shell title={store?.name ?? 'محل جديد'} subtitle={store ? `${kindLabel(store.kind)} · ${store.area}` : 'اكتب معلومات المحل وبعدين أضف أصنافه'} onBack={toList} actions={store ? (needsOwner(store.id) ? chip('بدون صاحب', 'gold') : chip(store.visible ? 'ظاهر' : 'مخفي', store.visible ? 'ok' : 'mute')) : undefined} onRefresh={() => void refresh()} refreshing={refreshing}>
+    content = <Shell title={store?.name ?? 'محل جديد'} subtitle={store ? `${kindLabel(store.kind)} · ${store.area}` : 'اكتب معلومات المحل وبعدين أضف أصنافه'} onBack={toList} actions={store ? chip(store.visible ? 'ظاهر' : 'مخفي', store.visible ? 'ok' : 'mute') : undefined} onRefresh={() => void refresh()} refreshing={refreshing}>
       <View style={{ ...rtl, flexDirection: 'row', padding: 4, borderRadius: 18, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, opacity: store ? 1 : 0.5 }}>
         {tabs.map((t) => { const on = tab === t.key; return <Pressable key={t.key} disabled={!store} onPress={() => store && setView({ kind: 'store', id: store.id, tab: t.key })} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ flex: 1, minHeight: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? p.accent : 'transparent' }}><Text style={{ color: on ? p.onAccent : p.muted, fontSize: 14, fontWeight: '900' }}>{t.label}</Text></Pressable>; })}
       </View>
 
       {store && tab === 'info' ? <>
         <View style={[box, { ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12 }]}>
-          <View style={{ flex: 1, gap: 2 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>ظاهر للزبائن</Text><Text style={{ color: needsOwner(store.id) && !store.visible ? p.goldFg : p.muted, fontSize: 12.5, textAlign: 'right' }}>{needsOwner(store.id) && !store.visible ? 'بيتفعّل بعد ما يربط الصاحب حسابه' : 'بيتفعّل بس إذا في صاحب مربوط'}</Text></View>
-          <Switch value={store.visible} disabled={busy || (needsOwner(store.id) && !store.visible)} onValueChange={setVisible} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={`إظهار ${store.name} للزبائن`} />
+          <View style={{ flex: 1, gap: 2 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>ظاهر للزبائن</Text><Text style={{ color: p.muted, fontSize: 12.5, textAlign: 'right' }}>{store.visible ? 'الزباين بيشوفوا المحل وبيطلبوا منه' : 'المحل مخفي عن الزباين'}</Text></View>
+          <Switch value={store.visible} disabled={busy} onValueChange={setVisible} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={`إظهار ${store.name} للزبائن`} />
         </View>
-        {ownersSupported ? <>{groupTitle('صاحب المحل')}<OwnerCard p={p} store={store} owners={ownersOf(store.id)} busy={busy}
-          onUnlink={(owner) => void del(`فك ربط ${owner.name}؟`, 'ما رح يقدر يشوف طلبات المحل بعدها، والمحل رح ينخفي عن الزبائن إذا ما ضل إلو صاحب.', () => supabase!.from('store_owners').delete().eq('store_id', owner.store_id).eq('user_id', owner.user_id), 'انفك الربط.')} /></> : null}
+        {pauseSupported ? (() => { const paused = isPaused({ pausedUntil: store.paused_until ?? null }); return <View style={{ ...rtl, gap: 10, padding: 14, borderRadius: 19, borderWidth: 1, borderColor: paused ? p.goldFg : p.border, backgroundColor: paused ? p.goldBg : p.surface }}>
+          <Text style={{ color: paused ? p.goldFg : p.text, fontSize: 14.5, fontWeight: '900', textAlign: 'right' }}>{paused ? `⏸️ استقبال الطلبات موقّف ${pauseEndLabel(store.paused_until ?? null)}` : '🟢 المحل عم يستقبل طلبات'}</Text>
+          <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{paused ? 'الزباين بيشوفوا المحل «معلّق» وما بيقدروا يطلبوا منه. الطلبات اللي وصلت قبل بتكمّل عادي.' : 'إذا المحل مسكّر اليوم أو مزدحم، وقّف الطلبات منه. بيظهر معلّق عند الزباين فوراً.'}</Text>
+          {paused ? <Pressable disabled={busy} onPress={() => setPaused(null)} accessibilityRole="button" style={{ minHeight: 46, borderRadius: 14, backgroundColor: p.accent, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : 1 }}><Text style={{ color: p.onAccent, fontSize: 14.5, fontWeight: '900' }}>رجّع استقبال الطلبات</Text></Pressable>
+            : <View style={{ flexDirection: 'row', gap: 8 }}>{([['hour', 'وقّف ساعة'], ['tomorrow', 'وقّف لبكرا الصبح']] as const).map(([kind, label]) => <Pressable key={kind} disabled={busy} onPress={() => void confirmPause(kind)} accessibilityRole="button" style={{ flex: 1, minHeight: 46, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : 1 }}><Text style={{ color: p.text, fontSize: 14, fontWeight: '900' }}>{label}</Text></Pressable>)}</View>}
+        </View>; })() : null}
         {groupTitle('المعلومات')}
         <View style={box}>
           {infoRow('basic', 'الاسم والنوع والمنطقة', `${kindLabel(store.kind)} · ${store.area}`, true)}
@@ -299,15 +323,16 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
           : groups.length === 0 ? <Text style={{ color: p.muted, textAlign: 'center', lineHeight: 22 }}>ما في أصناف. أضف أول صنف.</Text> : null}
         {groups.map((g) => <View key={g.category} style={{ gap: 8 }}>
           <Text style={{ color: p.text, fontSize: 14, fontWeight: '900', textAlign: 'right' }}>{g.category}</Text>
-          <View style={box}>{g.rows.map((item, index) => <Pressable key={item.id} onPress={() => setSheet({ kind: 'item', id: item.id })} accessibilityRole="button" accessibilityLabel={`تعديل ${item.name}`} style={({ pressed }) => ({ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: index ? 1 : 0, borderTopColor: p.border, opacity: pressed ? 0.75 : 1 })}>
-            {tile(item.emoji)}
-            <View style={{ flex: 1, minWidth: 0, gap: 3 }}><Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{item.name}</Text><Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{item.unit}{item.fixed_price_minor ? ` · ${amountLabel(item.fixed_price_minor)}` : ''}{item.description ? ` · ${item.description}` : ''}</Text>{myOffers.some((o) => o.item_id === item.id) ? <View style={{ flexDirection: 'row' }}>{chip('🎁 عليه عرض', 'gold')}</View> : null}</View>
-            <Sym name="chevron_left" size={18} color={p.muted} />
-          </Pressable>)}</View>
+          <View style={box}>{g.rows.map((item, index) => { const out = isSoldOut({ soldOutUntil: item.sold_out_until ?? null }); return <View key={item.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}><Pressable onPress={() => setSheet({ kind: 'item', id: item.id })} accessibilityRole="button" accessibilityLabel={`تعديل ${item.name}`} style={({ pressed }) => ({ flex: 1, minWidth: 0, ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, opacity: pressed ? 0.75 : out ? 0.55 : 1 })}>
+            {item.image_path ? <Image source={{ uri: storeItemImageUrl(item.image_path) }} cachePolicy="memory-disk" contentFit="cover" style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: p.raised }} accessibilityLabel={`صورة ${item.name}`} /> : tile(item.emoji)}
+            <View style={{ flex: 1, minWidth: 0, gap: 3 }}><Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{item.name}</Text><Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{item.unit}{item.fixed_price_minor ? ` · ${amountLabel(item.fixed_price_minor)}` : ''}{item.description ? ` · ${item.description}` : ''}</Text>{out || myOffers.some((o) => o.item_id === item.id) ? <View style={{ flexDirection: 'row', gap: 6 }}>{out ? chip('خلص · مخفي عن الزباين', 'mute') : null}{myOffers.some((o) => o.item_id === item.id) ? chip('🎁 عليه عرض', 'gold') : null}</View> : null}</View>
+          </Pressable>
+            {'sold_out_until' in item ? <Switch value={!out} disabled={busy} onValueChange={(next) => setItemAvailable(item, next)} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={`${item.name}: ${out ? 'خلص' : 'متوفر'}`} /> : <Sym name="chevron_left" size={18} color={p.muted} />}
+          </View>; })}</View>
         </View>)}
         {hiddenItems > 0 ? <Pressable onPress={showMoreItems} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 13.5, fontWeight: '800' }}>عرض باقي الأصناف ({hiddenItems})</Text></Pressable> : null}
         <OnScrollEnd onEnd={showMoreItems} enabled={hiddenItems > 0} />
-        <View style={{ ...rtl, flexDirection: 'row', gap: 8, padding: 12, borderRadius: 14, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border }}><Sym name="info" size={16} color={p.muted} /><Text style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 19 }}>{isFixedMenuStore(store.kind) ? 'أصناف المطعم والعصرونية ومحل العصائر لازم يكون لها سعر ثابت. الزبون يختار الصنف والكمية، والطلبات الخاصة توصل للمحل كنص.' : 'فينا نحدد سعر ثابت للوجبات والقطع. الأصناف بدون سعر بتضل بالوزن أو بالمبلغ، وصاحب المحل بيأكد السعر النهائي للطلب.'}</Text></View>
+        <View style={{ ...rtl, flexDirection: 'row', gap: 8, padding: 12, borderRadius: 14, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border }}><Sym name="info" size={16} color={p.muted} /><Text style={{ flex: 1, color: p.muted, fontSize: 12, lineHeight: 19 }}>{isFixedMenuStore(store.kind) ? 'أصناف المطعم والعصرونية ومحل العصائر لازم يكون لها سعر ثابت. الزبون يختار الصنف والكمية، والطلبات الخاصة بتوصل للسائق كنص. زر التشغيل جنب كل صنف: طفّيه لما يخلص الصنف.' : 'فينا نحدد سعر ثابت للأصناف اللي سعرها معروف. الأصناف بدون سعر بتضل بالوزن أو بالمبلغ، والسائق بيسجّل المبلغ اللي دفعه عند المحل. زر التشغيل جنب كل صنف: طفّيه لما يخلص الصنف.'}</Text></View>
       </> : null}
 
       {store && tab === 'offers' ? <>
@@ -325,9 +350,9 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
         </View>; })}</View> : null}
       </> : null}
 
-      {store && sheet?.kind === 'item' ? <ItemSheet p={p} busy={busy} fixedPriceRequired={isFixedMenuStore(store.kind)} initial={sheet.id ? myItems.find((i) => i.id === sheet.id) ?? null : null} categories={[...new Set(myItems.map((i) => i.category))]} onClose={() => setSheet(null)}
-        onDelete={sheet.id ? () => { const item = myItems.find((i) => i.id === sheet.id); if (item) void del(`حذف ${item.name}؟`, 'العروض المربوطة بهذا الصنف رح تنحذف كمان.', () => supabase!.from('store_items').delete().eq('id', item.id), 'انحذف الصنف.', () => setSheet(null)); } : undefined}
-        onSave={(v) => void run(() => sheet.id ? supabase!.from('store_items').update(v).eq('id', sheet.id) : supabase!.from('store_items').insert({ ...v, store_id: store.id, sort_order: myItems.length }), 'انحفظ الصنف.', () => setSheet(null))} /> : null}
+      {store && sheet?.kind === 'item' ? <ItemSheet p={p} busy={busy} fixedPriceRequired={isFixedMenuStore(store.kind)} photoSupported={!itemsLoading && (myItems.length === 0 ? pauseSupported : 'image_path' in myItems[0])} initial={sheet.id ? myItems.find((i) => i.id === sheet.id) ?? null : null} categories={[...new Set(myItems.map((i) => i.category))]} onClose={() => setSheet(null)}
+        onDelete={sheet.id ? () => { const item = myItems.find((i) => i.id === sheet.id); if (item) void del(`حذف ${item.name}؟`, 'العروض المربوطة بهذا الصنف رح تنحذف كمان.', async () => { const deleted = await supabase!.from('store_items').delete().eq('id', item.id); if (!deleted.error && item.image_path) void supabase!.storage.from('store-item-images').remove([item.image_path]); return deleted; }, 'انحذف الصنف.', () => setSheet(null)); } : undefined}
+        onSave={(v, photo) => saveItem(sheet.id ? myItems.find((i) => i.id === sheet.id) ?? null : null, v, photo)} /> : null}
       {store && sheet?.kind === 'offer' ? <OfferSheet p={p} busy={busy} items={myItems} initial={sheet.id ? offers.find((o) => o.id === sheet.id) ?? null : null} onClose={() => setSheet(null)}
         onDelete={sheet.id ? () => { const id = sheet.id as string; void del('حذف العرض؟', 'ما فينا نرجّعه.', () => supabase!.from('store_offers').delete().eq('id', id), 'انحذف العرض.', () => setSheet(null)); } : undefined}
         onSave={(v) => void run(() => sheet.id ? supabase!.from('store_offers').update(v).eq('id', sheet.id) : supabase!.from('store_offers').insert({ ...v, store_id: store.id, active: true }), 'انحفظ العرض.', () => setSheet(null))} /> : null}
@@ -472,6 +497,7 @@ function StoreForm({ p, busy, initial, phoneInitial, phoneSupported, coversSuppo
 }
 
 type ItemValues = { category: string; name: string; unit: string; description: string | null; emoji: string; fixed_price_minor: number | null };
+type ItemPhotoChange = { draft: ShrunkPhoto | null; remove: boolean };
 const ITEM_UNITS = ['كيلو', 'غرام', 'حبة', 'عبوة', 'كيس', 'ربطة', 'صحن', 'وجبة', 'سندويشة', 'لتر', 'قطعة', 'علبة', 'باكيت', 'قارورة', 'صندوق', 'زوج', 'دستة', 'كوب', 'نفر', 'فروج'];
 const UNIT_GROUPS: { title: string; units: string[] }[] = [
   { title: 'الوزن والسوائل', units: ['كيلو', 'غرام', 'لتر', 'كوب', 'قارورة'] },
@@ -485,7 +511,24 @@ const CATEGORY_GROUPS: { title: string; match: RegExp }[] = [
   { title: 'مشروبات', match: /قهوة|بن|شاي|متة|مشروبات/i },
   { title: 'مونة ومستلزمات', match: /مونة|مرطبانات|عسل|دبس|طحينة|حلويات|خبز|ناشفة|زيوت|خلّ|خل |صلصات/i },
 ];
-function ItemSheet({ p, busy, fixedPriceRequired, initial, categories, onSave, onClose, onDelete }: { p: Palette; busy: boolean; fixedPriceRequired: boolean; initial: AItem | null; categories: string[]; onSave: (v: ItemValues) => void; onClose: () => void; onDelete?: () => void }) {
+function ItemSheet({ p, busy, fixedPriceRequired, photoSupported, initial, categories, onSave, onClose, onDelete }: { p: Palette; busy: boolean; fixedPriceRequired: boolean; photoSupported: boolean; initial: AItem | null; categories: string[]; onSave: (v: ItemValues, photo: ItemPhotoChange) => void; onClose: () => void; onDelete?: () => void }) {
+  const toast = useAppToast();
+  // The item photo: picked square, made smaller, uploaded on save.
+  const [photoDraft, setPhotoDraft] = useState<ShrunkPhoto | null>(null);
+  const [photoRemoved, setPhotoRemoved] = useState(false);
+  const [pickingPhoto, setPickingPhoto] = useState(false);
+  const pickPhoto = async () => {
+    setPickingPhoto(true);
+    try {
+      const picked = await launchPhotoPicker({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.75, exif: false });
+      if (!picked || picked.canceled || !picked.assets[0]) return;
+      const shrunk = await shrinkPhoto(picked.assets[0], 720, 0.58);
+      if (!shrunk) { toast('ما قدرنا نضغط الصورة. جرّب صورة ثانية.'); return; }
+      setPhotoDraft(shrunk); setPhotoRemoved(false);
+    } catch { toast('ما قدرنا نفتح الصور. حاول مرة ثانية.'); }
+    finally { setPickingPhoto(false); }
+  };
+  const shownPhoto = photoDraft ? photoDraft.uri : initial?.image_path && !photoRemoved ? storeItemImageUrl(initial.image_path) : null;
   const [category, setCategory] = useState(initial?.category ?? categories[0] ?? '');
   const [customUnit, setCustomUnit] = useState(!!initial?.unit && !ITEM_UNITS.includes(initial.unit));
   const [categoryQuery, setCategoryQuery] = useState('');
@@ -505,6 +548,15 @@ function ItemSheet({ p, busy, fixedPriceRequired, initial, categories, onSave, o
   const shownQuickUnits = [...new Set([...quickUnits, ...(!customUnit && unit && !quickUnits.includes(unit) ? [unit] : [])])];
   return <Sheet_ p={p} title={initial ? 'تعديل الصنف' : 'صنف جديد'} onClose={onClose}>
     <Field p={p} label="اسم الصنف" value={name} onChange={setName} max={60} placeholder="مثال: بندورة" />
+    {photoSupported ? <View style={{ gap: 7 }}><Label p={p}>صورة الصنف (اختيارية)</Label>
+      <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 10, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.bg }}>
+        <View style={{ width: 82, height: 82, borderRadius: 15, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>{shownPhoto ? <Image key={shownPhoto} source={{ uri: shownPhoto }} contentFit="cover" cachePolicy="memory-disk" style={{ width: '100%', height: '100%' }} accessibilityLabel="صورة الصنف" /> : <Text style={{ fontSize: 31 }}>{emoji || '🛒'}</Text>}</View>
+        <View style={{ flex: 1, gap: 8 }}>
+          <Pressable disabled={busy || pickingPhoto} onPress={() => void pickPhoto()} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 13, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center', opacity: busy || pickingPhoto ? 0.5 : 1 }}>{pickingPhoto ? <ActivityIndicator color={p.text} /> : <Text style={{ color: p.text, fontSize: 13.5, fontWeight: '900' }}>{shownPhoto ? 'تغيير الصورة' : '＋ اختيار صورة'}</Text>}</Pressable>
+          {shownPhoto ? <Pressable disabled={busy || pickingPhoto} onPress={() => { setPhotoDraft(null); setPhotoRemoved(!!initial?.image_path); }} accessibilityRole="button" style={{ minHeight: 32, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.danger, fontSize: 12, fontWeight: '800' }}>إزالة الصورة</Text></Pressable> : <Text style={{ color: p.muted, fontSize: 11, lineHeight: 16, textAlign: 'right' }}>بنصغّر الصورة قبل رفعها. بلا صورة بيظهر الإيموجي.</Text>}
+        </View>
+      </View>
+    </View> : null}
     <View style={{ gap: 8 }}><Label p={p}>القسم</Label>
       <View style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 38, paddingHorizontal: 10, borderRadius: 12, backgroundColor: p.raised }}><Text style={{ color: p.muted, fontSize: 12 }}>القسم المختار</Text><Text numberOfLines={1} style={{ color: p.accent, fontSize: 13, fontWeight: '900', flex: 1, textAlign: 'right' }}>{category || '—'}</Text></View>
       <TextInput value={categoryQuery} onChangeText={(value) => { const next = value.slice(0, 40); setCategoryQuery(next); if (!categories.length) setCategory(next.trim()); }} maxLength={40} placeholder="ابحث عن قسم أو اكتب قسماً جديداً" placeholderTextColor={p.muted} accessibilityLabel="ابحث عن قسم أو اكتب قسماً جديداً" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 11, fontSize: 15, minHeight: 48, textAlign: 'right', writingDirection: 'rtl' }} />
@@ -524,7 +576,7 @@ function ItemSheet({ p, busy, fixedPriceRequired, initial, categories, onSave, o
     <View style={{ gap: 7 }}><Label p={p}>{fixedPriceRequired ? 'السعر الثابت (مطلوب)' : 'السعر الثابت (اختياري)'}</Label><TextInput value={fixedPriceText} onChangeText={(value) => setFixedPriceText(value.replace(/[^0-9٠-٩]/g, '').slice(0, 10))} keyboardType="number-pad" placeholder={fixedPriceRequired ? 'سعر الوجبة بالليرة السورية' : 'اتركه فارغاً للأصناف بالوزن أو المبلغ'} placeholderTextColor={p.muted} accessibilityLabel="السعر الثابت للصنف بالليرة السورية" style={{ color: p.text, backgroundColor: p.bg, borderColor: fixedPriceInvalid ? p.danger : p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'right', writingDirection: 'rtl' }} />{fixedPriceInvalid ? <Text style={{ color: p.danger, fontSize: 12, textAlign: 'right' }}>أدخل سعراً صحيحاً بين 1 و {MAX_FIXED_PRICE.toLocaleString('en-US')} ل.س.</Text> : fixedPrice !== null ? <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{amountLabel(fixedPrice)} / {unit || 'الوحدة'}</Text> : fixedPriceRequired ? <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>لا يمكن حفظ هالصنف بلا سعر ثابت.</Text> : null}</View>
     <Field p={p} label="وصف قصير (اختياري)" value={description} onChange={setDescription} max={80} />
     <Field p={p} label="إيموجي" value={emoji} onChange={setEmoji} max={8} />
-    <SaveBtn p={p} label="حفظ" disabled={!valid} busy={busy} onPress={() => onSave({ category: category.trim(), name: name.trim(), unit: unit.trim(), description: description.trim() || null, emoji: emoji.trim(), fixed_price_minor: fixedPrice })} />
+    <SaveBtn p={p} label="حفظ" disabled={!valid} busy={busy} onPress={() => onSave({ category: category.trim(), name: name.trim(), unit: unit.trim(), description: description.trim() || null, emoji: emoji.trim(), fixed_price_minor: fixedPrice }, { draft: photoDraft, remove: photoRemoved })} />
     {onDelete ? <DeleteBtn p={p} label="حذف الصنف" onPress={onDelete} disabled={busy} /> : null}
   </Sheet_>;
 }
@@ -549,52 +601,4 @@ function OfferSheet({ p, busy, items, initial, onSave, onClose, onDelete }: { p:
     <SaveBtn p={p} label="حفظ العرض" disabled={!itemId || !reward.trim()} busy={busy} onPress={() => { const base = { item_id: itemId, need, reward: reward.trim(), emoji: emoji.trim() || '🎁' }; onSave(duration === 'keep' ? base : { ...base, ends_at: endsIn(DURATIONS.find((d) => d.key === duration)?.days ?? null) }); }} />
     {onDelete ? <DeleteBtn p={p} label="حذف العرض" onPress={onDelete} disabled={busy} /> : null}
   </Sheet_>;
-}
-
-// ---------------------------------------------------------------------------------------------
-// «صاحب المحل»: who owns the store, an invite code for a new owner, and the visibility switch
-// (it stays off until an owner is linked, because every order has to reach somebody).
-function OwnerCard({ p, store, owners, busy, onUnlink }: { p: Palette; store: AStore; owners: AOwner[]; busy: boolean; onUnlink: (owner: AOwner) => void }) {
-  const toast = useAppToast();
-  const [code, setCode] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
-  const linked = owners.length > 0;
-  const makeCode = async () => {
-    if (creating || !supabase) return;
-    if (code && !(await ask('رمز جديد؟', 'الرمز القديم رح يبطل يشتغل.', 'رمز جديد'))) return;
-    setCreating(true);
-    const { data, error } = await supabase.rpc('admin_create_store_invite', { p_store_id: store.id });
-    setCreating(false);
-    if (error || !data) { toast('ما قدرنا ننشئ الرمز. تأكد من الاتصال وأنو هجرة صاحب المحل منطبقة.'); return; }
-    setCode(data);
-  };
-  const message = code ? `رمز محل ${store.name} على لَبّيك: ${code}\nحمّل تطبيق لَبّيك، سجّل حساب، وروح لـ «حسابي» ← «عندي رمز محل» واكتب الرمز. الرمز صالح 7 أيام ولمرة وحدة.` : '';
-  const copy = async () => {
-    try { const clipboard = await import('expo-clipboard'); await clipboard.setStringAsync(code ?? ''); toast('اننسخ الرمز.'); } catch { toast('ما قدرنا ننسخ الرمز. شاركه بدالها.'); }
-  };
-  return <View style={{ ...rtl, borderRadius: 19, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, padding: 14, gap: 12 }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-      <View style={{ width: 40, height: 40, borderRadius: 13, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Sym name="person" size={21} color={p.accent} /></View>
-      <View style={{ flex: 1 }}><Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right' }}>صاحب المحل</Text><Text style={{ color: p.muted, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>{linked ? 'الطلبات بتوصله، وبيدير القائمة وبيوقّف الطلبات.' : 'لازم يكون للمحل صاحب حتى يظهر للزبائن.'}</Text></View>
-    </View>
-    {owners.map((owner) => <View key={owner.user_id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: 14, backgroundColor: p.okBg }}>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={{ color: p.okFg, fontSize: 14.5, fontWeight: '900', textAlign: 'right' }}>✓ {owner.name}</Text>
-        <Text selectable style={{ color: owner.phone ? p.text : p.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'ltr' }}>{owner.phone ?? 'لسا ما حط رقمو'}</Text>
-      </View>
-      {owner.phone ? <Pressable onPress={() => void Linking.openURL(`tel:${owner.phone}`)} accessibilityRole="button" accessibilityLabel={`اتصال بـ ${owner.name}`} style={{ width: 40, height: 36, borderRadius: 11, backgroundColor: p.accent, alignItems: 'center', justifyContent: 'center' }}><Sym name="call" size={18} color={p.onAccent} /></Pressable> : null}
-      <Pressable disabled={busy} onPress={() => onUnlink(owner)} accessibilityRole="button" accessibilityLabel={`فك ربط ${owner.name}`} style={{ minHeight: 36, paddingHorizontal: 12, borderRadius: 11, borderWidth: 1, borderColor: p.danger, justifyContent: 'center' }}><Text style={{ color: p.danger, fontSize: 12.5, fontWeight: '800' }}>فك الربط</Text></Pressable>
-    </View>)}
-    {code ? <View style={{ gap: 10, padding: 12, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.raised }}>
-      <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>رمز الدعوة (7 أيام، لمرة وحدة)</Text>
-      <Text selectable style={{ color: p.text, fontSize: 26, fontWeight: '900', letterSpacing: 3, textAlign: 'center', writingDirection: 'ltr' }}>{code}</Text>
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        <Pressable onPress={() => void copy()} accessibilityRole="button" style={{ flex: 1, minHeight: 46, borderRadius: 14, borderWidth: 1, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 14, fontWeight: '800' }}>نسخ</Text></Pressable>
-        <Pressable onPress={() => void Share.share({ message }).catch(() => undefined)} accessibilityRole="button" style={{ flex: 1, minHeight: 46, borderRadius: 14, backgroundColor: p.accent, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.onAccent, fontSize: 14, fontWeight: '900' }}>مشاركة</Text></Pressable>
-      </View>
-    </View> : null}
-    <Pressable disabled={creating} onPress={() => void makeCode()} accessibilityRole="button" style={{ minHeight: 50, borderRadius: 16, backgroundColor: linked ? p.raised : p.accent, borderWidth: linked ? 1 : 0, borderColor: p.border, alignItems: 'center', justifyContent: 'center', opacity: creating ? 0.5 : 1 }}>
-      {creating ? <ActivityIndicator color={linked ? p.text : p.onAccent} /> : <Text style={{ color: linked ? p.text : p.onAccent, fontSize: 15, fontWeight: '900' }}>{code ? 'رمز دعوة جديد' : linked ? 'إضافة صاحب آخر' : 'إنشاء رمز دعوة للصاحب'}</Text>}
-    </Pressable>
-  </View>;
 }

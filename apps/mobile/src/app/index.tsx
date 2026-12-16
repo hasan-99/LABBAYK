@@ -45,7 +45,6 @@ import { OnboardingFlow } from '@/components/Onboarding';
 import { StoreBasket, StoreCelebration, StoreCirclesRow, StoreLogoBadge, StoresFlow, type Celebration } from '@/components/Stores';
 import { useStores } from '@/lib/stores-data';
 import { AdminStoresPage } from '@/components/AdminStores';
-import { StoreOwnerWorkspace } from '@/components/StoreOwner';
 import { onRoleRefresh } from '@/lib/role-refresh';
 import { addCustomLine, addLine, buildOrderBlock, changeLineQty, earnedOffers, qtyByItem, setLineNote, stripOrderBlock, type Store, type StoreLine, type StoreMode } from '@/lib/stores';
 import { AppExtrasSection } from '@/components/AppExtrasSection';
@@ -969,7 +968,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   const [ordersSyncedAt, setOrdersSyncedAt] = useState('');
   const [purchaseDrafts, setPurchaseDrafts] = useState<Record<string,string>>({});
   // Orders placed with a partner store: the store's own invoice total (entered by its owner) is what the driver pays.
-  const [storeFacts, setStoreFacts] = useState<Record<string, { storeId: string | null; storeName: string | null; storeArea?: string | null; price: number | null; status: string | null }>>({});
+  const [storeFacts, setStoreFacts] = useState<Record<string, { storeId: string | null; storeName: string | null; storeArea?: string | null; phone?: string | null }>>({});
   const [storeFactsLoaded, setStoreFactsLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -1018,14 +1017,19 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       setActiveOrdersCount(currentOrders.length);
       setStoreFactsLoaded(false);
       if (currentOrders.length) {
-        const { data: facts, error: factsError } = await supabase.from('orders').select('id,store_id,store_price_minor,store_status').in('id', currentOrders.map((order) => order.id));
+        // Which shop each order is bought from, and that shop's number (the number needs a newer database: without it there is just no call button).
+        const [{ data: facts, error: factsError }, phoneResult] = await Promise.all([
+          supabase.from('orders').select('id,store_id').in('id', currentOrders.map((order) => order.id)),
+          Promise.resolve(supabase.rpc('driver_store_phones')).then((result) => result, () => ({ data: null, error: true as const })),
+        ]);
+        const storePhones: Record<string, string> = Object.fromEntries((phoneResult.error ? [] : phoneResult.data ?? []).map((row) => [row.order_id, row.phone]));
         if (factsError || !facts) setStoreFacts({});
         else {
           const storeIds = [...new Set(facts.flatMap((row) => row.store_id ? [row.store_id] : []))];
           const { data: stores } = storeIds.length ? await supabase.from('stores').select('id,name,area').in('id', storeIds) : { data: [] };
           const storeNames = Object.fromEntries((stores ?? []).map((row) => [row.id, row.name]));
           const storeAreas = Object.fromEntries((stores ?? []).map((row) => [row.id, row.area]));
-          setStoreFacts(Object.fromEntries(facts.map((row) => [row.id, { storeId: row.store_id, storeName: row.store_id ? storeNames[row.store_id] ?? 'المحل' : null, storeArea: row.store_id ? storeAreas[row.store_id] ?? null : null, price: row.store_price_minor, status: row.store_status }])));
+          setStoreFacts(Object.fromEntries(facts.map((row) => [row.id, { storeId: row.store_id, storeName: row.store_id ? storeNames[row.store_id] ?? 'المحل' : null, storeArea: row.store_id ? storeAreas[row.store_id] ?? null : null, phone: row.store_id ? storePhones[row.id] ?? null : null }])));
           setStoreFactsLoaded(true);
         }
       } else { setStoreFacts({}); setStoreFactsLoaded(true); }
@@ -1230,16 +1234,14 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     const existing = activeOrders.find((order) => order.id === orderId)?.purchase_amount_minor ?? null;
     const draft = (purchaseDrafts[orderId] ?? '').trim();
     const fact = storeFacts[orderId]?.storeId ? storeFacts[orderId] : undefined;
-    if (fact && fact.price === null) { setMessage('استنى المحل يجهّز الطلب ويسجّل المبلغ. إذا تأخر، تواصل مع الإدارة.'); return; }
-    const amount = fact?.price ?? (draft ? Number(draft) : existing);
+    const amount = draft ? Number(draft) : existing;
     if (amount === null || !Number.isSafeInteger(amount) || amount < 0) { setMessage('أدخل قيمة المشتريات بالليرة السورية كرقم صحيح.'); return; }
     setBusy(true); setMessage('');
     if (amount !== existing) {
       const { error: recordError } = await supabase.rpc('record_order_purchase', { p_order_id: orderId, p_purchase_amount_minor: amount });
       if (recordError) {
         setBusy(false);
-        if (/Amount must match|Store has not priced/i.test(recordError.message)) { setMessage('المحل غيّر فاتورة الطلب (أو لسا ما سجّلها). حدّثنا المبلغ، راجعه وجرّب مرة ثانية.'); void refreshNow(); }
-        else setMessage('ما قدرنا نسجل المشتريات. تأكد من حالة الطلب.');
+        setMessage('ما قدرنا نسجل المشتريات. تأكد من حالة الطلب.');
         return;
       }
     }
@@ -1248,7 +1250,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       : await supabase.rpc('confirm_order_purchase', { p_order_id: orderId });
     setBusy(false);
     if (confirmError) { setMessage('انسجل المبلغ لكن ما قدرنا نأكد الشراء. جرّب مرة ثانية.'); void refreshNow(); return; }
-    patchOrder(orderId, { status: 'purchased', purchase_amount_minor: amount }); setMessage(fact?.storeId ? `دفعت الفاتورة واستلمت الطلب من ${fact.storeName ?? 'المحل'}. ابدأ التوصيل لما تكون جاهز.` : 'تم تأكيد الشراء. ابدأ التوصيل لما تكون جاهز.'); void refreshNow();
+    patchOrder(orderId, { status: 'purchased', purchase_amount_minor: amount }); setMessage(fact?.storeId ? `تسجّل المبلغ واستلامك للطلب من ${fact.storeName ?? 'المحل'}. ابدأ التوصيل لما تكون جاهز.` : 'تم تأكيد الشراء. ابدأ التوصيل لما تكون جاهز.'); void refreshNow();
   };
   const startDelivery = async (orderId: string) => {
     if (!supabase || !online || operationsAreStale) { setMessage('هالإجراء يحتاج اتصالاً بالخادم. تأكد من الإنترنت وحدّث الصفحة.'); return; }
@@ -1462,12 +1464,13 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       {order.loyalty_discount_minor ? <Text style={{ color: c.muted, fontSize: 11.5, textAlign: 'right' }}>{isFreeDelivery(order.delivery_fee_minor, order.loyalty_discount_minor) ? 'توصيل ببلاش للزبون (هدية الترحيب): لا تاخد منه أجرة توصيل. ما عليك عمولة عن هالطلب، والإدارة بتتفاهم معك عليه.' : 'خصم النقاط بينخصم من عمولة لَبّيك أول، فربحك من الأجرة ما بيتأثر إلا إذا الخصم أكبر من العمولة.'}</Text> : null}
       {['purchased', 'delivering'].includes(order.status) && order.purchase_amount_minor !== null && <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#B7FF30', borderRadius: 13, paddingHorizontal: 13, minHeight: 40 }}><Text style={{ color: '#0B1411', fontSize: 12.5, fontWeight: '800' }}>المطلوب تحصيله من الزبون</Text><Text style={{ color: '#0B1411', fontSize: 16, fontWeight: '900' }}>{numberFormatter.format(order.purchase_amount_minor + order.delivery_fee_minor - (order.loyalty_discount_minor ?? 0))} ل.س</Text></View>}
       <DriverImagesRow orderId={order.id} />
+      {storeFacts[order.id]?.phone && ['accepted', 'assigned', 'shopping', 'awaiting_approval'].includes(order.status) ? <Pressable onPress={() => void Linking.openURL(`tel:${storeFacts[order.id].phone}`).catch(() => setMessage('ما قدرنا نفتح الاتصال.'))} accessibilityRole="button" accessibilityLabel={`اتصال بـ ${storeFacts[order.id].storeName ?? 'المحل'}`} style={{ minHeight: 46, borderRadius: 15, borderWidth: 1, borderColor: c.border, backgroundColor: c.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: c.text, fontSize: 14, fontWeight: '900' }}>📞 اتصل بـ {storeFacts[order.id].storeName ?? 'المحل'}</Text></Pressable> : null}
       {['accepted', 'assigned'].includes(order.status) && <Pressable disabled={locked} onPress={() => void startShopping(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>{storeFacts[order.id]?.storeId ? '🏪 عالطريق للمحل ←' : 'بدء التسوق ←'}</Text></Pressable>}
       {order.status === 'shopping' && <View style={{ gap: 7 }}>
-        <Text style={{ color: c.text, fontSize: 13, fontWeight: '800', textAlign: 'right' }}>{storeFacts[order.id]?.storeId ? `فاتورة ${storeFacts[order.id].storeName} · ل.س` : 'المبلغ اللي دفعته عند الصندوق · ل.س'}</Text>
-        {storeFacts[order.id]?.storeId ? <Text style={{ color: c.muted, fontSize: 12, lineHeight: 19, textAlign: 'right' }}>{storeFacts[order.id].status === 'preparing' ? `🏪 ${storeFacts[order.id].storeName} عم يجهّز الطلب. رح تقدر تأكد الدفع والاستلام لما يصير جاهز.` : storeFacts[order.id].status === 'ready' ? `🏪 ادفع فاتورة ${storeFacts[order.id].storeName} وخد الطلب من المحل، بعدين أكّد الاستلام هون.` : storeFacts[order.id].status === 'picked' ? `🏪 سجّل السائق استلام الطلب من ${storeFacts[order.id].storeName}.` : `🏪 الطلب من ${storeFacts[order.id].storeName}. بانتظار ردّ المحل.`}</Text> : null}
-        <TextInput editable={!storeFacts[order.id]?.storeId} value={storeFacts[order.id]?.price != null ? String(storeFacts[order.id].price) : (purchaseDrafts[order.id] ?? (order.purchase_amount_minor !== null ? String(order.purchase_amount_minor) : ''))} onChangeText={(value) => setPurchaseDrafts((current) => ({ ...current, [order.id]: value.replace(/\D/g, '') }))} keyboardType="number-pad" textAlign="left" placeholder="مثال: 25000" placeholderTextColor="#839188" style={[s.field, { fontSize: 20, fontWeight: '900', color: c.primary, textAlign: 'left', writingDirection: 'ltr' }]} accessibilityLabel="قيمة المشتريات" />
-        <Pressable disabled={locked || !storeFactsLoaded || (storeFacts[order.id]?.storeId ? !['ready', 'picked'].includes(storeFacts[order.id].status ?? '') : false)} onPress={() => void confirmPurchase(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>{busy ? 'لحظة…' : storeFacts[order.id]?.storeId ? `دفعت واستلمت من ${storeFacts[order.id].storeName ?? 'المحل'} ←` : 'تأكيد الشراء ←'}</Text></Pressable>
+        <Text style={{ color: c.text, fontSize: 13, fontWeight: '800', textAlign: 'right' }}>{storeFacts[order.id]?.storeId ? `المبلغ اللي دفعته عند ${storeFacts[order.id].storeName ?? 'المحل'} · ل.س` : 'المبلغ اللي دفعته عند الصندوق · ل.س'}</Text>
+        {storeFacts[order.id]?.storeId ? <Text style={{ color: c.muted, fontSize: 12, lineHeight: 19, textAlign: 'right' }}>{`🏪 اشترِ الطلب من ${storeFacts[order.id].storeName ?? 'المحل'} وادفع ثمنه، واكتب هون المبلغ اللي دفعته بالظبط، بعدين أكّد الاستلام.`}</Text> : null}
+        <TextInput value={purchaseDrafts[order.id] ?? (order.purchase_amount_minor !== null ? String(order.purchase_amount_minor) : '')} onChangeText={(value) => setPurchaseDrafts((current) => ({ ...current, [order.id]: value.replace(/\D/g, '') }))} keyboardType="number-pad" textAlign="left" placeholder="مثال: 25000" placeholderTextColor="#839188" style={[s.field, { fontSize: 20, fontWeight: '900', color: c.primary, textAlign: 'left', writingDirection: 'ltr' }]} accessibilityLabel="قيمة المشتريات" />
+        <Pressable disabled={locked || !storeFactsLoaded} onPress={() => void confirmPurchase(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>{busy ? 'لحظة…' : storeFacts[order.id]?.storeId ? `دفعت واستلمت من ${storeFacts[order.id].storeName ?? 'المحل'} ←` : 'تأكيد الشراء ←'}</Text></Pressable>
       </View>}
       {!operationsAreStale && order.status === 'purchased' && <Pressable disabled={locked} onPress={() => void startDelivery(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>بدء التوصيل ←</Text></Pressable>}
       {order.status === 'delivering' && <Pressable disabled={locked} onPress={() => void startDeliveryPhoto(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>📷 تصوير التسليم</Text></Pressable>}
@@ -1526,7 +1529,8 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
         </View>
         <View style={s.liveCard}>
           <View style={s.liveCardTop}><LiveOfferBadge expiresAt={live.expires_at}/><Text style={s.liveCardCode}>{'#'+live.id.slice(0,8)}</Text></View>
-          <View style={s.liveRow}><View style={[s.liveDot,{backgroundColor:c.primary}]}/><Text style={s.liveRowLabel}>الطلب:</Text><Text numberOfLines={2} style={s.liveRowValue}>{live.order.request_text}</Text></View>
+          <Text style={{ color: offerShops[live.order.id] ? c.primary : c.muted, fontSize: 13.5, fontWeight: '900', textAlign: 'right' }}>{offerShops[live.order.id] ? `🏪 من ${offerShops[live.order.id]}` : '🛒 من أقرب محل'}</Text>
+          <View style={s.liveRow}><View style={[s.liveDot,{backgroundColor:c.primary}]}/><Text style={s.liveRowLabel}>الطلب:</Text><Text numberOfLines={offerShops[live.order.id] ? 8 : 2} style={s.liveRowValue}>{live.order.request_text}</Text></View>
           <View style={s.liveRow}><View style={[s.liveDot,{backgroundColor:c.accent}]}/><Text style={s.liveRowLabel}>التسليم:</Text><Text numberOfLines={2} style={s.liveRowValue}>{live.order.address?`${live.order.address.neighborhood}، ${live.order.address.city}`:'عم نحمل عنوان التوصيل…'}</Text></View>
           <OrderImageGallery orderId={live.order.id} defaultOpen hideWhenEmpty/>
           <View style={s.liveDivider}/>
@@ -1875,7 +1879,6 @@ function SignedInHome({ bootShell, userId, email, accountCreatedAt, inviteToken,
   const online = useInternetAvailable();
   const [reviewStatus, setReviewStatus] = useState<string | null>(null);
   const [roles, setRoles] = useState<string[]>([]);
-  const [isOwner, setIsOwner] = useState(false);
   const [roleTick, setRoleTick] = useState(0);
   useEffect(() => onRoleRefresh(() => setRoleTick((tick) => tick + 1)), []);
   const [checked, setChecked] = useState(false);
@@ -1890,17 +1893,17 @@ function SignedInHome({ bootShell, userId, email, accountCreatedAt, inviteToken,
     void AsyncStorage.getItem(`labbayk-role-${userId}`).then((raw) => {
       let previous: OnboardingRole | 'admin' | null = null;
       try {
-        const cached = raw ? JSON.parse(raw) as { reviewStatus?: string | null; roles?: string[]; owner?: boolean } : null;
+        const cached = raw ? JSON.parse(raw) as { reviewStatus?: string | null; roles?: string[] } : null;
         if (cached && Array.isArray(cached.roles)) {
           previous = cached.roles.includes('super_admin') ? 'admin' : cached.reviewStatus === 'approved' ? 'driver' : 'customer';
-          if (active && !serverChecked.current) { setReviewStatus(cached.reviewStatus ?? null); setRoles(cached.roles); setIsOwner(!!cached.owner); setChecked(true); }
+          if (active && !serverChecked.current) { setReviewStatus(cached.reviewStatus ?? null); setRoles(cached.roles); setChecked(true); }
         }
       } catch { /* ignore a corrupt cache */ }
       if (active) setPriorRole({ loaded: true, role: previous });
     }).catch(() => { if (active) setPriorRole({ loaded: true, role: null }); });
     return () => { active = false; };
   }, [userId]);
-  const currentRole: OnboardingRole | 'admin' | null = !checked || (isOwner && reviewStatus !== 'approved' && !roles.includes('super_admin')) ? null : roles.includes('super_admin') ? 'admin' : reviewStatus === 'approved' ? 'driver' : 'customer';
+  const currentRole: OnboardingRole | 'admin' | null = !checked ? null : roles.includes('super_admin') ? 'admin' : reviewStatus === 'approved' ? 'driver' : 'customer';
   const openedShell: BootShell | null = checked ? (roles.includes('super_admin') ? 'admin' : 'app') : null;
   useEffect(() => { if (openedShell) void AsyncStorage.setItem(bootShellKey, openedShell).catch(() => undefined); }, [openedShell]);
   // The intro shows once, right after sign-in, to people it is new for:
@@ -1940,24 +1943,16 @@ function SignedInHome({ bootShell, userId, email, accountCreatedAt, inviteToken,
     let active = true;
     void (async () => {
       try {
-        const [{ data: driver, error: driverError }, { data: roleRows, error: rolesError }, ownerResult] = await Promise.all([
+        const [{ data: driver, error: driverError }, { data: roleRows, error: rolesError }] = await Promise.all([
           supabase!.from('driver_profiles').select('review_status').eq('user_id', userId).maybeSingle(),
           supabase!.from('user_roles').select('role').eq('user_id', userId),
-          // A store owner is a customer account linked to a store; older databases lack the table (then: not an owner).
-          supabase!.from('store_owners').select('store_id').eq('user_id', userId).limit(1),
         ]);
-        // A failed lookup must not demote anyone: an owner whose request failed for a second would drop into the
-        // customer screens. Only a missing table (older database) means "not an owner"; other errors keep what we knew.
-        const ownerMissing = !!ownerResult.error && /42P01|PGRST205|schema cache|does not exist/i.test(`${ownerResult.error.code ?? ''} ${ownerResult.error.message}`);
-        const ownerKnown = !ownerResult.error || ownerMissing;
-        const owner = !ownerResult.error && (ownerResult.data?.length ?? 0) > 0;
-        const basicsKnown = !driverError && !rolesError;
-        if (active && (basicsKnown || ownerKnown)) {
+        // A failed lookup must not demote anyone: it keeps what we knew.
+        if (active && !driverError && !rolesError) {
           const nextRoles = roleRows?.map((row) => row.role) ?? [];
           serverChecked.current = true;
-          if (basicsKnown) { setReviewStatus(driver?.review_status ?? null); setRoles(nextRoles); }
-          if (ownerKnown) setIsOwner(owner);
-          if (basicsKnown && ownerKnown) void AsyncStorage.setItem(`labbayk-role-${userId}`, JSON.stringify({ reviewStatus: driver?.review_status ?? null, roles: nextRoles, owner })).catch(() => undefined);
+          setReviewStatus(driver?.review_status ?? null); setRoles(nextRoles);
+          void AsyncStorage.setItem(`labbayk-role-${userId}`, JSON.stringify({ reviewStatus: driver?.review_status ?? null, roles: nextRoles })).catch(() => undefined);
         }
       } finally { if (active) setChecked(true); }
     })();
@@ -1965,7 +1960,6 @@ function SignedInHome({ bootShell, userId, email, accountCreatedAt, inviteToken,
   }, [online, userId, roleTick]);
   if (supabase && online && !checked) return <BootSkeleton shell={bootShell} />;
   if (roles.includes('super_admin')) return <AdminWorkspace userId={userId} email={email} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme}/>;
-  if (isOwner && reviewStatus !== 'approved') return <StoreOwnerWorkspace userId={userId} email={email} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} />;
   const guide = guideRole ? <OnboardingFlow key={guideRole} role={guideRole} visible theme={theme} onDone={closeGuide} /> : null;
   if (reviewStatus !== 'approved') return <><CustomerHome key={inviteToken ?? 'customer-home'} userId={userId} email={email} inviteToken={inviteToken} openOrderId={openOrderId} showDriverFlow={!!inviteToken || !!reviewStatus} driverStatus={reviewStatus} onDriverApplied={() => { setReviewStatus((current) => current ?? 'pending'); setRoleTick((tick) => tick + 1); }} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme} onShowGuide={() => setGuideRole('customer')} onRegisterBackAction={onRegisterBackAction}/>{guide}</>;
   return <><DriverWorkspace userId={userId} email={email} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme} onShowGuide={() => setGuideRole('driver')}/>{guide}</>;
@@ -2563,19 +2557,13 @@ async function loadAdminStoreMeta(): Promise<AdminStoreMeta> {
   if (adminStoreMeta && Date.now() - adminStoreMeta.at < 5 * 60 * 1000) return adminStoreMeta.value;
   adminStoreMetaRequest ??= (async () => {
     try {
-      const [storeResult, contactResult, ownerResult] = await Promise.all([
+      const [storeResult, contactResult] = await Promise.all([
         supabase!.from('stores').select('id,name,area'),
         supabase!.from('store_contacts').select('store_id,phone'),
-        // The owner's own number wins over the shop number; before the owner-phone migration this just errors.
-        supabase!.from('store_owners').select('store_id,phone').not('phone', 'is', null),
       ]);
       const previous = adminStoreMeta?.value;
       let phones = previous?.phones ?? null;
-      if (!contactResult.error || !ownerResult.error) {
-        phones = {};
-        if (!contactResult.error) for (const row of contactResult.data ?? []) phones[row.store_id] = row.phone;
-        if (!ownerResult.error) for (const row of ownerResult.data ?? []) if (row.phone) phones[row.store_id] = row.phone;
-      }
+      if (!contactResult.error) phones = Object.fromEntries((contactResult.data ?? []).map((row) => [row.store_id, row.phone]));
       const value: AdminStoreMeta = storeResult.error
         ? { names: previous?.names ?? null, areas: previous?.areas ?? null, phones }
         : { names: Object.fromEntries((storeResult.data ?? []).map((row) => [row.id, row.name])), areas: Object.fromEntries((storeResult.data ?? []).map((row) => [row.id, row.area ?? ''])), phones };
@@ -3585,7 +3573,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const [filterPeriod, setFilterPeriod] = useState<AdminPeriod>('all');
   // Where an order came from: everything, ordinary orders, or one partner store.
   const [filterSource, setFilterSource] = useState<string>('all');
-  const [storeOrders, setStoreOrders] = useState<Record<string, { storeId: string; status: string | null }>>({});
+  const [storeOrders, setStoreOrders] = useState<Record<string, { storeId: string }>>({});
   const [storeNames, setStoreNames] = useState<Record<string, string>>({});
   const [storePhones, setStorePhones] = useState<Record<string, string>>({});
   const [storeAreas, setStoreAreas] = useState<Record<string, string>>({});
@@ -3595,7 +3583,8 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   // Settled and cancelled orders show as one compact row; tapping opens the full card (one at a time).
   const [sheet, setSheet] = useState<AdminMobileOrder | null>(null);
   // A partner-store order shows what the store did (answer, price, and the reason when it rejected).
-  const [sheetStore, setSheetStore] = useState<{ orderId: string; name: string; status: string | null; prep: number | null; price: number | null; reason: string | null } | null>(null);
+  // Only for orders from before shops stopped answering orders: one a shop had refused keeps its reason.
+  const [sheetStore, setSheetStore] = useState<{ orderId: string; status: string | null; reason: string | null } | null>(null);
   const sheetOrderId = sheet?.id ?? null;
   // Whether the open order is a welcome order (first orders delivered for free). Read apart from the
   // orders list, so a database that does not have the offer yet only loses this hint.
@@ -3610,13 +3599,9 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     if (!sheetOrderId || !supabase) return;
     let active = true;
     void (async () => {
-      let r = await supabase!.from('orders').select('store_id,store_status,store_prep_minutes,store_price_minor,store_reject_reason').eq('id', sheetOrderId).maybeSingle();
-      if (r.error) r = await supabase!.from('orders').select('store_id,store_status,store_prep_minutes').eq('id', sheetOrderId).maybeSingle() as unknown as typeof r;
-      const row = r.data;
+      const { data: row } = await supabase!.from('orders').select('store_id,store_status,store_reject_reason').eq('id', sheetOrderId).maybeSingle();
       if (!active) return;
-      if (!row || !row.store_id) { setSheetStore(null); return; }
-      const named = await supabase!.from('stores').select('name').eq('id', row.store_id).maybeSingle();
-      if (active) setSheetStore({ orderId: sheetOrderId, name: named.data?.name ?? 'المحل', status: row.store_status, prep: row.store_prep_minutes, price: row.store_price_minor ?? null, reason: row.store_reject_reason ?? null });
+      setSheetStore(row?.store_id ? { orderId: sheetOrderId, status: row.store_status, reason: row.store_reject_reason ?? null } : null);
     })();
     return () => { active = false; };
   }, [sheetOrderId]);
@@ -3659,7 +3644,6 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       if (Date.now() - lastUnansweredOrderCheck.current >= 60_000) {
         lastUnansweredOrderCheck.current = Date.now();
         void supabase.rpc('flag_unanswered_orders').then(() => undefined, () => undefined);
-        void supabase.rpc('nag_unanswered_store_orders').then(() => undefined, () => undefined);
       }
       const [orderResult, driverResult, disputeResult] = await Promise.all([
         supabase.from('orders').select('id,is_urgent,customer_id,address_id,accepted_at,delivered_at,delivery_proof_path,purchase_amount_minor,request_text,status,delivery_fee_minor,delivery_quote_set_at,driver_id,created_at,cash_collected_minor,delivery_note,loyalty_points_redeemed,loyalty_discount_minor,loyalty_discount_tier_points,shopping_admin_alerted_at,delivery_admin_alerted_at').order('created_at', { ascending: false }).limit(150),
@@ -3679,11 +3663,11 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
         driverIds.length ? supabase.from('driver_profiles').select('user_id,phone_e164').in('user_id', driverIds) : Promise.resolve(null),
         addressIds.length ? supabase.from('addresses').select('id,label,street,city,neighborhood,building,landmark,contact_phone').in('id', addressIds) : Promise.resolve(null),
         // Databases without the store columns just answer with an error: then every order counts as an ordinary one.
-        supabase.from('orders').select('id,store_id,store_status').not('store_id', 'is', null).order('created_at', { ascending: false }).limit(200),
+        supabase.from('orders').select('id,store_id').not('store_id', 'is', null).order('created_at', { ascending: false }).limit(200),
         loadAdminStoreMeta(),
         loadAdminNames(shownPeople),
       ]);
-      if (!storeOrderResult.error) setStoreOrders(Object.fromEntries((storeOrderResult.data ?? []).map((row) => [row.id, { storeId: row.store_id ?? '', status: row.store_status }])));
+      if (!storeOrderResult.error) setStoreOrders(Object.fromEntries((storeOrderResult.data ?? []).map((row) => [row.id, { storeId: row.store_id ?? '' }])));
       if (storeMeta.phones) setStorePhones(storeMeta.phones);
       if (storeMeta.names) { setStoreNames(storeMeta.names); setStoreAreas(storeMeta.areas ?? {}); }
       const declineMap: Record<string, string[]> = {};
@@ -3749,12 +3733,10 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   // 10 minutes after the order was sent with nobody left who can still answer: it needs the admin.
   const noResponse = useCallback((order: AdminMobileOrder) => order.status === 'searching' && !order.driver_id && !!order.delivery_quote_set_at
     && clock - Date.parse(order.delivery_quote_set_at) >= 15 * 60 * 1000 && liveOffers(order.id).length === 0, [clock, liveOffers]);
-  // A store that has not answered 5 minutes after the order was sent needs a phone call from the admin.
-  const storeSilent = useCallback((order: AdminMobileOrder) => storeOrders[order.id]?.status === 'new' && !['cancelled', 'delivered', 'settled'].includes(order.status) && !!order.driver_id && !!(order.accepted_at ?? order.delivery_quote_set_at) && clock - Date.parse((order.accepted_at ?? order.delivery_quote_set_at) as string) >= 5 * 60 * 1000, [storeOrders, clock]); // the shop is told once a driver accepted, so its silence counts from then
-  const groupOf = useCallback((order: AdminMobileOrder) => openDisputes[order.id] ? 'action' : storeSilent(order) ? 'action' : order.status === 'searching' && ((declines[order.id]?.length ?? 0) > 0 || noResponse(order)) ? 'action' : adminStatusGroup(order.status), [openDisputes, declines, noResponse, storeSilent]);
+  const groupOf = useCallback((order: AdminMobileOrder) => openDisputes[order.id] ? 'action' : order.status === 'searching' && ((declines[order.id]?.length ?? 0) > 0 || noResponse(order)) ? 'action' : adminStatusGroup(order.status), [openDisputes, declines, noResponse]);
   const callStore = (order: AdminMobileOrder) => {
     const info = storeOrders[order.id]; const phone = info ? storePhones[info.storeId] : undefined;
-    if (!phone) { setMessage('ما في رقم لهالمحل أو لصاحبو. أضفو من المزيد ثم المتاجر.'); return; }
+    if (!phone) { setMessage('ما في رقم لهالمحل. أضفو من المزيد ثم المتاجر.'); return; }
     void Linking.openURL(`tel:${phone}`).catch(() => setMessage('ما قدرنا نفتح الاتصال.'));
   };
   const statusLabel = (order: AdminMobileOrder) => noResponse(order) ? 'ما حدا رد على الطلب' : order.status === 'searching' && liveOffers(order.id).length === 1 ? 'بانتظار رد السائق' : (orderStatus[order.status] ?? order.status);
@@ -3938,7 +3920,6 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     const cancelled = sheet.status === 'cancelled';
     const disputedNow = sheet.status === 'disputed' || !!openDisputes[sheet.id];
     const storeInfo = sheetStore && sheetStore.orderId === sheet.id ? sheetStore : null;
-    const silentStore = storeSilent(sheet);
     const card = { backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18 } as const;
     const rtlText = { textAlign: 'right' as const, writingDirection: 'rtl' as const };
     const sec = (title: string, end?: ReactNode) => <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: 4, marginTop: 8 }}><Text style={{ color: color.text, fontSize: 15, fontWeight: '900', ...rtlText }}>{title}</Text>{end}</View>;
@@ -3958,7 +3939,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     const step = adminDoneSteps[sheet.status] ?? 0;
     const addressLine = address ? [address.neighborhood, address.label].filter(Boolean).join(' · ') : '';
     const addressMore = address ? [address.city, address.street, address.building ? 'بناء ' + address.building : '', address.landmark].filter(Boolean).join(' · ') : '';
-    const storeStatusText = storeInfo ? (storeInfo.status === 'rejected' ? 'رفض الطلب' : storeInfo.status === 'preparing' ? 'عم يجهّزه' : storeInfo.status === 'ready' ? 'الطلب جاهز' : storeInfo.status === 'picked' ? 'السائق استلم الطلب' : sheet.driver_id ? 'بانتظار رد المحل' : 'ما انبعت للمحل: بانتظار سائق') : '';
+    const storeStatusText = storeInfo?.status === 'rejected' ? 'رفض الطلب' : '';
     const storePhone = sheetStoreId ? storePhones[sheetStoreId] : undefined;
     const driverPhone = sheet.driver_id ? driverPhones[sheet.driver_id] : undefined;
     const purchase = sheet.purchase_amount_minor;
@@ -3978,21 +3959,18 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     </Pressable>;
     const canReview = !disputedNow && ['shopping', 'purchased', 'delivering'].includes(sheet.status) && purchase !== null;
     const canCancel = !delivered && !cancelled && !disputedNow;
-    const mainButton = (label: string, onPress: () => void, opts: { outline?: boolean; disabled?: boolean; tint?: string; phone?: boolean } = {}) => <Pressable key={label} disabled={opts.disabled} onPress={onPress} accessibilityRole="button" accessibilityState={{ disabled: !!opts.disabled }} style={({ pressed }) => ({ flex: opts.outline ? 1 : 2, minHeight: 54, borderRadius: 17, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center', backgroundColor: opts.outline ? color.surface : color.primary, borderWidth: opts.outline ? 1.5 : 0, borderColor: opts.tint ?? color.border, opacity: opts.disabled ? 0.55 : pressed ? 0.8 : 1 })}>{opts.phone ? <SymbolView name={{ ios: 'phone', android: 'call', web: 'call' }} tintColor={color.background} size={18} /> : null}<Text style={{ color: opts.outline ? (opts.tint ?? color.text) : color.background, fontSize: 15.5, fontWeight: '900' }}>{label}</Text></Pressable>;
+    const mainButton = (label: string, onPress: () => void, opts: { outline?: boolean; disabled?: boolean; tint?: string } = {}) => <Pressable key={label} disabled={opts.disabled} onPress={onPress} accessibilityRole="button" accessibilityState={{ disabled: !!opts.disabled }} style={({ pressed }) => ({ flex: opts.outline ? 1 : 2, minHeight: 54, borderRadius: 17, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center', backgroundColor: opts.outline ? color.surface : color.primary, borderWidth: opts.outline ? 1.5 : 0, borderColor: opts.tint ?? color.border, opacity: opts.disabled ? 0.55 : pressed ? 0.8 : 1 })}><Text style={{ color: opts.outline ? (opts.tint ?? color.text) : color.background, fontSize: 15.5, fontWeight: '900' }}>{label}</Text></Pressable>;
     const receipt = delivered ? <ReceiptButton admin data={{ storeName: storeOrders[sheet.id] ? storeNames[storeOrders[sheet.id].storeId] : undefined, id: sheet.id, createdAt: sheet.created_at, deliveredAt: sheet.delivered_at, deliveryProofPath: sheet.delivery_proof_path, request: sheet.request_text, address: sheet.address_id ? addresses[sheet.address_id] ?? null : null, purchase: sheet.purchase_amount_minor, fee: sheet.delivery_fee_minor, loyaltyDiscount: sheet.loyalty_discount_minor, collected: cashCollected[sheet.id] ?? null, note: deliveryNotes[sheet.id] ?? null, driverName: nameOf(sheet.driver_id), customerName: customerLabel(sheet) }} /> : null;
     const footer: ReactNode[] = actionable
       ? [mainButton(sheet.status === 'searching' ? 'أعد الإرسال أو أسند سائق' : sheet.delivery_quote_set_at ? 'أرسل للسائقين' : 'سعّر وأرسل', () => setPricingOpen(true))]
       : disputedNow && dispute
         ? [mainButton('ألغِ', () => setCancelOpen(true), { outline: true, tint: alertTone.bad.fg, disabled: cancelling || !online }), ...(canConfirmDisputedDelivery ? [mainButton('أكّد التسليم', openDeliveryConfirmation, { disabled: resolving || !online })] : [])]
-        : silentStore && storePhone
-          ? [mainButton('اتصل بالمحل', () => callStore(sheet), { phone: true })]
-          : [];
+        : [];
     return <SafeAreaView style={[style.safe, { flex: 1 }]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
         <AdminHeader title={`طلب #${sheet.id.slice(0, 6)}`} subtitle={`من ${timeAgo(sheet.created_at)}`} back={<AdminBackButton onPress={() => setSheet(null)} />} actions={<View style={{ backgroundColor: tone.bg, borderRadius: 11, paddingHorizontal: 10, minHeight: 28, justifyContent: 'center' }}><Text style={{ color: tone.fg, fontSize: 12, fontWeight: '900' }}>{noResponse(sheet) ? 'ما حدا رد' : sheet.status === 'searching' && liveOffers(sheet.id).length === 1 ? 'بانتظار رد السائق' : adminShortStatus[sheet.status] ?? statusLabel(sheet)}</Text></View>} />
         <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 2, gap: 8, paddingBottom: 28 }}>
           {storeInfo?.status === 'rejected' ? alert('bad', `${storeNames[sheetStoreId] ?? 'المحل'} رفض الطلب. السبب: ${storeInfo.reason ?? 'ما انكتب سبب'}`) : null}
-          {silentStore ? alert('bad', `${storeNames[sheetStoreId] ?? 'المحل'} ما رد على الطلب من أكتر من 5 دقايق. اتصل فيه.`) : null}
           {delivered ? alert('ok', 'تم تسليم الطلب') : null}
           {disputedNow ? <View style={[card, { padding: 14, gap: 6, borderColor: alertTone.warn.line }]}>
             <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -4027,7 +4005,6 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
             {party({ ios: 'storefront', android: 'storefront', web: 'storefront' }, 'الشراء من', sheetStoreId ? storeNames[sheetStoreId] ?? 'المحل' : 'أقرب محل للسائق', sheetStoreId ? <>
               {storeAreas[sheetStoreId] ? subLine(storeAreas[sheetStoreId]) : null}
               {storeStatusText ? subLine(storeStatusText, false, storeInfo?.status === 'rejected' ? alertTone.bad.fg : undefined) : null}
-              {storeInfo && storeInfo.price !== null && storeInfo.status !== 'rejected' ? subLine(`سعر المحل ${syp(storeInfo.price)}${storeInfo.prep ? ` · تحضير ${storeInfo.prep} دقيقة` : ''}`) : null}
             </> : subLine('طلب عادي، السائق بيختار المحل'), sheetStoreId && storePhone ? callButton('اتصل بالمحل', () => callStore(sheet)) : null)}
             {party({ ios: 'scooter', android: 'two_wheeler', web: 'two_wheeler' }, 'السائق', sheet.driver_id ? nameOf(sheet.driver_id) : 'لسا ما في سائق', sheet.driver_id ? subLine(driverPhone ? ltrPhone(driverPhone) : 'ما في رقم مسجّل', !!driverPhone) : null, driverPhone ? callButton('اتصال بالسائق', () => dial(driverPhone)) : null)}
           </View>
@@ -4116,10 +4093,8 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   // ---------- the list: three lanes and one line per order ----------
   const firstItem = (order: AdminMobileOrder) => { const text = splitPickup(order.request_text).body.trim(); return (text.split(/[،,\n]/)[0] || text).trim(); };
   const areaOf = (order: AdminMobileOrder) => order.address_id && addresses[order.address_id] ? addresses[order.address_id].neighborhood || addresses[order.address_id].city : '';
-  const decisionOf = (order: AdminMobileOrder): { title: string; button: string; tone: { bg: string; fg: string }; act: 'price' | 'send' | 'resend' | 'call' | 'open' } => {
-    const info = storeOrders[order.id];
+  const decisionOf = (order: AdminMobileOrder): { title: string; button: string; tone: { bg: string; fg: string }; act: 'price' | 'send' | 'resend' | 'open' } => {
     if (openDisputes[order.id] || order.status === 'disputed') return { title: 'بلاغ مفتوح', button: 'افتح', tone: adminTone.warn, act: 'open' };
-    if (storeSilent(order)) return { title: `${info ? storeNames[info.storeId] ?? 'المحل' : 'المحل'} ما رد`, button: 'اتصل', tone: adminTone.bad, act: 'call' };
     if (order.status === 'requested') return { title: 'بدها أجرة', button: 'سعّر', tone: adminTone.warn, act: 'price' };
     if (order.status === 'quoted') return { title: 'مسعّرة · ما انبعتت', button: 'أرسل', tone: adminTone.warn, act: 'send' };
     if (noResponse(order)) return { title: 'ما حدا رد', button: 'أعد الإرسال', tone: adminTone.warn, act: 'resend' };
@@ -4131,7 +4106,6 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const running = activeList.filter((order) => groupOf(order) !== 'action');
   const lane = laneChoice ?? (queue.length ? 'q' : 'live');
   const act = (order: AdminMobileOrder, kind: ReturnType<typeof decisionOf>['act']) => {
-    if (kind === 'call') { callStore(order); return; }
     openSheet(order);
     if (kind === 'price' || kind === 'send' || kind === 'resend') setPricingOpen(true);
   };
@@ -4159,8 +4133,8 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   if (loading) body = <AdminOrderRowsSkeleton />;
   else if (lane === 'q') body = queue.length ? <View style={box}>{queue.slice(0, visible).map((order, index) => {
     const decision = decisionOf(order);
-    const primary = decision.act !== 'call' && decision.act !== 'open';
-    const button = <Pressable onPress={() => act(order, decision.act)} accessibilityRole="button" accessibilityLabel={`${decision.button}، طلب ${firstItem(order)}`} hitSlop={4} style={{ minHeight: 36, paddingHorizontal: 12, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: primary ? color.primary : color.surface, borderWidth: primary ? 0 : 1, borderColor: color.border }}>{decision.act === 'call' ? <SymbolView name={{ ios: 'phone', android: 'call', web: 'call' }} tintColor={adminTone.ok.fg} size={15} /> : null}<Text style={{ color: primary ? color.background : color.text, fontSize: 13, fontWeight: '900' }}>{decision.button}</Text></Pressable>;
+    const primary = decision.act !== 'open';
+    const button = <Pressable onPress={() => act(order, decision.act)} accessibilityRole="button" accessibilityLabel={`${decision.button}، طلب ${firstItem(order)}`} hitSlop={4} style={{ minHeight: 36, paddingHorizontal: 12, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: primary ? color.primary : color.surface, borderWidth: primary ? 0 : 1, borderColor: color.border }}><Text style={{ color: primary ? color.background : color.text, fontSize: 13, fontWeight: '900' }}>{decision.button}</Text></Pressable>;
     return line(order, index, decision.title, `${firstItem(order)} · ${timeAgo(order.created_at)}`, button, decision.tone.fg);
   })}</View> : <AdminEmpty title="ما في شي بدو قرارك" hint="الطلبات اللي بدها أجرة، أو ما حدا رد عليها، أو فيها بلاغ، بتطلع هون." />;
   else if (lane === 'live') body = running.length ? <View style={box}>{running.slice(0, visible).map((order, index) => {
@@ -4773,7 +4747,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     let orderId = pendingOrderId;
     if (!orderId) {
       const orderArgs = { p_idempotency_key: requestKey.current, p_address_id: addressId, p_request_text: request.trim(), p_is_urgent: false, p_loyalty_discount_tier_points: loyaltyPointsSelected };
-      // An order built from a partner store goes to that store's owner as well; everything else is the usual order.
+      // An order built from a partner store is tied to that store (the driver buys it there); everything else is the usual order.
       let { data, error } = storeOrder ? await supabase.rpc('create_store_order', { p_store_id: storeOrder.storeId, ...orderArgs }) : await supabase.rpc('create_customer_order', orderArgs);
       if (storeOrder && error && /create_store_order|schema cache|Could not find the function/i.test(error.message)) ({ data, error } = await supabase.rpc('create_customer_order', orderArgs));
       if (error || !data) {
@@ -5087,7 +5061,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           </View>}
           {!cancelled && <OrderTrack status={order.status} />}
           {(!finished || storeInfo[order.id]?.status === 'rejected') && storeInfo[order.id] ? (() => { const info = storeInfo[order.id]; const name = storesData.stores?.find((store) => store.id === info.storeId)?.name ?? 'المحل'; const goods = order.purchase_amount_minor ?? info.price; const total = goods !== null && order.delivery_quote_set_at ? goods + order.delivery_fee_minor - order.loyalty_discount_minor : null;
-            const line = info.status === 'rejected' ? `${name} اعتذر عن طلبك وانلغى${info.reason ? `. السبب: ${info.reason}` : ''}.` : info.status === 'picked' ? `السائق استلم طلبك من ${name}.` : info.status === 'ready' ? `طلبك جاهز عند ${name}.` : info.status === 'preparing' ? `${name} عم يجهّز طلبك${info.prep ? ` · حوالي ${info.prep} دقيقة` : ''}.` : ['requested', 'quoted', 'searching'].includes(order.status) ? `عم نلاقيلك سائق، وبعدها بنبلّغ ${name} بطلبك.` : `عم ننتظر ${name} يأكّد طلبك.`;
+            // The shop takes no part in the order: the driver who accepts it buys it there. («rejected» is only on orders from before that.)
+            const line = info.status === 'rejected' ? `${name} اعتذر عن طلبك وانلغى${info.reason ? `. السبب: ${info.reason}` : ''}.` : info.status === 'picked' || ['purchased', 'delivering'].includes(order.status) ? `السائق استلم طلبك من ${name}.` : ['accepted', 'assigned', 'shopping', 'awaiting_approval'].includes(order.status) ? `السائق بيشتري طلبك من ${name}.` : `طلبك من ${name}.`;
             return <View style={{ backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, padding: 11, gap: 4 }}>
               <Text style={{ color: info.status === 'rejected' ? '#FF8A8A' : c.text, fontSize: 13, fontWeight: '900', textAlign: 'right' }}>🏪 {line}</Text>
               {total !== null ? <Text style={{ color: c.muted, fontSize: 12.5, textAlign: 'right' }}>مشتريات {numberFormatter.format(goods ?? 0)} + توصيل {numberFormatter.format(order.delivery_fee_minor)}{order.loyalty_discount_minor > 0 ? ` − خصم ${numberFormatter.format(order.loyalty_discount_minor)}` : ''} = <Text style={{ color: c.text, fontWeight: '900' }}>{numberFormatter.format(total)} ل.س</Text></Text> : null}
