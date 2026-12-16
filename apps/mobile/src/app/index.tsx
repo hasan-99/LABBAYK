@@ -35,6 +35,7 @@ import { PhotoPickerHost } from '@/components/PhotoPickerHost';
 import { cacheKey, clearUserCache, createRefreshScheduler, isFresh, readMemory, readPersisted, writeMemory, writePersisted } from '@/lib/data-cache';
 import { isNetworkError, isSchemaError } from '@/lib/postgrest-errors';
 import { OnScrollEnd, ScrollEndProvider, useOnScrollEnd, useScrollEndHub } from '@/lib/scroll-end';
+import { createStickySlot, StickySlotHost, StickySlotProvider } from '@/lib/sticky-slot';
 import { findKeptOrderPhoto, forgetKeptOrderPhoto, forgetKeptOrderPhotos, keepOrderPhoto } from '@/lib/order-photo-store';
 import { AppText as Text } from '@/components/AppText';
 import { DeliveryArrivalCard, DeliveryCountdownCard, DeliveryCountdownChip } from '@/components/DeliveryCountdown';
@@ -4888,6 +4889,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     try { const [rows] = await Promise.all([fetchCustomerOrders(), tab === 'stores' || tab === 'home' ? Promise.all([storesData.refresh(true), tab === 'stores' && openStoreId ? storesData.loadItems(openStoreId, true) : undefined]) : Promise.resolve()]); if (rows) applyCustomerOrders(rows); } finally { setPullRefreshing(false); }
   };
   const bodyScrollRef = useRef<ScrollHandle>(null);
+  // the store page's category bar stays above the page while it scrolls (see sticky-slot)
+  const [storeBarSlot] = useState(createStickySlot);
   useEffect(() => {
     if (tab === 'home' && scrollToSendRef.current) {
       scrollToSendRef.current = false;
@@ -4930,7 +4933,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     <WelcomeOfferModal offer={welcomeOffer} visible={welcomeOpen} onClose={() => setWelcomeOpen(false)} onStart={() => { setWelcomeOpen(false); navigate('home'); }} />
     <View accessibilityRole="main" style={{flex:1}}>
       <View style={s.header}><View style={s.brand}><View style={s.brandMark}><Image source={require('../../assets/images/labbayk-delivery-logo.png')} style={s.brandLogo} contentFit="contain" accessibilityLabel="شعار لَبّيك"/></View><View><Text style={s.brandName}>لَبّيك</Text><Text style={s.brandTag}>اطلب، والباقي علينا.</Text></View></View><View style={s.headerActions}><Pressable onPress={() => navigate('notifications')} accessibilityRole="button" accessibilityLabel={notificationCount > 0 ? `التنبيهات، ${notificationCount} غير مقروء` : 'التنبيهات'} style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center', marginLeft: 6 }}><SymbolView name={{ ios: notificationCount > 0 ? 'bell.badge.fill' : 'bell.fill', android: notificationCount > 0 ? 'notifications_active' : 'notifications', web: notificationCount > 0 ? 'notifications_active' : 'notifications' }} tintColor={notificationCount > 0 ? c.primary : c.text} size={21} />{notificationCount > 0 ? <View style={[s.navigationNotificationBadge, { top: -4, right: undefined, left: -4, backgroundColor: '#FF4D4D', borderColor: c.background }]}><Text style={[s.navigationNotificationBadgeText, { color: '#FFFFFF' }]}>{notificationCount > 99 ? '99+' : notificationCount}</Text></View> : null}</Pressable></View></View>
-      <KeyboardScroll ref={bodyScrollRef} style={s.bodyScroll} contentContainerStyle={s.content} refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={() => void pullRefresh()} tintColor={c.primary} colors={[c.primary]} progressBackgroundColor={c.surface} />}>
+      <StickySlotProvider slot={storeBarSlot}><View style={{flex:1}}>
+      <KeyboardScroll ref={bodyScrollRef} style={s.bodyScroll} contentContainerStyle={s.content} scrollEventThrottle={tab === 'stores' ? 32 : undefined} refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={() => void pullRefresh()} tintColor={c.primary} colors={[c.primary]} progressBackgroundColor={c.surface} />}>
       <StaggeredSections instant transitionKey={`${tab}-${tab === 'orders' && ordersLoading ? 'loading' : 'ready'}`}>
       {tab === 'stores' ? <EntranceSection transitionKey={tab}><StoresFlow stores={storesData.stores} loading={storesData.loading} failed={storesData.failed} online={online} theme={theme} openStoreId={openStoreId} onOpenStore={setOpenStoreId} lines={linesForOpenStore} onAddLine={addStoreLine} onAddCustomLine={addCustomStoreLine} onRefresh={() => void storesData.refresh(true)} onLoadItems={storesData.loadItems} onAnywhere={() => navigate('home')} scrollRef={bodyScrollRef} /></EntranceSection> : tab === 'offers' ? <EntranceSection transitionKey={tab}><OffersScreen balance={loyaltyBalance} lifetime={lifetimePointsEarned} enabled={offerEnabled} onBack={goBack} /></EntranceSection> : tab === 'addresses' ? <EntranceSection transitionKey={tab}><AddressBook userId={userId} onBack={goBack} backLabel={`العودة إلى ${tabHistory[tabHistory.length - 1] === 'profile' ? 'حسابي' : 'الرئيسية'}`} initialAddress={selectedAddress} onAddressSaved={(address) => { const saved: SavedAddress = { id: address.id, label: address.label, street: address.street, city: address.city, neighborhood: address.neighborhood, contact_phone: address.contact_phone, building: address.building, landmark: address.landmark }; addressIdRef.current = address.id; setAddressId(address.id); setAddressSummary(`${address.label} · ${address.neighborhood}`); setSelectedAddress(saved); writePersisted(cacheKey(userId, 'customer-address'), saved); }} /></EntranceSection> : tab === 'home' && !homeSettled ? <CustomerHomeSkeleton /> : tab === 'home' ? <>
       {tab === 'home' && showArrival && arrivalOrder && <DeliveryArrivalCard deliveredAt={arrivalOrder.delivered_at} online={online} onPress={() => { setSeenArrivals((ids) => [...ids, arrivalOrder.id]); setNotificationOrderId(arrivalOrder.id); navigate('orders'); }} />}
@@ -5107,6 +5111,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         <NotificationInbox userId={userId} refreshKey={notificationsRefreshKey} standalone={tab === 'notifications'} active={tab === 'notifications'} onUnreadCountChange={setNotificationCount} onOpenOrder={(orderId) => { setNotificationOrderId(orderId); navigate('orders'); }}/>
       </View>
       </KeyboardScroll>
+      <StickySlotHost slot={storeBarSlot}/>
+      </View></StickySlotProvider>
       {tab === 'stores' && openStoreObj && openStoreObj.itemsReady !== false ? <StoreBasket store={openStoreObj} lines={linesForOpenStore} theme={theme} onContinue={continueStoreOrder} onCancel={() => setStoreCart({ storeId: null, lines: [] })} onChangeLine={(id, delta) => changeStoreLine(openStoreObj, id, delta)} onRemoveLine={(id) => removeStoreLine(openStoreObj, id)} onSetLineNote={(id, note) => setStoreLineNote(openStoreObj, id, note)} /> : null}
       <View style={s.footer}>
         {[{ key: 'home', label: 'الرئيسية', symbol: 'house.fill' }, { key: 'stores', label: 'المتاجر', symbol: 'storefront.fill' }, { key: 'orders', label: 'طلباتي', symbol: 'list.bullet.rectangle' }, { key: 'profile', label: 'حسابي', symbol: 'person.crop.circle.fill' }].map(({ key, label, symbol }) => {

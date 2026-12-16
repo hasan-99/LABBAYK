@@ -1,11 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from 'react';
-import { AccessibilityInfo, Animated, Easing, Keyboard, Modal, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Keyboard, Modal, Platform, ScrollView, StyleSheet, TextInput, View, type LayoutChangeEvent } from 'react-native';
 import { Pressable } from '@/components/PressableFeedback';
 import { useItemSearch } from '@/lib/stores-data';
 import { Image } from 'expo-image';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { AppText as Text } from '@/components/AppText';
-import { useOnScrollEnd } from '@/lib/scroll-end';
+import { useOnScrollEnd, useScrollPosition } from '@/lib/scroll-end';
+import { useStickySlot } from '@/lib/sticky-slot';
 import {
   AMOUNT_PRESETS, MAX_AMOUNT, MAX_LINE_QTY, MAX_WEIGHT_GRAMS, PRICE_BY_SHOP, STORE_KINDS, WEIGHT_PRESETS, activeOffers, amountLabel, earnedOffers, isFixedMenuStore, linesCount, lineValueLabel, parseWhole, qtyByItem, requestedAmount, weightLabel, filterStores, groupItems, normalizeArabic, acceptsOrders, hoursLabel, isOpenNow, isPaused, isSoldOut, pauseEndLabel, itemOf, kindLabel, offerProgress, opensLabel, perkText, untilLabel,
   type Cart, type Store, type StoreIcon, type StoreKind, type StoreLine, type StoreMode, type StoreOffer, type StoreTone,
@@ -405,6 +406,74 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   useOnScrollEnd(showMoreItems, itemsHidden > 0 && tab !== 'info');
   const reduce = useReduceMotion();
 
+  // The category bar: a row of the menu's sections under the search. Once the customer scrolls past it,
+  // the same row stays at the top of the screen and marks the section on screen; a tap scrolls to a section.
+  // Positions are kept in page coordinates: the menu's top in the page's ScrollView plus each part's y in the menu.
+  const showSections = tab === 'menu' && !menuPending && groups.length >= 2;
+  const stickySlot = useStickySlot();
+  const menuRef = useRef<ComponentRef<typeof View> | null>(null);
+  const menuTop = useRef<number | null>(null);
+  const chipsRow = useRef({ y: 0, height: 0 });
+  const sectionTops = useRef<Record<string, number>>({});
+  const viewport = useRef({ y: 0, height: 0, content: 0 });
+  const pickedUntil = useRef(0);
+  const [spy, setSpy] = useState<{ stuck: boolean; active: string | null }>({ stuck: false, active: null });
+  const measureMenu = useCallback(() => {
+    const node = menuRef.current;
+    const inner = (scrollRef?.current as unknown as { getInnerViewRef?: () => View | null } | null)?.getInnerViewRef?.();
+    if (!node || !inner) return;
+    (node as unknown as { measureLayout: (to: unknown, ok: (x: number, y: number) => void, fail: () => void) => void }).measureLayout(inner, (_x, y) => { menuTop.current = y; }, () => undefined);
+  }, [scrollRef]);
+  const updateSpy = useCallback(() => {
+    const top = menuTop.current;
+    if (top == null || !showSections) { setSpy((current) => current.stuck || current.active ? { stuck: false, active: null } : current); return; }
+    const { y, height, content } = viewport.current;
+    const stuck = y > top + chipsRow.current.y;
+    setSpy((current) => {
+      let active = current.active;
+      if (Date.now() >= pickedUntil.current) {
+        const line = y + chipsRow.current.height + 17 + 8;
+        const drawn = shownGroups.filter((group) => sectionTops.current[group.category] != null);
+        active = drawn[0]?.category ?? null;
+        for (const group of drawn) if (top + sectionTops.current[group.category] <= line) active = group.category;
+        if (content > 0 && y + height >= content - 4 && itemsHidden === 0 && drawn.length) active = drawn[drawn.length - 1].category;
+      }
+      return current.stuck === stuck && current.active === active ? current : { stuck, active };
+    });
+  }, [itemsHidden, showSections, shownGroups]);
+  useScrollPosition((event) => {
+    viewport.current = { y: event.contentOffset.y, height: event.layoutMeasurement.height, content: event.contentSize.height };
+    updateSpy();
+  }, showSections);
+  const onSectionLayout = useCallback((category: string, event: LayoutChangeEvent) => { sectionTops.current[category] = event.nativeEvent.layout.y; }, []);
+  const goToSection = (category: string) => {
+    const start = groups.findIndex((group) => group.category === category);
+    if (start < 0) return;
+    const before = groups.slice(0, start).reduce((sum, group) => sum + group.items.length, 0);
+    setRenderLimit((count) => Math.max(count, before + groups[start].items.length + 20));
+    pickedUntil.current = Date.now() + 900;
+    setSpy((current) => ({ ...current, active: category }));
+    measureMenu();
+    setTimeout(() => {
+      const top = menuTop.current; const sectionTop = sectionTops.current[category];
+      if (top == null || sectionTop == null) return;
+      pickedUntil.current = Date.now() + 700;
+      scrollRef?.current?.scrollTo({ y: Math.max(0, top + sectionTop - (chipsRow.current.height + 17) + 1), animated: !reduce });
+    }, 120);
+  };
+  const goToSectionRef = useRef(goToSection);
+  useEffect(() => { goToSectionRef.current = goToSection; });
+  const pickSection = useCallback((category: string) => goToSectionRef.current(category), []);
+  const sectionChips = useMemo(() => groups.map((group) => ({ category: group.category, count: group.items.length })), [groups]);
+  useEffect(() => {
+    if (!stickySlot) return;
+    if (!showSections || !spy.stuck) { stickySlot.set(null); return; }
+    stickySlot.set(<View style={{ backgroundColor: p.bg, borderBottomWidth: 1, borderBottomColor: p.border, paddingVertical: 8, shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 8, shadowOffset: { width: 0, height: 4 }, elevation: 6 }}>
+      <View style={{ width: '100%', maxWidth: 520, alignSelf: 'center' }}><SectionChips chips={sectionChips} active={spy.active} onPick={pickSection} p={p} /></View>
+    </View>);
+  }, [p, pickSection, sectionChips, showSections, spy.active, spy.stuck, stickySlot]);
+  useEffect(() => () => stickySlot?.set(null), [stickySlot]);
+
   useEffect(() => {
     const timer = setTimeout(() => setRenderLimit((count) => Math.max(count, 40)), 250);
     return () => clearTimeout(timer);
@@ -475,7 +544,7 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
       {([['menu', 'الأصناف'], ['info', 'معلومات']] as const).map(([key, label]) => <Pressable key={key} onPress={() => setTab(key)} accessibilityRole="tab" accessibilityState={{ selected: tab === key }} style={{ flex: 1, height: 38, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: tab === key ? LIME : 'transparent' }}>
         <Text style={{ color: tab === key ? INK : p.muted, fontSize: 13.5, fontWeight: '800' }}>{label}</Text></Pressable>)}
     </View>
-    <View style={tab === 'menu' ? undefined : { display: 'none' }}>
+    <View ref={menuRef} onLayout={() => { measureMenu(); setTimeout(updateSpy, 0); }} style={tab === 'menu' ? undefined : { display: 'none' }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 }}>
         <View ref={searchRowRef} style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 9, height: 46, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface }}>
           <Sym ios="magnifyingglass" android="search" size={19} color={p.muted} />
@@ -486,12 +555,15 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
           <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85} style={{ color: open ? INK : p.muted, fontSize: 12.5, fontWeight: '900' }}>{isFixedMenu ? '＋ طلب خاص' : '✍ اطلب كتابة'}</Text>
         </Pressable>
       </View>
+      {showSections ? <View onLayout={(event) => { chipsRow.current = { y: event.nativeEvent.layout.y, height: event.nativeEvent.layout.height }; }} style={{ marginTop: 10, opacity: spy.stuck ? 0 : 1 }}>
+        <SectionChips chips={sectionChips} active={spy.active ?? sectionChips[0]?.category ?? null} onPick={pickSection} p={p} />
+      </View> : null}
       {customOpen ? <CustomItemForm p={p} theme={theme} restaurant={isFixedMenu} initialName={query.trim()} onCancel={() => setCustomOpen(false)} onAdd={(name, note, mode, value, qty) => { onAddCustomLine(store, name, note, mode, value, qty); setCustomOpen(false); setQuery(''); }} /> : null}
       {menuPending ? (store.itemsFailed
         ? <View style={{ marginTop: 14, padding: 16, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border, gap: 10, alignItems: 'center' }}><Text style={{ color: p.muted, fontSize: 13.5, lineHeight: 22, textAlign: 'center' }}>{online ? 'ما قدرنا نحمّل أصناف المحل.' : 'تحتاج اتصال لتحميل أصناف هالمحل أول مرة.'}</Text><Pressable onPress={() => onLoadItems?.(store.id, true)} accessibilityRole="button" style={{ height: 42, paddingHorizontal: 18, borderRadius: 13, backgroundColor: LIME, justifyContent: 'center' }}><Text style={{ color: INK, fontSize: 14, fontWeight: '900' }}>إعادة المحاولة</Text></Pressable></View>
         : <View accessibilityLabel="عم نحمّل أصناف المحل" style={{ marginTop: 16, gap: 10 }}>{[0, 1, 2, 3].map((i) => <View key={i} style={{ height: 64, borderRadius: 16, backgroundColor: p.raised, opacity: 0.6 }} />)}</View>)
       : groups.length === 0 && !normalizedQuery ? <View style={{ marginTop: 14, padding: 16, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border, gap: 10 }}><Text style={{ color: p.muted, fontSize: 13.5, lineHeight: 22, textAlign: 'center' }}>{isFixedMenu ? 'المنيو قيد التجهيز. فيك تبعت طلبك الخاص من الزر فوق.' : 'ما أضفنا أصنافاً لهالمحل لسا؛ فيك تكتب الصنف اللي بدك ياه من الزر فوق.'}</Text></View>
-        : shownGroups.map((group) => <View key={group.category}>
+        : shownGroups.map((group) => <View key={group.category} onLayout={(event) => onSectionLayout(group.category, event)}>
           <Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900', marginTop: 18, marginBottom: 2 }}>{group.category}</Text>
           {group.items.map((item) => {
             return <StoreItemRow key={item.id} item={item} store={store} open={open} now={now} offers={offers} cart={cart} lines={lines} picked={pickId === item.id} flashing={flashId === item.id} flash={flash} registerRow={registerRow} setPickId={setPickId} onAddLine={addLine} p={p} theme={theme} />;
@@ -514,6 +586,36 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
     <OffersSheet visible={sheet} store={store} cart={cart} offers={offers} p={p} now={now} onClose={() => setSheet(false)} onPick={goToItem} />
   </View>;
 }
+
+/** The menu's sections as a row of chips: section name and its item count; the active one is lime and kept in view. */
+const SectionChips = memo(function SectionChips({ chips, active, onPick, p }: { chips: { category: string; count: number }[]; active: string | null; onPick: (category: string) => void; p: Palette }) {
+  const listRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const chipX = useRef<Record<string, { x: number; width: number }>>({});
+  const size = useRef({ view: 0, content: 0 });
+  const keepActiveInView = useCallback((animated: boolean) => {
+    const chip = active ? chipX.current[active] : undefined;
+    const { view, content } = size.current;
+    if (!chip || !view || !content || content <= view) return;
+    // x from the left edge of the row; the browser counts an RTL row's scroll from its right edge
+    const fromLeft = Math.min(content - view, Math.max(0, chip.x + chip.width / 2 - view / 2));
+    listRef.current?.scrollTo({ x: Platform.OS === 'web' ? fromLeft - (content - view) : fromLeft, animated });
+  }, [active]);
+  useEffect(() => { keepActiveInView(true); }, [keepActiveInView]);
+  return <ScrollView ref={listRef} horizontal showsHorizontalScrollIndicator={false} style={{ direction: 'rtl', marginHorizontal: -22 }} contentContainerStyle={{ paddingHorizontal: 22, gap: 7 }}
+    onLayout={(event) => { size.current.view = event.nativeEvent.layout.width; keepActiveInView(false); }}
+    onContentSizeChange={(width) => { size.current.content = width; keepActiveInView(false); }}
+    accessibilityRole="tablist" accessibilityLabel="أقسام المحل">
+    {chips.map((chip) => {
+      const on = chip.category === active;
+      return <Pressable key={chip.category} onPress={() => onPick(chip.category)} onLayout={(event) => { chipX.current[chip.category] = { x: event.nativeEvent.layout.x, width: event.nativeEvent.layout.width }; }}
+        accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={`${chip.category}، ${chip.count} أصناف`}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 38, paddingHorizontal: 14, borderRadius: 99, borderWidth: 1, borderColor: on ? LIME : p.border, backgroundColor: on ? LIME : p.surface }}>
+        <Text numberOfLines={1} style={{ color: on ? INK : p.text, fontSize: 13, fontWeight: '800' }}>{chip.category}</Text>
+        <Text style={{ color: on ? INK : p.muted, opacity: on ? 0.65 : 1, fontSize: 11.5, fontWeight: '700' }}>{chip.count}</Text>
+      </Pressable>;
+    })}
+  </ScrollView>;
+});
 
 function CustomItemForm({ p, theme, restaurant, initialName, onCancel, onAdd }: { p: Palette; theme: Theme; restaurant: boolean; initialName: string; onCancel: () => void; onAdd: (name: string, note: string, mode: Exclude<StoreMode, 'fixed'>, value: number, qty: number) => void }) {
   const [name, setName] = useState(initialName);
