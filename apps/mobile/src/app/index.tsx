@@ -1583,7 +1583,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
           <BuyFromRow shop={offerShops[live.order.id]} pending={!shopsKnown.has(live.order.id)} />
           <OrderItemRows body={splitPickup(live.order.request_text).body} compact scrollHeight={offerItemsHeight}>
             {/* An ordinary order is shown in full: the driver reads all of it before accepting, and a long one scrolls in place. */}
-            <OrderRequestText text={splitPickup(live.order.request_text).body} height={offerItemsHeight} />
+            <OrderRequestText text={splitPickup(live.order.request_text).body} height={offerItemsHeight + 30} />
           </OrderItemRows>
           <View style={s.liveDivider}/>
           <DeliverToRow address={live.order.address} />
@@ -2300,16 +2300,17 @@ function BuyFromRow({ shop, pending = false }: { shop?: string | null; pending?:
 }
 // A shop order's items as rows (quantity, name, price, note for the shop) so each one reads on its own.
 // An ordinary order has no item lines: it shows as the text passed in `children`.
-// An order typed in the customer's own words, shown whole; a long one scrolls inside `height` and says so.
+// An order typed in the customer's own words, in a box of its own so it is the first thing read; a long one scrolls inside `height` and says so.
 function OrderRequestText({ text, height }: { text: string; height: number }) {
   const { colors: c } = useMobileTheme();
   const [overflows, setOverflows] = useState(false);
-  return <View style={{ gap: 3 }}>
-    <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>المطلوب</Text>
-    <ScrollView style={{ maxHeight: height, flexGrow: 0 }} nestedScrollEnabled persistentScrollbar keyboardShouldPersistTaps="handled" onContentSizeChange={(_, contentHeight) => setOverflows(contentHeight > height + 1)}>
-      <Text selectable style={{ color: c.text, fontSize: 15.5, fontWeight: '900', lineHeight: 25, textAlign: 'right' }}>{text}</Text>
+  const room = Math.max(60, height - 50); // the box's own label and padding come out of the height
+  return <View style={{ backgroundColor: 'rgba(183,255,48,0.08)', borderColor: 'rgba(183,255,48,0.3)', borderWidth: 1, borderRadius: 16, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 11, gap: 2 }}>
+    <Text style={{ color: c.primary, fontSize: 12, fontWeight: '900', textAlign: 'right' }}>🧾 المطلوب</Text>
+    <ScrollView style={{ maxHeight: room, flexGrow: 0 }} nestedScrollEnabled persistentScrollbar keyboardShouldPersistTaps="handled" onContentSizeChange={(_, contentHeight) => setOverflows(contentHeight > room + 1)}>
+      <Text selectable style={{ color: c.text, fontSize: 17, fontWeight: '900', lineHeight: 29, textAlign: 'right' }}>{text}</Text>
     </ScrollView>
-    {overflows ? <Text style={{ color: c.primary, fontSize: 11.5, fontWeight: '800', textAlign: 'center', paddingTop: 2 }}>↕ الطلب طويل · اسحب لتقراه كامل</Text> : null}
+    {overflows ? <Text style={{ color: c.primary, fontSize: 11.5, fontWeight: '800', textAlign: 'center', paddingTop: 3 }}>↕ الطلب طويل · اسحب لتقراه كامل</Text> : null}
   </View>;
 }
 // scrollHeight: every item is listed, and a long order scrolls inside that height so what sits under it stays in place.
