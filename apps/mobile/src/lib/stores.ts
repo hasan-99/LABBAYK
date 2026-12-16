@@ -205,8 +205,8 @@ export function parseOrderText(body: string): { items: OrderTextItem[]; extra: s
   }
   return { items, extra: extra.join('\n') };
 }
-/** A line's detail as shown in a list: orders written before carried a per-line total, which the list's own total replaces. */
-export const lineDetailLabel = (detail: string) => detail.replace(/\s*\(الإجمالي [\d,]+ ل\.س\)$/, '');
+/** A line's detail as shown in a list: orders written before carried a per-line total, which the list's own total replaces, and said «للوحدة» even for a single piece. */
+export const lineDetailLabel = (detail: string, qty?: string) => { const text = detail.replace(/\s*\(الإجمالي [\d,]+ ل\.س\)$/, ''); return qty === '1' ? text.replace(/ للوحدة$/, '') : text; };
 /** What the priced lines of an order add up to. `complete` is false while some line still gets its price at the shop; null when no line carries a price. */
 export function orderTextTotal(items: OrderTextItem[]): { total: number; complete: boolean } | null {
   const amount = (text: string) => Number(text.replace(/,/g, ''));

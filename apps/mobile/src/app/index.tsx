@@ -2254,7 +2254,7 @@ function OrderTrack({ status }: { status: string }) {
   const { colors: c } = useMobileTheme();
   const current = trackIndex(status);
   if (current < 0) return null;
-  return <View accessibilityRole="progressbar" accessibilityLabel={`مرحلة الطلب: ${orderStatus[status] ?? status}`} style={{ flexDirection: 'row-reverse', alignItems: 'flex-start', justifyContent: 'space-between', marginHorizontal: 2 }}>
+  return <View accessibilityRole="progressbar" accessibilityLabel={`مرحلة الطلب: ${orderStatus[status] ?? status}`} style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', marginHorizontal: 2 }}>
     <View style={{ position: 'absolute', top: 10, right: '10%', left: '10%', height: 3, borderRadius: 2, backgroundColor: c.border }} />
     {trackSteps.map((label, index) => { const done = index < current; const now = index === current; return <View key={label} style={{ flex: 1, alignItems: 'center' }}>
       <View style={{ width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: done ? '#B7FF30' : c.raised, borderWidth: 2, borderColor: done || now ? '#B7FF30' : c.border }}>{done ? <Text style={{ color: '#0B1411', fontSize: 11, fontWeight: '900' }}>✓</Text> : now ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#B7FF30' }} /> : null}</View>
@@ -2314,18 +2314,23 @@ function OrderRequestText({ text, height }: { text: string; height: number }) {
   </View>;
 }
 // scrollHeight: every item is listed, and a long order scrolls inside that height so what sits under it stays in place.
-function OrderItemRows({ body, max, compact = false, scrollHeight, children }: { body: string; max?: number; compact?: boolean; scrollHeight?: number; children: ReactNode }) {
+// `expandAfter` (the customer's own card): the first lines, then a row that opens the rest. `plainTotal` leaves the total out when it would only repeat the one line above it.
+function OrderItemRows({ body, max, compact = false, scrollHeight, expandAfter, plainTotal = false, extraLabel = 'ملاحظة الزبون', children }: { body: string; max?: number; compact?: boolean; scrollHeight?: number; expandAfter?: number; plainTotal?: boolean; extraLabel?: string; children: ReactNode }) {
   const { colors: c } = useMobileTheme();
   const [overflows, setOverflows] = useState(false);
+  const [open, setOpen] = useState(false);
   const { items, extra } = parseOrderText(body);
   if (!items.length) return <>{children}</>;
-  const shown = max && !scrollHeight ? items.slice(0, max) : items;
-  const sum = orderTextTotal(items);
+  const folds = !!expandAfter && items.length > expandAfter;
+  const shown = folds ? (open ? items : items.slice(0, expandAfter)) : max && !scrollHeight ? items.slice(0, max) : items;
+  const rest = items.length - (expandAfter ?? 0);
+  const total = orderTextTotal(items);
+  const sum = plainTotal && items.length === 1 && Number(items[0].qty || 1) === 1 ? null : total;
   const rows = shown.map((item, index) => <View key={index} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: compact ? 5 : 9, borderTopWidth: index ? 1 : 0, borderTopColor: c.border }}>
     <View style={{ minWidth: compact ? 34 : 36, height: compact ? 26 : 30, borderRadius: compact ? 9 : 10, paddingHorizontal: 6, backgroundColor: c.raised, borderWidth: 1, borderColor: c.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: c.primary, fontSize: compact ? 12.5 : 13.5, fontWeight: '900' }}>{item.qty ? `×${item.qty}` : '•'}</Text></View>
     <View style={{ flex: 1, minWidth: 0, gap: compact ? 0 : 2 }}>
       <Text selectable style={{ color: c.text, fontSize: compact ? 15 : 15.5, fontWeight: '900', lineHeight: compact ? 22 : 24, textAlign: 'right' }}>{item.name}</Text>
-      {item.detail ? <Text style={{ color: c.muted, fontSize: compact ? 12 : 12.5, lineHeight: compact ? 18 : 20, textAlign: 'right' }}>{lineDetailLabel(item.detail)}</Text> : null}
+      {item.detail ? <Text style={{ color: c.muted, fontSize: compact ? 12 : 12.5, lineHeight: compact ? 18 : 20, textAlign: 'right' }}>{lineDetailLabel(item.detail, item.qty)}</Text> : null}
       {item.note ? <Text selectable style={{ color: c.warning, fontSize: 13, fontWeight: '800', lineHeight: compact ? 19 : 21, textAlign: 'right' }}>📝 {item.note}</Text> : null}
     </View>
   </View>);
@@ -2334,7 +2339,11 @@ function OrderItemRows({ body, max, compact = false, scrollHeight, children }: {
       <ScrollView style={{ maxHeight: scrollHeight, flexGrow: 0 }} nestedScrollEnabled persistentScrollbar keyboardShouldPersistTaps="handled" onContentSizeChange={(_, height) => setOverflows(height > scrollHeight + 1)}>{rows}</ScrollView>
       {overflows ? <Text style={{ color: c.primary, fontSize: 11.5, fontWeight: '800', textAlign: 'center', paddingTop: 5 }}>↕ {items.length} {items.length <= 10 ? 'أصناف' : 'صنف'} · اسحب لتشوف الباقي</Text> : null}
     </> : rows}
-    {items.length > shown.length ? <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right', paddingTop: 6 }}>و{items.length - shown.length} غيرها، بتشوفها كاملة بعد القبول</Text> : null}
+    {folds ? <Pressable onPress={() => setOpen((value) => !value)} hitSlop={4} accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={open ? 'إخفاء باقي الأصناف' : 'عرض كل الأصناف'} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 40, marginTop: 2, paddingTop: 6, borderTopWidth: 1, borderTopColor: c.border }}>
+      <Text style={{ flex: 1, color: c.primary, fontSize: 12.5, fontWeight: '900', textAlign: 'right' }}>{open ? 'إخفاء الباقي' : `${rest === 1 ? 'وصنف واحد غيرو' : rest === 2 ? 'وصنفين غيرهن' : `و${rest} ${rest <= 10 ? 'أصناف' : 'صنف'} غيرها`} · اكبس لتشوف الكل`}</Text>
+      <View style={{ width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: '#3D5A45', backgroundColor: '#1F2E24', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#B7FF30', fontSize: 14, fontWeight: '900', transform: [{ rotate: open ? '180deg' : '0deg' }] }}>⌄</Text></View>
+    </Pressable> : null}
+    {!folds && items.length > shown.length ? <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right', paddingTop: 6 }}>و{items.length - shown.length} غيرها، بتشوفها كاملة بعد القبول</Text> : null}
     {sum ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4, paddingTop: 10, paddingBottom: 2, borderTopWidth: 1, borderTopColor: c.border }}>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>{sum.complete ? 'مجموع الأصناف' : 'مجموع الأصناف المسعّرة'}</Text>
@@ -2342,7 +2351,7 @@ function OrderItemRows({ body, max, compact = false, scrollHeight, children }: {
       </View>
       <Text style={{ color: c.text, fontSize: 14.5, fontWeight: '900' }}>{numberFormatter.format(sum.total)} ل.س</Text>
     </View> : null}
-    {extra ? <View style={{ marginTop: 6, paddingTop: 9, borderTopWidth: 1, borderTopColor: c.border, gap: 2 }}><Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>ملاحظة الزبون</Text><Text selectable style={{ color: c.text, fontSize: 14, fontWeight: '800', lineHeight: 23, textAlign: 'right' }}>{extra}</Text></View> : null}
+    {extra ? <View style={{ marginTop: 6, paddingTop: 9, borderTopWidth: 1, borderTopColor: c.border, gap: 2 }}><Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>{extraLabel}</Text><Text selectable style={{ color: c.text, fontSize: 14, fontWeight: '800', lineHeight: 23, textAlign: 'right' }}>{extra}</Text></View> : null}
   </View>;
 }
 // Long orders: one summary row (count + first items) that opens/closes the full item list.
@@ -2364,7 +2373,7 @@ function CollapsibleOrderText({ body }: { body: string }) {
     {open ? <View style={{ backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 16, overflow: 'hidden' }}>
       {items.map((it, i) => <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: i ? 1 : 0, borderTopColor: c.border }}>
         {it.qty ? <View style={{ minWidth: 30, height: 30, borderRadius: 10, backgroundColor: c.surface, borderColor: c.border, borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#B7FF30', fontSize: 13, fontWeight: '900' }}>×{it.qty}</Text></View> : null}
-        <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: c.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>{it.name}</Text>{it.detail ? <Text style={{ color: c.muted, fontSize: 12, textAlign: 'right' }}>{lineDetailLabel(it.detail)}</Text> : null}</View>
+        <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: c.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>{it.name}</Text>{it.detail ? <Text style={{ color: c.muted, fontSize: 12, textAlign: 'right' }}>{lineDetailLabel(it.detail, it.qty)}</Text> : null}</View>
       </View>)}
     </View> : null}
   </View>;
@@ -5219,15 +5228,24 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           {!finished && <View style={{ flexDirection: 'row', gap: 11, alignItems: 'flex-start' }}>
             {!ordersAreStale && <AdminOrderThumb orderId={order.id} />}
             {(() => { const body = ordersAreStale ? 'تفاصيل الطلب تظهر عند رجوع الاتصال.' : splitPickup(order.request_text).body; const long = !ordersAreStale && (body.split('\n').length > 3 || body.length > 110);
-              return <View style={{ flex: 1 }}>{long ? <CollapsibleOrderText body={body} /> : <Text numberOfLines={3} style={{ color: c.text, fontSize: 15, fontWeight: '800', lineHeight: 23, textAlign: 'right' }}>{body}</Text>}</View>; })()}
+              const plain = long ? <CollapsibleOrderText body={body} /> : <Text numberOfLines={3} style={{ color: c.text, fontSize: 15, fontWeight: '800', lineHeight: 23, textAlign: 'right' }}>{body}</Text>;
+              return <View style={{ flex: 1, minWidth: 0 }}>{ordersAreStale ? plain : <OrderItemRows body={body} expandAfter={3} plainTotal extraLabel="ملاحظتك">{plain}</OrderItemRows>}</View>; })()}
           </View>}
           {!cancelled && <OrderTrack status={order.status} />}
-          {(!finished || storeInfo[order.id]?.status === 'rejected') && storeInfo[order.id] ? (() => { const info = storeInfo[order.id]; const name = storesData.stores?.find((store) => store.id === info.storeId)?.name ?? 'المحل'; const goods = order.purchase_amount_minor ?? info.price; const total = goods !== null && order.delivery_quote_set_at ? goods + order.delivery_fee_minor - order.loyalty_discount_minor : null;
+          {(!finished || storeInfo[order.id]?.status === 'rejected') && storeInfo[order.id] ? (() => { const info = storeInfo[order.id]; const shop = storesData.stores?.find((store) => store.id === info.storeId); const name = shop?.name ?? 'المحل'; const goods = order.purchase_amount_minor ?? info.price; const total = goods !== null && order.delivery_quote_set_at ? goods + order.delivery_fee_minor - order.loyalty_discount_minor : null;
             // The shop takes no part in the order: the driver who accepts it buys it there. («rejected» is only on orders from before that.)
-            const line = info.status === 'rejected' ? `${name} اعتذر عن طلبك وانلغى${info.reason ? `. السبب: ${info.reason}` : ''}.` : info.status === 'picked' || ['purchased', 'delivering'].includes(order.status) ? `السائق استلم طلبك من ${name}.` : ['accepted', 'assigned', 'shopping', 'awaiting_approval'].includes(order.status) ? `السائق بيشتري طلبك من ${name}.` : `طلبك من ${name}.`;
-            return <View style={{ backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, padding: 11, gap: 4 }}>
-              <Text style={{ color: info.status === 'rejected' ? '#FF8A8A' : c.text, fontSize: 13, fontWeight: '900', textAlign: 'right' }}>🏪 {line}</Text>
-              {total !== null ? <Text style={{ color: c.muted, fontSize: 12.5, textAlign: 'right' }}>مشتريات {numberFormatter.format(goods ?? 0)} + توصيل {numberFormatter.format(order.delivery_fee_minor)}{order.loyalty_discount_minor > 0 ? ` − خصم ${numberFormatter.format(order.loyalty_discount_minor)}` : ''} = <Text style={{ color: c.text, fontWeight: '900' }}>{numberFormatter.format(total)} ل.س</Text></Text> : null}
+            const rejected = info.status === 'rejected' ? `اعتذر عن طلبك وانلغى${info.reason ? `. السبب: ${info.reason}` : ''}.` : null;
+            const lead = info.status === 'picked' || ['purchased', 'delivering'].includes(order.status) ? 'السائق استلم طلبك من' : ['accepted', 'assigned', 'shopping', 'awaiting_approval'].includes(order.status) ? 'السائق بيشتري طلبك من' : 'طلبك من';
+            return <View style={{ backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, padding: 11, gap: 9 }}>
+              <View accessible accessibilityLabel={rejected ? `${name} ${rejected}` : `${lead} ${name}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}>
+                {shop ? <StoreLogoBadge store={shop} theme={theme} size={44} /> : <View style={{ width: 44, height: 44, borderRadius: 13, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 20 }}>🏪</Text></View>}
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  {rejected ? null : <Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', lineHeight: 18, textAlign: 'right' }}>{lead}</Text>}
+                  <Text style={{ color: c.text, fontSize: 14.5, fontWeight: '900', lineHeight: 22, textAlign: 'right' }}>{name}</Text>
+                  {rejected ? <Text style={{ color: '#FF8A8A', fontSize: 12.5, fontWeight: '800', lineHeight: 20, textAlign: 'right' }}>{rejected}</Text> : null}
+                </View>
+              </View>
+              {total !== null ? <Text style={{ color: c.muted, fontSize: 12.5, textAlign: 'right', paddingTop: 9, borderTopWidth: 1, borderTopColor: c.border }}>مشتريات {numberFormatter.format(goods ?? 0)} + توصيل {numberFormatter.format(order.delivery_fee_minor)}{order.loyalty_discount_minor > 0 ? ` − خصم ${numberFormatter.format(order.loyalty_discount_minor)}` : ''} = <Text style={{ color: c.text, fontWeight: '900' }}>{numberFormatter.format(total)} ل.س</Text></Text> : null}
             </View>; })() : null}
           {order.status === 'searching' && <View style={{ backgroundColor: waitedLong(order) ? 'rgba(240,204,131,0.12)' : c.raised, borderColor: waitedLong(order) ? '#C98A2B' : c.border, borderWidth: 1, borderRadius: 14, padding: 11, gap: 3 }}>
             <Text style={{ color: waitedLong(order) ? '#F0CC83' : c.text, fontSize: 13.5, fontWeight: '900', textAlign: 'right' }}>{waitedLong(order) ? 'لسا ما لقينا سائق' : 'عم ندور على سائق لطلبك'}</Text>
