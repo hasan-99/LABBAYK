@@ -104,7 +104,7 @@ export function StoreCirclesRow({ stores, loading, theme, onOpenStore, onSeeAll 
   return <View style={{ direction: 'rtl', marginBottom: 20 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
       <Text style={{ color: p.text, fontSize: 19, fontWeight: '900' }}>اطلب من المحلات</Text>
-      <Pressable onPress={onSeeAll} hitSlop={8} accessibilityRole="button" accessibilityLabel="كل المتاجر"><Text style={{ color: LIME, fontSize: 12.5, fontWeight: '800' }}>الكل ‹</Text></Pressable>
+      <Pressable onPress={onSeeAll} hitSlop={8} accessibilityRole="button" accessibilityLabel="كل المتاجر"><Text style={{ color: LIME, fontSize: 12.5, fontWeight: '800' }}>الكل ›</Text></Pressable>
     </View>
     {!stores ? <View style={{ flexDirection: 'row', gap: 14 }}>{[0, 1, 2, 3].map((i) => <View key={i} style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: p.raised, opacity: 0.6 }} />)}</View>
       : <>
