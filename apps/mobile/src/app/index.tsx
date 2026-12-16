@@ -47,7 +47,7 @@ import { StoreBasket, StoreCelebration, StoreCirclesRow, StoreLogoBadge, StoresF
 import { useStores } from '@/lib/stores-data';
 import { AdminStoresPage } from '@/components/AdminStores';
 import { onRoleRefresh } from '@/lib/role-refresh';
-import { addCustomLine, addLine, buildOrderBlock, changeLineQty, earnedOffers, isSoldOut, orderTextTotal, parseOrderText, qtyByItem, setLineNote, stripOrderBlock, type Store, type StoreLine, type StoreMode } from '@/lib/stores';
+import { addCustomLine, addLine, buildOrderBlock, changeLineQty, earnedOffers, isSoldOut, lineDetailLabel, orderTextTotal, parseOrderText, qtyByItem, setLineNote, stripOrderBlock, type Store, type StoreLine, type StoreMode } from '@/lib/stores';
 import { AppExtrasSection } from '@/components/AppExtrasSection';
 import { DriverJoinCard } from '@/components/DriverJoin';
 import { WelcomeOfferModal, WelcomeOfferStrip, isFreeDelivery, markWelcomeOfferSeen, ordersLabel, wasWelcomeOfferSeen, type WelcomeOffer } from '@/components/WelcomeOffer';
@@ -2307,7 +2307,7 @@ function OrderItemRows({ body, max, compact = false, scrollHeight, children }: {
     <View style={{ minWidth: compact ? 34 : 36, height: compact ? 26 : 30, borderRadius: compact ? 9 : 10, paddingHorizontal: 6, backgroundColor: c.raised, borderWidth: 1, borderColor: c.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: c.primary, fontSize: compact ? 12.5 : 13.5, fontWeight: '900' }}>{item.qty ? `×${item.qty}` : '•'}</Text></View>
     <View style={{ flex: 1, minWidth: 0, gap: compact ? 0 : 2 }}>
       <Text selectable style={{ color: c.text, fontSize: compact ? 15 : 15.5, fontWeight: '900', lineHeight: compact ? 22 : 24, textAlign: 'right' }}>{item.name}</Text>
-      {item.detail ? <Text style={{ color: c.muted, fontSize: compact ? 12 : 12.5, lineHeight: compact ? 18 : 20, textAlign: 'right' }}>{item.detail}</Text> : null}
+      {item.detail ? <Text style={{ color: c.muted, fontSize: compact ? 12 : 12.5, lineHeight: compact ? 18 : 20, textAlign: 'right' }}>{lineDetailLabel(item.detail)}</Text> : null}
       {item.note ? <Text selectable style={{ color: c.warning, fontSize: 13, fontWeight: '800', lineHeight: compact ? 19 : 21, textAlign: 'right' }}>📝 {item.note}</Text> : null}
     </View>
   </View>);
@@ -2346,7 +2346,7 @@ function CollapsibleOrderText({ body }: { body: string }) {
     {open ? <View style={{ backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 16, overflow: 'hidden' }}>
       {items.map((it, i) => <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: i ? 1 : 0, borderTopColor: c.border }}>
         {it.qty ? <View style={{ minWidth: 30, height: 30, borderRadius: 10, backgroundColor: c.surface, borderColor: c.border, borderWidth: 1, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#B7FF30', fontSize: 13, fontWeight: '900' }}>×{it.qty}</Text></View> : null}
-        <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: c.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>{it.name}</Text>{it.detail ? <Text style={{ color: c.muted, fontSize: 12, textAlign: 'right' }}>{it.detail}</Text> : null}</View>
+        <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: c.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>{it.name}</Text>{it.detail ? <Text style={{ color: c.muted, fontSize: 12, textAlign: 'right' }}>{lineDetailLabel(it.detail)}</Text> : null}</View>
       </View>)}
     </View> : null}
   </View>;

@@ -170,7 +170,7 @@ export const setLineNote = (lines: StoreLine[], lineId: string, note: string): S
 };
 /** One order line as written in the request, so the store, the admin, the driver and the receipt all read the same words. */
 export const orderLineText = (name: string, line: Pick<StoreLine, 'mode' | 'value' | 'qty'>) =>
-  line.mode === 'request' ? `• طلب خاص: ${name}` : line.mode === 'amount' ? `• ${line.qty} × ${name} — بمبلغ ${amountLabel(line.value)}` : line.mode === 'weight' ? `• ${line.qty} × ${name} — بالوزن ${weightLabel(line.value)}` : `• ${line.qty} × ${name} — ${amountLabel(line.value)} للوحدة (الإجمالي ${amountLabel(line.value * line.qty)})`;
+  line.mode === 'request' ? `• طلب خاص: ${name}` : line.mode === 'amount' ? `• ${line.qty} × ${name} — بمبلغ ${amountLabel(line.value)}` : line.mode === 'weight' ? `• ${line.qty} × ${name} — بالوزن ${weightLabel(line.value)}` : `• ${line.qty} × ${name} — ${amountLabel(line.value)}${line.qty > 1 ? ' للوحدة' : ''}`;
 /** Lines written at the top of the order request: each selection, then each gift the person earned. */
 export function buildOrderBlock(store: Store, lines: StoreLine[], now: Date = new Date()): { text: string; count: number; gifts: StoreOffer[] } {
   const out: string[] = [];
@@ -205,6 +205,8 @@ export function parseOrderText(body: string): { items: OrderTextItem[]; extra: s
   }
   return { items, extra: extra.join('\n') };
 }
+/** A line's detail as shown in a list: orders written before carried a per-line total, which the list's own total replaces. */
+export const lineDetailLabel = (detail: string) => detail.replace(/\s*\(الإجمالي [\d,]+ ل\.س\)$/, '');
 /** What the priced lines of an order add up to. `complete` is false while some line still gets its price at the shop; null when no line carries a price. */
 export function orderTextTotal(items: OrderTextItem[]): { total: number; complete: boolean } | null {
   const amount = (text: string) => Number(text.replace(/,/g, ''));
@@ -212,9 +214,9 @@ export function orderTextTotal(items: OrderTextItem[]): { total: number; complet
   let priced = 0;
   let open = 0;
   for (const item of items) {
-    const fixed = /\(الإجمالي ([\d,]+) ل\.س\)$/.exec(item.detail);
-    const asked = /^بمبلغ ([\d,]+) ل\.س$/.exec(item.detail);
-    const value = fixed ? amount(fixed[1]) : asked ? amount(asked[1]) * Number(item.qty || 1) : NaN;
+    const lineTotal = /\(الإجمالي ([\d,]+) ل\.س\)$/.exec(item.detail); // how fixed-price lines were written before
+    const each = /^(?:بمبلغ )?([\d,]+) ل\.س(?: للوحدة)?$/.exec(item.detail);
+    const value = lineTotal ? amount(lineTotal[1]) : each ? amount(each[1]) * Number(item.qty || 1) : NaN;
     if (Number.isSafeInteger(value) && value > 0) { total += value; priced += 1; }
     else if (item.qty || !/\(عرض: /.test(item.name)) open += 1; // a gift line is free, it is not waiting for a price
   }

@@ -177,6 +177,11 @@ assert.equal(m.parseAmount(''), null); assert.equal(m.parseAmount('abc'), null);
   assert.equal(m.orderTextTotal([]), null);
   const built = m.buildOrderBlock(store, [L('a', 'i1', 'fixed', 12500, 3), L('b', 'i1', 'amount', 5000, 2), L('c', 'i1', 'weight', 500, 1)], now);
   assert.deepEqual(m.orderTextTotal(m.parseOrderText(built.text).items), { total: 47500, complete: false }, 'reads back what buildOrderBlock wrote');
+  assert.equal(m.lineDetailLabel('8,000 ل.س للوحدة (الإجمالي 16,000 ل.س)'), '8,000 ل.س للوحدة', 'older orders are listed without the per-line total');
+  assert.equal(m.lineDetailLabel('بالوزن 500 غ'), 'بالوزن 500 غ');
+  assert.equal(m.orderLineText('كوكتيل فواكه', { mode: 'fixed', value: 25000, qty: 1 }), '• 1 × كوكتيل فواكه — 25,000 ل.س', 'one unit: the price alone, no line total');
+  assert.equal(m.orderLineText('عصير برتقال', { mode: 'fixed', value: 8000, qty: 2 }), '• 2 × عصير برتقال — 8,000 ل.س للوحدة', 'several units: the unit price, no line total');
+  assert.deepEqual(m.orderTextTotal(m.parseOrderText('• 1 × كوكتيل فواكه — 25,000 ل.س\n• 2 × عصير برتقال — 8,000 ل.س للوحدة — ملاحظة: بلا سكر').items), { total: 41000, complete: true });
 }
 
 console.log('stores: all checks passed');
