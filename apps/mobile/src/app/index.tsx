@@ -940,6 +940,7 @@ const driverLastSync = new Map<string, number>();
 function DriverOperations({ userId, screen = 'orders', isActive = true, profileComplete = true, onCompleteProfile = () => {}, onOpenOrders = () => {}, onRegisterRefresh }: { onRegisterRefresh?: (refresh: (forceNetwork?: boolean) => Promise<void>) => void; isActive?: boolean; userId: string; screen?: 'home' | 'orders'; profileComplete?: boolean; onCompleteProfile?: () => void; onOpenOrders?: () => void }) {
   const { colors: c, styles: s } = useMobileTheme();
   const { height: windowHeight } = useWindowDimensions();
+  const offerBodyHeight = Math.max(240, windowHeight - 470); // what the new-offer sheet has left for the order once its header, fee and buttons are counted
   const online = useInternetAvailable();
   const [profile, setProfile] = useState<{ is_online: boolean }>({ is_online: false });
   const [offers, setOffers] = useState<DriverOfferCard[]>([]);
@@ -1574,10 +1575,10 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
         </View>
         <View style={s.liveCard}>
           <View style={s.liveCardTop}><LiveOfferBadge expiresAt={live.expires_at}/><Text style={s.liveCardCode}>{'#'+live.id.slice(0,8)}</Text></View>
-          {/* A long order scrolls here, so the fee and the accept button never leave the screen. */}
-          <ScrollView style={{ maxHeight: Math.max(180, windowHeight * 0.44), flexGrow: 0 }} contentContainerStyle={{ gap: 12 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          {/* The items scroll in their own box; on a short screen this whole part scrolls too, so the fee and the accept button never leave the screen. */}
+          <ScrollView style={{ maxHeight: offerBodyHeight, flexGrow: 0 }} contentContainerStyle={{ gap: 10 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
           <BuyFromRow shop={offerShops[live.order.id]} pending={!shopsKnown.has(live.order.id)} />
-          <OrderItemRows body={live.order.request_text} max={5}><View style={s.liveRow}><View style={[s.liveDot,{backgroundColor:c.primary}]}/><Text style={s.liveRowLabel}>الطلب:</Text><Text numberOfLines={offerShops[live.order.id] ? 8 : 2} style={s.liveRowValue}>{live.order.request_text}</Text></View></OrderItemRows>
+          <OrderItemRows body={live.order.request_text} compact scrollHeight={Math.max(112, offerBodyHeight - 205)}><View style={s.liveRow}><View style={[s.liveDot,{backgroundColor:c.primary}]}/><Text style={s.liveRowLabel}>الطلب:</Text><Text numberOfLines={offerShops[live.order.id] ? 8 : 2} style={s.liveRowValue}>{live.order.request_text}</Text></View></OrderItemRows>
           <View style={s.liveDivider}/>
           <DeliverToRow address={live.order.address} />
           <OrderImageGallery orderId={live.order.id} defaultOpen hideWhenEmpty/>
@@ -2293,21 +2294,27 @@ function BuyFromRow({ shop, pending = false }: { shop?: string | null; pending?:
 }
 // A shop order's items as rows (quantity, name, price, note for the shop) so each one reads on its own.
 // An ordinary order has no item lines: it shows as the text passed in `children`.
-function OrderItemRows({ body, max, children }: { body: string; max?: number; children: ReactNode }) {
+// scrollHeight: every item is listed, and a long order scrolls inside that height so what sits under it stays in place.
+function OrderItemRows({ body, max, compact = false, scrollHeight, children }: { body: string; max?: number; compact?: boolean; scrollHeight?: number; children: ReactNode }) {
   const { colors: c } = useMobileTheme();
+  const [overflows, setOverflows] = useState(false);
   const { items, extra } = parseOrderText(body);
   if (!items.length) return <>{children}</>;
-  const shown = max ? items.slice(0, max) : items;
+  const shown = max && !scrollHeight ? items.slice(0, max) : items;
   const sum = orderTextTotal(items);
+  const rows = shown.map((item, index) => <View key={index} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: compact ? 5 : 9, borderTopWidth: index ? 1 : 0, borderTopColor: c.border }}>
+    <View style={{ minWidth: compact ? 34 : 36, height: compact ? 26 : 30, borderRadius: compact ? 9 : 10, paddingHorizontal: 6, backgroundColor: c.raised, borderWidth: 1, borderColor: c.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: c.primary, fontSize: compact ? 12.5 : 13.5, fontWeight: '900' }}>{item.qty ? `×${item.qty}` : '•'}</Text></View>
+    <View style={{ flex: 1, minWidth: 0, gap: compact ? 0 : 2 }}>
+      <Text selectable style={{ color: c.text, fontSize: compact ? 15 : 15.5, fontWeight: '900', lineHeight: compact ? 22 : 24, textAlign: 'right' }}>{item.name}</Text>
+      {item.detail ? <Text style={{ color: c.muted, fontSize: compact ? 12 : 12.5, lineHeight: compact ? 18 : 20, textAlign: 'right' }}>{item.detail}</Text> : null}
+      {item.note ? <Text selectable style={{ color: c.warning, fontSize: 13, fontWeight: '800', lineHeight: compact ? 19 : 21, textAlign: 'right' }}>📝 {item.note}</Text> : null}
+    </View>
+  </View>);
   return <View>
-    {shown.map((item, index) => <View key={index} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 9, borderTopWidth: index ? 1 : 0, borderTopColor: c.border }}>
-      <View style={{ minWidth: 36, height: 30, borderRadius: 10, paddingHorizontal: 6, backgroundColor: c.raised, borderWidth: 1, borderColor: c.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: c.primary, fontSize: 13.5, fontWeight: '900' }}>{item.qty ? `×${item.qty}` : '•'}</Text></View>
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text selectable style={{ color: c.text, fontSize: 15.5, fontWeight: '900', lineHeight: 24, textAlign: 'right' }}>{item.name}</Text>
-        {item.detail ? <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{item.detail}</Text> : null}
-        {item.note ? <Text selectable style={{ color: c.warning, fontSize: 13, fontWeight: '800', lineHeight: 21, textAlign: 'right' }}>📝 {item.note}</Text> : null}
-      </View>
-    </View>)}
+    {scrollHeight ? <>
+      <ScrollView style={{ maxHeight: scrollHeight, flexGrow: 0 }} nestedScrollEnabled persistentScrollbar keyboardShouldPersistTaps="handled" onContentSizeChange={(_, height) => setOverflows(height > scrollHeight + 1)}>{rows}</ScrollView>
+      {overflows ? <Text style={{ color: c.primary, fontSize: 11.5, fontWeight: '800', textAlign: 'center', paddingTop: 5 }}>↕ {items.length} {items.length <= 10 ? 'أصناف' : 'صنف'} · اسحب لتشوف الباقي</Text> : null}
+    </> : rows}
     {items.length > shown.length ? <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right', paddingTop: 6 }}>و{items.length - shown.length} غيرها، بتشوفها كاملة بعد القبول</Text> : null}
     {sum ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4, paddingTop: 10, paddingBottom: 2, borderTopWidth: 1, borderTopColor: c.border }}>
       <View style={{ flex: 1, minWidth: 0 }}>
