@@ -46,7 +46,7 @@ const TONE: Record<StoreTone, { bg: string; ink: string; soft: string }> = {
   sky: { bg: '#72A7F7', ink: '#102746', soft: 'rgba(255,255,255,0.32)' },
 };
 const ART: Record<StoreKind, [string, string, string]> = {
-  bazouriya: ['🥜', '🧈', '🌻'], roastery: ['🥜', '☕', '🍫'], restaurant: ['🌯', '🍟', '🥤'], asroniyeh: ['🥙', '🥪', '🧆'], accessories_gifts: ['🎁', '👜', '💍'], bookstore: ['📚', '✏️', '📒'], butcher: ['🥩', '🍖', '🥓'], sweets: ['🧁', '🍯', '🍰'], grocery: ['🛒', '🥛', '🍞'], bakery: ['🥖', '🥐', '🍞'], cleaning: ['🧴', '🧼', '🧽'], other: ['🛍️', '🏷️', '⭐'],
+  bazouriya: ['🥜', '🧈', '🌻'], roastery: ['🥜', '☕', '🍫'], restaurant: ['🌯', '🍟', '🥤'], asroniyeh: ['🥙', '🥪', '🧆'], accessories_gifts: ['🎁', '👜', '💍'], bookstore: ['📚', '✏️', '📒'], butcher: ['🥩', '🍖', '🥓'], sweets: ['🧁', '🍯', '🍰'], grocery: ['🛒', '🥛', '🍞'], bakery: ['🥖', '🥐', '🍞'], cleaning: ['🧴', '🧼', '🧽'], juice: ['🍹', '🍊', '🍓'], other: ['🛍️', '🏷️', '⭐'],
 };
 const IOS_ICON: Record<StoreIcon, SFSymbol> = { storefront: 'storefront.fill', restaurant: 'fork.knife', bakery_dining: 'birthday.cake.fill', shopping_cart: 'cart.fill', local_cafe: 'cup.and.saucer.fill', icecream: 'snowflake' };
 const FILTER_KIND_ICON: Record<StoreKind | 'all', { ios: SFSymbol; android: AndroidSymbol }> = {
@@ -62,6 +62,7 @@ const FILTER_KIND_ICON: Record<StoreKind | 'all', { ios: SFSymbol; android: Andr
   grocery: { ios: 'cart.fill', android: 'grocery' },
   bakery: { ios: 'birthday.cake.fill', android: 'bakery_dining' },
   cleaning: { ios: 'sparkles', android: 'cleaning_services' },
+  juice: { ios: 'takeoutbag.and.cup.and.straw.fill', android: 'local_drink' },
   other: { ios: 'square.grid.2x2.fill', android: 'category' },
 };
 
@@ -624,7 +625,7 @@ function CustomItemForm({ p, theme, restaurant, initialName, onCancel, onAdd }: 
   return <View style={{ marginTop: 12, padding: 12, borderRadius: 16, backgroundColor: p.surface, borderWidth: 1, borderColor: p.tintLine, gap: 9 }}>
     <Pressable onPress={onCancel} hitSlop={8} accessibilityRole="button" accessibilityLabel="إغلاق" android_ripple={{ color: 'rgba(255,255,255,0.2)', radius: 18 }} style={{ position: 'absolute', top: 8, left: 8, width: 32, height: 32, borderRadius: 11, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', zIndex: 2 }}><Text style={{ color: p.text, fontSize: 14, fontWeight: '900' }}>✕</Text></Pressable>
     <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right', paddingLeft: 40 }}>طلب صنف مو موجود</Text>
-    <Text style={{ color: p.muted, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>{restaurant ? 'اكتب شو حابب تطلب. الطلب بيروح للمطعم كنص، والمطعم بيحدد سعره قبل التأكيد.' : 'اكتب اسمه، والمحل بيأكد توفره وسعره قبل التجهيز.'}</Text>
+    <Text style={{ color: p.muted, fontSize: 12, lineHeight: 18, textAlign: 'right' }}>{restaurant ? 'اكتب شو حابب تطلب. الطلب بيروح للمحل كنص، والمحل بيحدد سعره قبل التأكيد.' : 'اكتب اسمه، والمحل بيأكد توفره وسعره قبل التجهيز.'}</Text>
     <TextInput value={name} onChangeText={setName} placeholder="اسم الصنف" placeholderTextColor={p.muted} accessibilityLabel="اسم الصنف المطلوب" maxLength={80} style={{ minHeight: 46, paddingHorizontal: 12, borderRadius: 13, borderWidth: 1, borderColor: p.border, backgroundColor: p.field, color: p.text, fontSize: 14, fontFamily: 'Tajawal_500Medium', textAlign: 'right', writingDirection: 'rtl' }} />
     <TextInput value={note} onChangeText={setNote} placeholder="ملاحظة للمحل (اختياري)" placeholderTextColor={p.muted} accessibilityLabel="ملاحظة اختيارية للصنف" maxLength={160} multiline style={{ minHeight: 44, maxHeight: 84, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 13, borderWidth: 1, borderColor: p.border, backgroundColor: p.field, color: p.text, fontSize: 13, fontFamily: 'Tajawal_500Medium', textAlign: 'right', textAlignVertical: 'top', writingDirection: 'rtl' }} />
     {restaurant ? <Pressable disabled={!name.trim()} onPress={() => onAdd(name, note, 'request', 1, 1)} accessibilityRole="button" style={{ minHeight: 46, borderRadius: 14, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center', opacity: name.trim() ? 1 : 0.4 }}><Text style={{ color: INK, fontSize: 14, fontWeight: '900' }}>أضف الطلب الخاص للسلة</Text></Pressable> : <ItemPicker item={{ name: name.trim() || 'الصنف' }} p={p} theme={theme} disabled={!name.trim()} onAdd={(mode, value, qty) => onAdd(name, note, mode, value, qty)} />}

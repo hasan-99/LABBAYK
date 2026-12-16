@@ -1,7 +1,7 @@
 // Partner stores: types, opening hours, offer progress and the text written into an order.
 // Pure functions only (no React Native imports) so scripts/test-stores.mjs can test them directly.
 
-export type StoreKind = 'bazouriya' | 'roastery' | 'restaurant' | 'asroniyeh' | 'accessories_gifts' | 'bookstore' | 'butcher' | 'sweets' | 'grocery' | 'bakery' | 'cleaning' | 'other';
+export type StoreKind = 'bazouriya' | 'roastery' | 'restaurant' | 'asroniyeh' | 'accessories_gifts' | 'bookstore' | 'butcher' | 'sweets' | 'grocery' | 'bakery' | 'cleaning' | 'juice' | 'other';
 export type StoreTone = 'lime' | 'dark' | 'mint' | 'sun' | 'rose' | 'sky';
 export type StoreIcon = 'storefront' | 'restaurant' | 'bakery_dining' | 'shopping_cart' | 'local_cafe' | 'icecream';
 
@@ -35,6 +35,7 @@ export const STORE_KINDS: { key: StoreKind; label: string; plural: string }[] = 
   { key: 'grocery', label: 'سوبرماركت', plural: 'سوبرماركت' },
   { key: 'bakery', label: 'مخبز', plural: 'مخابز' },
   { key: 'cleaning', label: 'منظفات', plural: 'منظفات' },
+  { key: 'juice', label: 'عصائر', plural: 'عصائر' },
   { key: 'other', label: 'غير ذلك', plural: 'غير ذلك' },
 ];
 export const STORE_ICONS: { key: StoreIcon; label: string }[] = [
@@ -48,7 +49,8 @@ export const STORE_TONE_COLORS: Record<StoreTone, { bg: string; fg: string }> = 
   rose: { bg: '#F28B82', fg: '#3C1010' }, sky: { bg: '#72A7F7', fg: '#102746' },
 };
 export const kindLabel = (kind: string) => STORE_KINDS.find((k) => k.key === kind)?.label ?? 'محل';
-export const isFixedMenuStore = (kind: StoreKind | string) => kind === 'restaurant' || kind === 'asroniyeh';
+/** Kinds that sell at fixed prices (a dish, a cup): an item shows to customers once it has a price. */
+export const isFixedMenuStore = (kind: StoreKind | string) => kind === 'restaurant' || kind === 'asroniyeh' || kind === 'juice';
 
 // ---------- Opening hours (Damascus local time) ----------
 export const DAMASCUS_TZ = 'Asia/Damascus';
