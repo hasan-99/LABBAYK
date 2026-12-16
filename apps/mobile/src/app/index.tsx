@@ -4751,7 +4751,9 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     // Points and the offer switch change rarely: re-read at most every 5 minutes, or when asked (force).
     const wantLoyalty = forceLoyalty || Date.now() - loyaltyFetchedAt.current > 5 * 60 * 1000;
     const [{ data, error }, loyalty, offer, welcome] = await Promise.all([
-      supabase.from('orders').select(CUSTOMER_ORDER_COLUMNS).order('created_at', { ascending: false }).limit(CUSTOMER_ORDERS_PAGE),
+      // Naming the customer lets the database go straight to their orders (its customer + date index) instead of
+      // checking every order in the table against the access rules. Same for the two requests below.
+      supabase.from('orders').select(CUSTOMER_ORDER_COLUMNS).eq('customer_id', userId).order('created_at', { ascending: false }).limit(CUSTOMER_ORDERS_PAGE),
       wantLoyalty ? supabase.from('customer_loyalty_accounts').select('points_balance,lifetime_points_earned').eq('customer_id',userId).maybeSingle() : Promise.resolve(null),
       wantLoyalty ? supabase.from('app_offers').select('loyalty_enabled').eq('id',1).maybeSingle() : Promise.resolve(null),
       // The welcome offer changes with every order sent or cancelled, so it rides along with the orders.
@@ -4779,9 +4781,9 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     const rows = data ?? [];
     void (async () => {
       const base = () => supabase!.from('orders');
-      let result: { data: { id: string; store_id: string | null; store_status: string | null; store_prep_minutes: number | null; store_price_minor?: number | null; store_reject_reason?: string | null }[] | null; error: unknown } = await base().select('id,store_id,store_status,store_prep_minutes,store_price_minor,store_reject_reason').not('store_id', 'is', null).order('created_at', { ascending: false }).limit(30);
+      let result: { data: { id: string; store_id: string | null; store_status: string | null; store_prep_minutes: number | null; store_price_minor?: number | null; store_reject_reason?: string | null }[] | null; error: unknown } = await base().select('id,store_id,store_status,store_prep_minutes,store_price_minor,store_reject_reason').eq('customer_id', userId).not('store_id', 'is', null).order('created_at', { ascending: false }).limit(30);
       // Before the follow-up migration is applied the newer columns are missing: ask for the older ones.
-      if (result.error && isSchemaError(result.error as { code?: string; message?: string })) result = await base().select('id,store_id,store_status,store_prep_minutes').not('store_id', 'is', null).order('created_at', { ascending: false }).limit(30);
+      if (result.error && isSchemaError(result.error as { code?: string; message?: string })) result = await base().select('id,store_id,store_status,store_prep_minutes').eq('customer_id', userId).not('store_id', 'is', null).order('created_at', { ascending: false }).limit(30);
       if (result.error || !result.data) return;
       setStoreInfo((current) => ({ ...current, ...Object.fromEntries(result.data!.map((row) => [row.id, { storeId: row.store_id ?? '', status: row.store_status, prep: row.store_prep_minutes, price: row.store_price_minor ?? null, reason: row.store_reject_reason ?? null }])) }));
     })();
@@ -4807,7 +4809,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     // The oldest order on screen; the next page starts right after it (the id breaks ties on the same time).
     const last = known.reduce((oldest, order) => { const a = Date.parse(order.created_at); const b = Date.parse(oldest.created_at); return a < b || (a === b && order.id < oldest.id) ? order : oldest; });
     olderOrdersBusy.current = true; setOlderOrdersState('loading');
-    const { data, error } = await supabase.from('orders').select(CUSTOMER_ORDER_COLUMNS)
+    const { data, error } = await supabase.from('orders').select(CUSTOMER_ORDER_COLUMNS).eq('customer_id', userId)
       .or(`created_at.lt."${last.created_at}",and(created_at.eq."${last.created_at}",id.lt.${last.id})`)
       .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(CUSTOMER_ORDERS_PAGE + 1);
     olderOrdersBusy.current = false;
@@ -4816,7 +4818,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     setOlderOrders((current) => { const seen = new Set([...ordersRef.current, ...current].map((order) => order.id)); return [...current, ...rows.filter((order) => !seen.has(order.id))]; });
     setOlderOrdersState((data ?? []).length > CUSTOMER_ORDERS_PAGE ? 'idle' : 'end');
     void loadStoreInfo(rows.map((order) => order.id));
-  }, [online, setOrderActionMessage, loadStoreInfo]);
+  }, [online, userId, setOrderActionMessage, loadStoreInfo]);
   const ordersFetchedAt = useRef(0);
   const hasLiveOrderRef = useRef(false);
   const refreshOrdersRef = useRef<(() => void) | null>(null);
