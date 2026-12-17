@@ -1,0 +1,53 @@
+name: Android download page
+
+# Publishes the download page (branch gh-pages) together with the APK itself, so the file comes from the
+# same address as the page (hasan-99.github.io) and not from GitHub's release file servers, which do not
+# open everywhere. The printed QR code points at the page, so nothing printed changes.
+on:
+  release:
+    types: [published, edited]
+  push:
+    branches: [master]
+    paths: ['.github/workflows/android-download-page.yml']
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: site
+      - name: Put the latest APK next to the page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern LABBAYK.apk --dir site/download
+          old='https://github.com/hasan-99/LABBAYK/releases/latest/download/LABBAYK.apk'
+          # The page must still carry the link this step replaces; stop instead of publishing a page that was not fixed.
+          grep -q "$old" site/download/index.html
+          sed -i "s#$old#LABBAYK.apk#g" site/download/index.html
+          sed -i "s#$old#download/LABBAYK.apk#g" site/index.html
+          if grep -rq "$old" site/index.html site/download/index.html; then echo "old link still present"; exit 1; fi
+          rm -rf site/.git
+          ls -l site/download
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
