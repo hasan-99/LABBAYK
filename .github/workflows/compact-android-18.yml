@@ -1,0 +1,55 @@
+name: Package LABBAYK 18 for limited connections
+on:
+  push:
+    branches: ['trial/compact-android-18']
+    paths: ['.github/workflows/compact-android-18.yml']
+permissions:
+  contents: write
+jobs:
+  package:
+    if: github.repository == 'hasan-99/LABBAYK'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify the published APK and create independent gzip parts
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 2 --proto '=https' --proto-redir '=https' -o "$RUNNER_TEMP/release.apk" 'https://github.com/hasan-99/LABBAYK/releases/download/android-v1.0.3-18/LABBAYK.apk'
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib, os, gzip, json
+          apk = (Path(os.environ['RUNNER_TEMP'])/'release.apk').read_bytes()
+          digest = lambda data: hashlib.sha256(data).hexdigest()
+          if digest(apk) != 'd946a38c2ccecddff899b04d403071d8e655d9991db7f5180b31a63667c75798': raise ValueError("Release hash mismatch")
+          dst=Path(os.environ["RUNNER_TEMP"])/"package18"
+          dst.mkdir()
+          parts=[]
+          for i in range(0,len(apk),1024*1024):
+              block=apk[i:i+1024*1024]
+              part=gzip.compress(block,compresslevel=9,mtime=0)
+              if gzip.decompress(part)!=block: raise ValueError("Round-trip failed")
+              (dst/f'{len(parts)}.bin').write_bytes(part)
+              parts.append(dict(bytes=len(part),hash=digest(part)))
+          total=sum(p['bytes'] for p in parts)
+          print('Original',len(apk),'compressed',total,'bytes')
+          if total>=len(apk): raise ValueError("Not smaller")
+          (dst/'manifest.json').write_text(json.dumps(dict(bytes=len(apk),compressed=total,hash=digest(apk),parts=parts)))
+          PY
+      - name: Store only the compressed parts on the isolated trial branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q
+          git remote add origin "https://github.com/hasan-99/LABBAYK.git"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach "$GITHUB_SHA"
+          mkdir -p lite/18
+          cp "$RUNNER_TEMP"/package18/* lite/18/
+          git add lite/18
+          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "Add verified compressed transport chunks for Android 18"
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" push origin HEAD:refs/heads/trial/compact-android-18
