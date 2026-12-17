@@ -24,6 +24,13 @@
         "buildType": "app-bundle"
       },
       "autoIncrement": true
+    },
+    "production-compact": {
+      "extends": "production",
+      "environment": "production",
+      "env": {
+        "LABBAYK_COMPRESS_PLAY_BUILD": "1"
+      }
     }
   },
   "submit": {
