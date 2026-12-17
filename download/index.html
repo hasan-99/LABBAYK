@@ -6,8 +6,6 @@
   <meta name="theme-color" content="#0b1411">
   <meta name="description" content="حمّل تطبيق لَبّيك لأندرويد مباشرة أو من Google Play.">
   <title>تحميل لَبّيك لأندرويد</title>
-  <link rel="preconnect" href="https://github.com">
-  <link rel="preconnect" href="https://release-assets.githubusercontent.com">
   <style>
     :root{color-scheme:dark;--bg:#0b1411;--panel:#13231b;--green:#b7ff30;--muted:#c0d0c4;--ink:#071b10;font-family:"Noto Sans Arabic","Segoe UI",Tahoma,sans-serif}
     *{box-sizing:border-box}
@@ -29,14 +27,6 @@
     .primary .sub{color:#244322}
     a:focus-visible{outline:2px solid #fff;outline-offset:3px}
     a:hover{filter:brightness(1.08)}
-    .backup{display:block;padding:10px 4px;text-align:center;color:#86e7bb;font-size:15px;font-weight:700;text-underline-offset:4px}
-    #notice{margin:0;text-align:center;color:#e2f5e8;line-height:1.65;font-size:15px}
-    #notice:empty{display:none}
-    .check{font:inherit;font-size:14px;cursor:pointer;color:#cde2d4;background:none;border:none;text-decoration:underline;text-underline-offset:4px;padding:12px 8px 0}
-    footer{text-align:center}
-    footer p{font-size:14px;line-height:1.7;margin:6px 0 0}
-    .check:disabled{cursor:wait;text-decoration:none}
-    .btn:active{transform:scale(.985)}
   </style>
 </head>
 <body>
@@ -51,78 +41,13 @@
     <nav class="options" aria-label="خيارات التنزيل">
       <a class="btn primary" href="https://github.com/hasan-99/LABBAYK/releases/latest/download/LABBAYK.apk">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
-        <span><span class="title">تحميل مباشر</span><span class="sub">ملف APK خارج المتجر. جرّبه بدون VPN.</span></span>
+        <span><span class="title">تحميل مباشر</span><span class="sub">نزّل التطبيق من خارج المتجر بدون كاسر.</span></span>
       </a>
-      <p id="notice" role="status"></p>
-      <a class="backup" href="https://ikldhwnwhbotujfyfpzy.supabase.co/functions/v1/android-release" rel="noreferrer">ما بلّش التحميل؟ جرّب رابط لَبّيك</a>
       <a class="btn store" href="https://play.google.com/store/apps/details?id=com.hasan99.labbayk">
         <svg viewBox="0 0 24 24" fill="none" stroke="#52d5a0" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.5 20 12 5 20.5Z"/></svg>
-        <span><span class="title">افتح لَبّيك على <bdi>Google Play</bdi></span><span class="sub">إذا المتجر ما فتح عندك، فعّل الـVPN وجرّب مرة تانية.</span></span>
+        <span><span class="title">تحميل من <bdi>Google Play</bdi></span><span class="sub">فعّل الكاسر (VPN) قبل ما تفتح المتجر.</span></span>
       </a>
     </nav>
-    <footer id="diagnostic" hidden>
-      <button type="button" class="check">فحص ملف التطبيق بدون تنزيل</button>
-      <p role="status" id="result"></p>
-    </footer>
   </main>
-  <script>
-    (function () {
-      var first = document.querySelector('.primary');
-      var second = document.querySelector('.backup');
-      var note = document.getElementById('notice');
-      var check = document.querySelector('.check');
-      var result = document.getElementById('result');
-      var timer, previous = null;
-      var original = first.href;
-      function requested(event) {
-        var link = event.currentTarget;
-        // Keep the initial link identical to the printed direct QR.
-        // On a manual retry, avoid reusing an expired cached redirect.
-        if (link === first) {
-          first.href = previous === first ? original + '?download=1&t=' + Date.now() : original;
-        }
-        previous = link;
-        clearTimeout(timer);
-        note.textContent = 'انتظر إشعار التنزيل من المتصفح.';
-        timer = setTimeout(function () {
-          note.textContent = 'إذا ما ظهر الملف بالتنزيلات، جرّب رابط لَبّيك تحت الزر الأخضر.';
-        }, 8000);
-      }
-      first.addEventListener('click', requested);
-      second.addEventListener('click', requested);
-      window.addEventListener('pageshow', function () {
-        clearTimeout(timer);
-        note.textContent = '';
-      });
-      if (!window.fetch) return;
-      document.getElementById('diagnostic').hidden = false;
-      check.addEventListener('click', function () {
-        clearTimeout(timer);
-        note.textContent = '';
-        check.disabled = true;
-        result.textContent = 'عم نتأكد من ملف التطبيق على الخادم…';
-        var expired = false;
-        var limit = setTimeout(function () {
-          expired = true;
-          check.disabled = false;
-          result.textContent = 'تأخّر ردّ الخادم. جرّب التحميل المباشر أو Google Play.';
-        }, 18000);
-        fetch(second.href + '/status', {credentials:'omit', cache:'no-store', redirect:'error'})
-          .then(function (r) {
-            if (!r.ok || !(r.headers.get('Content-Type') || '').startsWith('application/json')) throw Error();
-            return r.json();
-          }).then(function (data) {
-            if (expired) return;
-            if (data.file !== 'LABBAYK.apk' || typeof data.bytes !== 'number' || data.bytes < 1000000) throw Error();
-            result.textContent = 'خادم لَبّيك وصل للملف. حجمه ' + (data.bytes / 1000000).toFixed(1) + ' ميغابايت. إذا ما بدأ التنزيل عندك، جرّب رابط لَبّيك.';
-          }).catch(function () {
-            if (!expired) result.textContent = 'تعذّر التأكد من الملف. جرّب التحميل المباشر أو Google Play.';
-          }).then(function () {
-            clearTimeout(limit);
-            if (!expired) check.disabled = false;
-          });
-      });
-    })();
-  </script>
 </body>
 </html>
