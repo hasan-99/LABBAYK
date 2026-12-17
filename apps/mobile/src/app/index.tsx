@@ -5154,25 +5154,29 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       if (image.uploaded) continue;
       uploadIndex += 1;
       setUploadStep({ index: uploadIndex, total: toUpload });
-      try {
+      // One photo: «done», «too-big», or «failed» for any error while reading or uploading it.
+      const outcome = await (async () => {
         const imageName = `${image.id}.${image.extension}`;
         if (existingImageNames.has(imageName)) {
           const uploadedImage = { ...image, uploaded: true };
           const updatedImages = orderImages.map((item) => item.id === image.id ? uploadedImage : item);
           setOrderImages(updatedImages);
           await saveCustomerOrderDraft(userId, { storeOrder: storeOrder ?? undefined, schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: orderId, images: updatedImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
-          continue;
+          return 'done' as const;
         }
         const body = await fetch(image.uri).then((response) => response.arrayBuffer());
-        if (body.byteLength > 5 * 1024 * 1024) { setSending(false); setUploadStep(null); setRequestMessage('حجم الصورة أكبر من 5 ميغابايت. استبدلها بصورة أصغر قبل المتابعة.'); return; }
-        const { error } = await supabase.storage.from('order-images').upload(`${orderId}/${imageName}`, body, { contentType: image.mimeType, cacheControl: '3600', upsert: false });
-        if (error) throw error;
+        if (body.byteLength > 5 * 1024 * 1024) return 'too-big' as const;
+        // (a failed upload rejects, so it counts as «failed»)
+        await supabase.storage.from('order-images').upload(`${orderId}/${imageName}`, body, { contentType: image.mimeType, cacheControl: '3600', upsert: false }).then(({ error }) => error ? Promise.reject(error) : undefined);
         existingImageNames.add(imageName);
         const uploadedImage = { ...image, uploaded: true };
         const updatedImages = orderImages.map((item) => item.id === image.id ? uploadedImage : item);
         setOrderImages(updatedImages);
         await saveCustomerOrderDraft(userId, { storeOrder: storeOrder ?? undefined, schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: orderId, images: updatedImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
-      } catch {
+        return 'done' as const;
+      })().catch(() => 'failed' as const);
+      if (outcome === 'too-big') { setSending(false); setUploadStep(null); setRequestMessage('حجم الصورة أكبر من 5 ميغابايت. استبدلها بصورة أصغر قبل المتابعة.'); return; }
+      if (outcome === 'failed') {
         setSending(false); setUploadStep(null);
         setRequestMessage('وصل طلبك، بس ما قدرنا نرفع كل الصور. اضغط إرسال الطلب مرة ثانية لنكمل الرفع بدون إنشاء طلب جديد.');
         return;
@@ -5192,8 +5196,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (result.canceled) return;
     // ~1280 px is plenty to read a label or a shelf, and about a third lighter to send than 1600 px.
     setPreparingPhotos(true);
-    let accepted: OrderImage[] = [];
-    try {
+    const accepted: OrderImage[] = await (async () => {
       const assets = await Promise.all(result.assets.map(async (picked) => {
         const shrunk = await shrinkPhoto(picked, 1280, 0.6);
         return shrunk ? { ...picked, uri: shrunk.uri, mimeType: shrunk.mimeType, fileSize: undefined } : picked;
@@ -5204,8 +5207,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         return extension && (asset.fileSize === undefined || asset.fileSize <= 5 * 1024 * 1024) ? [{ id: newRequestKey(), uri: asset.uri, mimeType, extension, uploaded: false }] : [];
       });
       // A copy in the app's own folder survives closing the app; the temporary file is the fallback.
-      accepted = await Promise.all(chosen.map(async (image) => ({ ...image, uri: (await keepOrderPhoto(userId, image.id, image.extension, image.uri)) ?? image.uri })));
-    } finally { setPreparingPhotos(false); }
+      return Promise.all(chosen.map(async (image) => ({ ...image, uri: (await keepOrderPhoto(userId, image.id, image.extension, image.uri)) ?? image.uri })));
+    })().finally(() => setPreparingPhotos(false));
     setOrderImages((current) => [...current, ...accepted].slice(0, 3));
     if (accepted.length < result.assets.length) setRequestMessage('الصور المدعومة: JPEG وPNG وWebP وHEIC، وبحجم أقصى 5 ميغابايت للصورة.');
     else if (accepted.length) setRequestMessage('انضافت الصور لطلبك. فيك تبدّلها أو تحذفها قبل الإرسال.');
@@ -5263,7 +5266,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (!online && !(await recheckBackend())) { setOrderActionMessage('التحديث يحتاج اتصالاً بالإنترنت.'); return; }
     setPullRefreshing(true);
     setNotificationsRefreshKey((value) => value + 1);
-    try { const [rows] = await Promise.all([fetchCustomerOrders(), tab === 'stores' || tab === 'home' ? Promise.all([storesData.refresh(true), tab === 'stores' && openStoreId ? storesData.loadItems(openStoreId, true) : undefined]) : Promise.resolve()]); if (rows) applyCustomerOrders(rows); } finally { setPullRefreshing(false); }
+    await Promise.all([fetchCustomerOrders(), tab === 'stores' || tab === 'home' ? Promise.all([storesData.refresh(true), tab === 'stores' && openStoreId ? storesData.loadItems(openStoreId, true) : undefined]) : Promise.resolve()]).then(([rows]) => { if (rows) applyCustomerOrders(rows); }).finally(() => setPullRefreshing(false));
   };
   const bodyScrollRef = useRef<ScrollHandle>(null);
   // the store page's category bar stays above the page while it scrolls (see sticky-slot)
