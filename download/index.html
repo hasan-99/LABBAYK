@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#0b1411">
   <meta name="description" content="حمّل تطبيق لَبّيك لأندرويد مباشرة أو من Google Play.">
   <title>تحميل لَبّيك لأندرويد</title>
+  <link rel="preconnect" href="https://labbayk-android.twiggyspice128.chatgpt.site">
   <style>
     :root{color-scheme:dark;--bg:#0b1411;--panel:#13231b;--green:#b7ff30;--muted:#c0d0c4;--ink:#071b10;font-family:"Noto Sans Arabic","Segoe UI",Tahoma,sans-serif}
     *{box-sizing:border-box}
@@ -27,6 +28,10 @@
     .primary .sub{color:#244322}
     a:focus-visible{outline:2px solid #fff;outline-offset:3px}
     a:hover{filter:brightness(1.08)}
+    .backup{display:block;padding:10px 4px;text-align:center;color:#86e7bb;font-size:15px;font-weight:700;text-underline-offset:4px}
+    #notice{margin:0;text-align:center;color:#e2f5e8;line-height:1.65;font-size:15px}
+    #notice:empty{display:none}
+    .btn:active{transform:scale(.985)}
   </style>
 </head>
 <body>
@@ -39,15 +44,32 @@
       <h1>حمّل لَبّيك لأندرويد</h1>
     </header>
     <nav class="options" aria-label="خيارات التنزيل">
-      <a class="btn primary" href="https://github.com/hasan-99/LABBAYK/releases/latest/download/LABBAYK.apk">
+      <a class="btn primary" href="https://labbayk-android.twiggyspice128.chatgpt.site/LABBAYK.apk" rel="noreferrer">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
-        <span><span class="title">تحميل مباشر</span><span class="sub">نزّل ملف APK خارج المتجر. جرّبه بدون VPN.</span></span>
+        <span><span class="title">تحميل مباشر</span><span class="sub">ملف APK خارج المتجر. جرّبه بدون VPN.</span></span>
       </a>
+      <p id="notice" role="status"></p>
+      <a class="backup" href="https://github.com/hasan-99/LABBAYK/releases/latest/download/LABBAYK.apk" rel="noreferrer">ما بلّش التحميل؟ جرّب الرابط الاحتياطي</a>
       <a class="btn store" href="https://play.google.com/store/apps/details?id=com.hasan99.labbayk">
         <svg viewBox="0 0 24 24" fill="none" stroke="#52d5a0" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.5 20 12 5 20.5Z"/></svg>
         <span><span class="title">افتح لَبّيك على <bdi>Google Play</bdi></span><span class="sub">إذا المتجر ما فتح عندك، فعّل الـVPN وجرّب مرة تانية.</span></span>
       </a>
     </nav>
   </main>
+  <script>
+    var note = document.getElementById('notice');
+    var reminder;
+    function requested(event) {
+      clearTimeout(reminder);
+      note.textContent = 'عم نطلب الملف… انتظر إشعار التنزيل من المتصفح.';
+      var backup = event.currentTarget.classList.contains('backup');
+      reminder = setTimeout(function () {
+        note.textContent = backup ? 'إذا ما ظهر الملف بالتنزيلات، جرّب Google Play.' : 'تفقّد التنزيلات بالمتصفح. إذا ما ظهر الملف، جرّب الرابط الاحتياطي.';
+      }, 10000);
+    }
+    document.querySelector('.primary').addEventListener('click', requested);
+    document.querySelector('.backup').addEventListener('click', requested);
+    window.addEventListener('pageshow', function () { clearTimeout(reminder); note.textContent = ''; });
+  </script>
 </body>
 </html>
