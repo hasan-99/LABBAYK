@@ -1375,6 +1375,14 @@ export type Database = {
         Args: { p_order_id: string }
         Returns: undefined
       }
+      app_boot: {
+        Args: { p_announcement_title?: string | null }
+        Returns: Json
+      }
+      customer_offers_state: {
+        Args: never
+        Returns: Json
+      }
       complete_order_purchase: {
         Args: { p_order_id: string; p_purchase_amount_minor: number }
         Returns: undefined

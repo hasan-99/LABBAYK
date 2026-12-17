@@ -34,6 +34,7 @@ import { shrinkPhoto } from '@/lib/image-compress';
 import { launchPhotoPicker } from '@/lib/photo-picker';
 import { PhotoPickerHost } from '@/components/PhotoPickerHost';
 import { cacheKey, clearUserCache, createRefreshScheduler, isFresh, readMemory, readPersisted, writeMemory, writePersisted } from '@/lib/data-cache';
+import { loadAppBoot, offersPageAnnouncementTitle, sharedAppBoot } from '@/lib/app-boot';
 import { isNetworkError, isSchemaError } from '@/lib/postgrest-errors';
 import { OnScrollEnd, ScrollEndProvider, useOnScrollEnd, useScrollEndHub } from '@/lib/scroll-end';
 import { createStickySlot, StickySlotHost, StickySlotProvider } from '@/lib/sticky-slot';
@@ -76,7 +77,6 @@ type BootShell = 'admin' | 'app';
 const buildStamp = Updates.createdAt
   ? `آخر تحديث: ${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(Updates.createdAt)}`
   : 'وقت التحديث غير متاح';
-const offersPageAnnouncementTitle = 'صفحة العروض الجديدة';
 const lightPalette = { ...tokens.color, background: '#F5F7F2', surface: '#FFFFFF', raised: '#EFF5E8', surfaceRaised: '#EFF5E8', border: '#DCE4D8', text: '#20241F', muted: '#5D645B', primary: '#343A32', accent: '#287A55', danger: '#B42318' } as unknown as typeof tokens.color;
 const lightColorMap: Record<string, string> = {
   '#0B1411':'#F5F7F2','#101A14':'#F5F7F2','#0F1A13':'#F5F7F2','#111c16':'#F5F7F2','#121d16':'#F5F7F2',
@@ -214,6 +214,8 @@ type DriverOfferAddress = Pick<Address, 'id'|'label'|'street'|'city'|'neighborho
 // on demand, CUSTOMER_ORDERS_PAGE at a time, when the customer scrolls past them.
 const CUSTOMER_ORDERS_PAGE = 30;
 const CUSTOMER_ORDER_COLUMNS = 'id,is_urgent,status,accepted_at,request_text,delivery_fee_minor,delivery_quote_set_at,delivery_quote_approved_at,purchase_amount_minor,purchase_approved_at,created_at,driver_id,delivered_at,delivery_proof_path,loyalty_points_redeemed,loyalty_discount_minor';
+// The same list with the store columns, so «طلباتي» needs one request instead of two.
+const CUSTOMER_ORDER_STORE_COLUMNS = `${CUSTOMER_ORDER_COLUMNS},store_id,store_status,store_prep_minutes,store_price_minor,store_reject_reason` as const;
 type CustomerOrder = Pick<Database['public']['Tables']['orders']['Row'], 'id'|'status'|'accepted_at'|'request_text'|'delivery_fee_minor'|'delivery_quote_set_at'|'delivery_quote_approved_at'|'purchase_amount_minor'|'purchase_approved_at'|'created_at'|'delivery_proof_path'|'loyalty_points_redeemed'|'loyalty_discount_minor'> & { driver_id?: string | null; delivered_at?: string | null; is_urgent?: boolean };
 type DriverOfferCard = { id: string; expires_at: string; order: Pick<Database['public']['Tables']['orders']['Row'], 'id'|'status'|'request_text'|'delivery_fee_minor'|'address_id'> & { is_urgent?: boolean; address: DriverOfferAddress | null } };
 type DriverActiveOrder = Pick<Database['public']['Tables']['orders']['Row'], 'id'|'status'|'accepted_at'|'request_text'|'delivery_fee_minor'|'purchase_amount_minor'|'purchase_approved_at'|'created_at'|'address_id'> & { loyalty_discount_minor?: number; is_urgent?: boolean; address: Pick<Address, 'id'|'label'|'street'|'city'|'neighborhood'|'contact_phone'|'building'|'landmark'> | null };
@@ -658,12 +660,18 @@ function NotificationInbox({ userId, refreshKey = 0, onOpenOrder, standalone = f
   },[userId])
   const networkResolved=typeof network.isConnected==='boolean';
   const loading=loadingState&&(online||!networkResolved);
+  const countFromBootDone=useRef(false)
   const refresh=useCallback(async()=>{
     if(!supabase || !online)return
     const pageSize=standalone?20:12
+    const client=supabase
+    const countQuery=()=>client.from('notifications').select('id',{count:'exact',head:true}).is('read_at',null).then(({count,error})=>({count,error:!!error}))
+    // The very first load takes the unread count from the request the app already made at open.
+    const shared=countFromBootDone.current?null:sharedAppBoot(userId)
+    countFromBootDone.current=true
     const [{data,error},{count:unread,error:countError}]=await Promise.all([
-      supabase.from('notifications').select('id,title,body,created_at,read_at,order_id').order('created_at',{ascending:false}).order('id',{ascending:false}).limit(pageSize),
-      supabase.from('notifications').select('id',{count:'exact',head:true}).is('read_at',null),
+      client.from('notifications').select('id,title,body,created_at,read_at,order_id').order('created_at',{ascending:false}).order('id',{ascending:false}).limit(pageSize),
+      shared?shared.then((boot)=>boot.ok?{count:boot.boot.unread,error:false}:countQuery()):countQuery(),
     ])
     if(error)setMessage('ما قدرنا نحمّل التنبيهات.')
     else {setItems(data??[]);setHasMore((data??[]).length===pageSize);setMessage('');void AsyncStorage.setItem(`labbayk-notifications-${userId}`,JSON.stringify({items:data??[],unread:countError?null:unread??0})).catch(()=>{})}
@@ -1701,6 +1709,9 @@ function DriverWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onSho
   const { colors: c, styles: s } = useMobileTheme();
   const network = useNetworkState();
   const online = useInternetAvailable();
+  // Offline for sure (not merely "connection type still unknown"). Fixed at false while online, so the
+  // profile below is not loaded a second time when the connection type resolves a moment after opening.
+  const offlineConfirmed = !online && typeof network.isConnected === 'boolean';
   const [tab, setTab] = useState<'home' | 'orders' | 'notifications' | 'profile'>('home');
   const [visitedTabs, setVisitedTabs] = useState({ home: true, orders: false, notifications: false, profile: true });
   const [operationsScreen, setOperationsScreen] = useState<'home' | 'orders'>('home');
@@ -1756,11 +1767,16 @@ function DriverWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onSho
   useEffect(() => {
     if (!supabase || !online) return;
     let active = true;
-    const refreshUnreadCount = async () => {
+    let latest = 0;
+    const refreshUnreadCount = async (atOpen = false) => {
+      const turn = ++latest;
+      // At open the count comes with the request the app already made; afterwards it is read on its own.
+      const boot = atOpen ? await sharedAppBoot(userId) : null;
+      if (boot?.ok) { if (active && turn === latest) setNotificationCount(boot.boot.unread); return; }
       const { count, error } = await supabase!.from('notifications').select('id', { count: 'exact', head: true }).is('read_at', null);
-      if (active && !error) setNotificationCount(count ?? 0);
+      if (active && !error && turn === latest) setNotificationCount(count ?? 0);
     };
-    void refreshUnreadCount();
+    void refreshUnreadCount(true);
     const countScheduler = createRefreshScheduler(async () => { await refreshUnreadCount(); }, 400);
     const channel = supabase.channel(`driver-notification-count-${userId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `recipient_id=eq.${userId}` }, () => countScheduler.schedule())
@@ -1772,7 +1788,7 @@ function DriverWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onSho
     if (!online) {
       // Network state starts unknown on mobile. Keep the page skeleton until it
       // resolves so an empty profile is never mistaken for an incomplete one.
-      if (typeof network.isConnected !== 'boolean') return;
+      if (!offlineConfirmed) return;
       if (!profileLoaded.current) {
         setLoading(false);
         setProfileLoadError('تعذر تحميل ملف السائق. تحقق من اتصال الإنترنت؛ ستظهر بياناتك عند عودته.');
@@ -1810,7 +1826,7 @@ function DriverWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onSho
       }
     }).catch(() => { if (active && !profileLoaded.current) setProfileLoadError('ما قدرنا نحمّل بيانات الملف. أعد المحاولة.'); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [online, network.isConnected, profileRefreshKey, userId]);
+  }, [online, offlineConfirmed, profileRefreshKey, userId]);
   const profileComplete = profile.name.trim().length >= 2 && /^9\d{8}$/.test(profile.phone) && Number(profile.age) >= 18 && Number(profile.age) <= 80;
   const goTab = (next: 'home' | 'orders' | 'notifications' | 'profile') => {
     setVisitedTabs((current) => ({ ...current, [next]: true }));
@@ -2005,16 +2021,23 @@ function SignedInHome({ bootShell, userId, email, accountCreatedAt, inviteToken,
     let active = true;
     void (async () => {
       try {
-        const [{ data: driver, error: driverError }, { data: roleRows, error: rolesError }] = await Promise.all([
-          supabase!.from('driver_profiles').select('review_status').eq('user_id', userId).maybeSingle(),
-          supabase!.from('user_roles').select('role').eq('user_id', userId),
-        ]);
+        // One shared request answers this together with the name, the unread count and the announcement.
+        // A role change (roleTick) always asks the server again.
+        const boot = await loadAppBoot(userId, roleTick > 0);
+        let next: { reviewStatus: string | null; roles: string[] } | null = boot.ok ? { reviewStatus: boot.boot.reviewStatus, roles: boot.boot.roles } : null;
+        if (!boot.ok && boot.missing) {
+          // A database without the combined function yet: the two reads used before.
+          const [{ data: driver, error: driverError }, { data: roleRows, error: rolesError }] = await Promise.all([
+            supabase!.from('driver_profiles').select('review_status').eq('user_id', userId).maybeSingle(),
+            supabase!.from('user_roles').select('role').eq('user_id', userId),
+          ]);
+          if (!driverError && !rolesError) next = { reviewStatus: driver?.review_status ?? null, roles: roleRows?.map((row) => row.role) ?? [] };
+        }
         // A failed lookup must not demote anyone: it keeps what we knew.
-        if (active && !driverError && !rolesError) {
-          const nextRoles = roleRows?.map((row) => row.role) ?? [];
+        if (active && next) {
           serverChecked.current = true;
-          setReviewStatus(driver?.review_status ?? null); setRoles(nextRoles);
-          void AsyncStorage.setItem(`labbayk-role-${userId}`, JSON.stringify({ reviewStatus: driver?.review_status ?? null, roles: nextRoles })).catch(() => undefined);
+          setReviewStatus(next.reviewStatus); setRoles(next.roles);
+          void AsyncStorage.setItem(`labbayk-role-${userId}`, JSON.stringify(next)).catch(() => undefined);
         }
       } finally { if (active) setChecked(true); }
     })();
@@ -4711,14 +4734,24 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       if (!active || serverAnswered || !saved) return;
       setProfileName(saved.value.name); setProfileNameDraft((current) => current || saved.value.name);
     });
-    void supabase.from('profiles').select('display_name').eq('id', userId).maybeSingle().then(({ data, error }) => {
-      // A failed read keeps what is on screen instead of blanking the name.
-      if (!active || error) return;
+    const client = supabase;
+    void (async () => {
+      // The name rides with the request the app already made at open; only when that is not
+      // available (older database, or this screen opened later) is it read on its own.
+      const boot = await sharedAppBoot(userId);
+      let name: string;
+      if (boot?.ok) name = boot.boot.displayName ?? '';
+      else {
+        const { data, error } = await client.from('profiles').select('display_name').eq('id', userId).maybeSingle();
+        // A failed read keeps what is on screen instead of blanking the name.
+        if (error) return;
+        name = data?.display_name ?? '';
+      }
+      if (!active) return;
       serverAnswered = true;
-      const name = data?.display_name ?? '';
       writePersisted(cacheKey(userId, 'customer-profile'), { name });
       setProfileName(name); setProfileNameDraft(name);
-    });
+    })();
     return () => { active = false; };
   }, [userId]);
   const saveProfile = async () => {
@@ -4745,6 +4778,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   }, [userId]);
   const lastFlagCheck = useRef(0);
   const loyaltyFetchedAt = useRef(0);
+  const offersStateMissingAt = useRef(0);
+  const storeColumnsMissing = useRef(false);
   // Last known points and offer switch, so the profile and the order form show them at once and offline.
   useEffect(() => {
     let active = true;
@@ -4763,19 +4798,55 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     // Orders, points and the offer switch go out together (one round trip instead of three in a row).
     // Points and the offer switch change rarely: re-read at most every 5 minutes, or when asked (force).
     const wantLoyalty = forceLoyalty || Date.now() - loyaltyFetchedAt.current > 5 * 60 * 1000;
-    const [{ data, error }, loyalty, offer, welcome] = await Promise.all([
-      // Naming the customer lets the database go straight to their orders (its customer + date index) instead of
-      // checking every order in the table against the access rules. Same for the two requests below.
-      supabase.from('orders').select(CUSTOMER_ORDER_COLUMNS).eq('customer_id', userId).order('created_at', { ascending: false }).limit(CUSTOMER_ORDERS_PAGE),
-      wantLoyalty ? supabase.from('customer_loyalty_accounts').select('points_balance,lifetime_points_earned').eq('customer_id',userId).maybeSingle() : Promise.resolve(null),
-      wantLoyalty ? supabase.from('app_offers').select('loyalty_enabled').eq('id',1).maybeSingle() : Promise.resolve(null),
-      // The welcome offer changes with every order sent or cancelled, so it rides along with the orders.
-      // A failure (for example a database that does not have the offer yet) just means no offer is shown.
-      wantLoyalty || welcomeState.current === 'on' || welcomeState.current === 'unknown' ? supabase.rpc('get_welcome_offer') : Promise.resolve(null),
-    ]);
+    const client = supabase;
+    type StoreColumns = { store_id?: string | null; store_status?: string | null; store_prep_minutes?: number | null; store_price_minor?: number | null; store_reject_reason?: string | null };
+    type OffersRead = {
+      loyalty: { data: { points_balance: number; lifetime_points_earned: number } | null; error: unknown } | null;
+      offer: { data: { loyalty_enabled: boolean } | null; error: unknown } | null;
+      welcome: { data: unknown; error: unknown } | null;
+    };
+    // Naming the customer lets the database go straight to their orders (its customer + date index) instead of
+    // checking every order in the table against the access rules. Same for the points request below.
+    const ordersRead = async (): Promise<{ data: (CustomerOrder & StoreColumns)[] | null; error: unknown; withStore: boolean }> => {
+      if (!storeColumnsMissing.current) {
+        // The store details of each order come in the same answer (they used to be a second request).
+        const full = await client.from('orders').select(CUSTOMER_ORDER_STORE_COLUMNS).eq('customer_id', userId).order('created_at', { ascending: false }).limit(CUSTOMER_ORDERS_PAGE);
+        if (!full.error || !isSchemaError(full.error)) return { data: full.data, error: full.error, withStore: true };
+        // A database without the newer store columns: the plain list, and the store details on their own as before.
+        storeColumnsMissing.current = true;
+      }
+      const plain = await client.from('orders').select(CUSTOMER_ORDER_COLUMNS).eq('customer_id', userId).order('created_at', { ascending: false }).limit(CUSTOMER_ORDERS_PAGE);
+      return { data: plain.data, error: plain.error, withStore: false };
+    };
+    const offersRead = async (): Promise<OffersRead> => {
+      // Points, the offer switch and the welcome offer in one answer. On a database without the combined
+      // function (asked again after 10 minutes) they are read separately as before.
+      if (wantLoyalty && Date.now() - offersStateMissingAt.current > 10 * 60 * 1000) {
+        const combined = await client.rpc('customer_offers_state');
+        if (!combined.error) {
+          const state = (combined.data && typeof combined.data === 'object' && !Array.isArray(combined.data) ? combined.data : {}) as { account?: { points_balance: number; lifetime_points_earned: number } | null; loyalty_enabled?: boolean | null; welcome?: unknown };
+          return {
+            loyalty: { data: state.account ?? null, error: null },
+            offer: { data: typeof state.loyalty_enabled === 'boolean' ? { loyalty_enabled: state.loyalty_enabled } : null, error: null },
+            welcome: { data: state.welcome ? [state.welcome] : [], error: null },
+          };
+        }
+        if (!isSchemaError(combined.error)) return { loyalty: { data: null, error: combined.error }, offer: { data: null, error: combined.error }, welcome: { data: null, error: combined.error } };
+        offersStateMissingAt.current = Date.now();
+      }
+      const [loyalty, offer, welcome] = await Promise.all([
+        wantLoyalty ? client.from('customer_loyalty_accounts').select('points_balance,lifetime_points_earned').eq('customer_id',userId).maybeSingle() : Promise.resolve(null),
+        wantLoyalty ? client.from('app_offers').select('loyalty_enabled').eq('id',1).maybeSingle() : Promise.resolve(null),
+        // The welcome offer changes with every order sent or cancelled, so it rides along with the orders.
+        // A failure (for example a database that does not have the offer yet) just means no offer is shown.
+        wantLoyalty || welcomeState.current === 'on' || welcomeState.current === 'unknown' ? client.rpc('get_welcome_offer') : Promise.resolve(null),
+      ]);
+      return { loyalty, offer, welcome };
+    };
+    const [{ data, error, withStore }, { loyalty, offer, welcome }] = await Promise.all([ordersRead(), offersRead()]);
     if (welcome?.error) welcomeState.current = 'failed';
     if (welcome && !welcome.error) {
-      const row = Array.isArray(welcome.data) ? welcome.data[0] : null;
+      const row = (Array.isArray(welcome.data) ? welcome.data[0] ?? null : null) as { enabled?: boolean; free_orders?: number | null; remaining?: number | null; order_ids?: string[] | null; started_at?: string | null } | null;
       const next: WelcomeOffer = row ? { enabled: !!row.enabled, total: row.free_orders ?? 3, remaining: row.remaining ?? 0, orderIds: row.order_ids ?? [], startedAt: row.started_at ?? undefined } : { enabled: false, total: 3, remaining: 0, orderIds: [] };
       welcomeFresh.current = true;
       welcomeState.current = next.enabled ? 'on' : 'off';
@@ -4792,7 +4863,10 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (offer && !offer.error && offer.data) { setOfferEnabled(offer.data.loyalty_enabled); setOfferLoaded(true); writePersisted(cacheKey(userId, 'customer-offer'), offer.data.loyalty_enabled); }
     if (error) return null;
     const rows = data ?? [];
-    void (async () => {
+    if (withStore) {
+      const storeRows = rows.filter((row) => !!row.store_id);
+      if (storeRows.length) setStoreInfo((current) => ({ ...current, ...Object.fromEntries(storeRows.map((row) => [row.id, { storeId: row.store_id ?? '', status: row.store_status ?? null, prep: row.store_prep_minutes ?? null, price: row.store_price_minor ?? null, reason: row.store_reject_reason ?? null }])) }));
+    } else void (async () => {
       const base = () => supabase!.from('orders');
       let result: { data: { id: string; store_id: string | null; store_status: string | null; store_prep_minutes: number | null; store_price_minor?: number | null; store_reject_reason?: string | null }[] | null; error: unknown } = await base().select('id,store_id,store_status,store_prep_minutes,store_price_minor,store_reject_reason').eq('customer_id', userId).not('store_id', 'is', null).order('created_at', { ascending: false }).limit(30);
       // Before the follow-up migration is applied the newer columns are missing: ask for the older ones.
@@ -5615,6 +5689,11 @@ export default function HomeScreen() {
     if (!supabase || !userId || passwordRecovery) return;
     const client = supabase;
     let active = true;
+    const showAnnouncement = async (data: { id: number; title: string; body: string } | null) => {
+      if (!active || !data) return;
+      const localSeen = await AsyncStorage.getItem(`labbayk:announcement-seen:${userId}:${data.id}`).catch(() => null);
+      if (active && !localSeen) setAppAnnouncement(data);
+    };
     const loadAnnouncement = async () => {
       const { data, error } = await client.from('notifications')
         .select('id,title,body')
@@ -5625,11 +5704,10 @@ export default function HomeScreen() {
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle();
-      if (!active || error || !data) return;
-      const localSeen = await AsyncStorage.getItem(`labbayk:announcement-seen:${userId}:${data.id}`).catch(() => null);
-      if (active && !localSeen) setAppAnnouncement(data);
+      if (!error) await showAnnouncement(data);
     };
-    void loadAnnouncement();
+    // At open the announcement comes with the shared request; a later insert re-reads it directly.
+    void loadAppBoot(userId).then((boot) => boot.ok ? showAnnouncement(boot.boot.announcement) : loadAnnouncement());
     const channel = client.channel(`app-announcement-${userId}-${newRequestKey()}`)
       // Only an announcement insert re-reads; every order update used to trigger this query too.
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `recipient_id=eq.${userId}` }, (payload) => {
