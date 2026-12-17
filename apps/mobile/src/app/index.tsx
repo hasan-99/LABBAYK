@@ -34,7 +34,7 @@ import { shrinkPhoto } from '@/lib/image-compress';
 import { launchPhotoPicker } from '@/lib/photo-picker';
 import { PhotoPickerHost } from '@/components/PhotoPickerHost';
 import { cacheKey, clearUserCache, createRefreshScheduler, isFresh, readMemory, readPersisted, writeMemory, writePersisted } from '@/lib/data-cache';
-import { loadAppBoot, offersPageAnnouncementTitle, sharedAppBoot } from '@/lib/app-boot';
+import { loadAppBoot, sharedAppBoot } from '@/lib/app-boot';
 import { failureKind, useRetryWhile, withRetry } from '@/lib/net-retry';
 import { isNetworkError, isSchemaError } from '@/lib/postgrest-errors';
 import { OnScrollEnd, ScrollEndProvider, useOnScrollEnd, useScrollEndHub } from '@/lib/scroll-end';
@@ -964,6 +964,8 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   const seenOffers = useRef<Set<string> | null>(null);
   const forceNetworkRefresh = useRef(false);
   const [activeOrders, setActiveOrders] = useState<DriverActiveOrder[]>([]);
+  const activeOrdersRef = useRef<DriverActiveOrder[]>([]);
+  useEffect(() => { activeOrdersRef.current = activeOrders; }, [activeOrders]);
   const [deliveredReceipt, setDeliveredReceipt] = useState<ReceiptData | null>(null);
   const [offersCount, setOffersCount] = useState(0);
   const [activeOrdersCount, setActiveOrdersCount] = useState(0);
@@ -1230,14 +1232,24 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       .on('postgres_changes', { event: '*', schema: 'public', table: 'orders', filter: `driver_id=eq.${userId}` }, scheduleRefresh)
       // The orders table is not broadcast, so a change made by somebody else to an order in this driver's hands
       // (the customer or the administration cancelling it) reaches him only as his own notification.
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `recipient_id=eq.${userId}` }, scheduleRefresh)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `recipient_id=eq.${userId}` }, (payload) => {
+        // A cancelled order is about to disappear from his list: say so on screen.
+        const row = (payload.new ?? {}) as { event_type?: string; order_id?: string | null };
+        const lost = row.event_type === 'customer_cancelled' || row.event_type === 'admin_cancelled' ? activeOrdersRef.current.find((order) => order.id === row.order_id) : undefined;
+        if (lost) {
+          const where = lost.address?.neighborhood || lost.address?.city || '';
+          const bought = lost.purchase_amount_minor != null || lost.status === 'purchased' || lost.status === 'delivering';
+          showOfferToast(`${row.event_type === 'admin_cancelled' ? 'الإدارة ألغت' : 'الزبون ألغى'} الطلب يلي بإيدك${where ? ` (${where})` : ''}. انشال من طلباتك.${bought ? ' إذا دفعت حق الأغراض، تواصل مع الإدارة.' : ''}`, 'warning');
+        }
+        scheduleRefresh();
+      })
       .subscribe((status) => {
         // Events sent while the connection was down are lost: re-read once it is back.
         if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') dropped = true;
         else if (status === 'SUBSCRIBED' && dropped) { dropped = false; scheduleRefresh(); }
       });
     return () => { void supabase?.removeChannel(channel); };
-  }, [online, scheduleRefresh, userId]);
+  }, [online, scheduleRefresh, showOfferToast, userId]);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active' && Date.now() - (driverLastSync.get(userId) ?? 0) > 30 * 1000) scheduleRefresh();
@@ -2059,7 +2071,7 @@ function SignedInHome({ bootShell, userId, email, accountCreatedAt, inviteToken,
     let active = true;
     void (async () => {
       try {
-        // One shared request answers this together with the name, the unread count and the announcement.
+        // One shared request answers this together with the name and the unread count.
         // A role change (roleTick) always asks the server again.
         const boot = await loadAppBoot(userId, roleTick > 0);
         let next: { reviewStatus: string | null; roles: string[] } | null = boot.ok ? { reviewStatus: boot.boot.reviewStatus, roles: boot.boot.roles } : null;
@@ -5563,32 +5575,6 @@ function NetworkStatusBanner() {
   </View>;
 }
 
-type AppAnnouncement = Pick<Database['public']['Tables']['notifications']['Row'], 'id' | 'title' | 'body'>;
-function AppAnnouncementModal({ announcement, visible, theme, onDismiss }: { announcement: AppAnnouncement | null; visible: boolean; theme: 'dark' | 'light'; onDismiss: () => void }) {
-  const colors = theme === 'light' ? lightPalette : tokens.color;
-  const dark = theme === 'dark';
-  if (!announcement) return null;
-  return <Modal visible={visible} transparent statusBarTranslucent navigationBarTranslucent animationType="fade" onRequestClose={onDismiss}>
-    <View accessibilityViewIsModal style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 22, backgroundColor: 'rgba(5, 12, 8, 0.78)' }}>
-      <View accessibilityRole="summary" accessibilityLabel={`${announcement.title}. ${announcement.body}`} style={{ width: '100%', maxWidth: 430, padding: 21, borderRadius: 25, borderWidth: 1.5, borderColor: dark ? '#57763D' : '#B7D66C', backgroundColor: colors.surface, shadowColor: '#000', shadowOpacity: dark ? 0.4 : 0.16, shadowRadius: 24, shadowOffset: { width: 0, height: 12 }, elevation: 12 }}>
-        <View style={{ alignItems: 'center' }}>
-          <View style={{ width: 66, height: 66, alignItems: 'center', justifyContent: 'center', borderRadius: 22, backgroundColor: '#B7FF30', borderWidth: 1, borderColor: '#A5E522' }}>
-            <Text style={{ color: '#0B1411', fontSize: 34, lineHeight: 40, fontWeight: '900' }}>%</Text>
-          </View>
-          <View style={{ marginTop: 16, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, backgroundColor: dark ? '#344629' : '#EFF5E8', borderWidth: 1, borderColor: dark ? '#58753B' : '#C9D9A7' }}>
-            <Text style={{ color: dark ? '#DFFFAD' : '#385616', fontSize: 12, fontWeight: '900', textAlign: 'center' }}>جديد في لَبّيك</Text>
-          </View>
-          <Text style={{ color: colors.text, fontSize: 21, lineHeight: 30, fontWeight: '900', textAlign: 'center', marginTop: 13 }}>{announcement.title}</Text>
-          <Text style={{ color: colors.muted, fontSize: 15, lineHeight: 25, textAlign: 'center', marginTop: 9 }}>{announcement.body}</Text>
-        </View>
-        <Pressable onPress={onDismiss} accessibilityRole="button" accessibilityLabel="إغلاق الإعلان" style={{ minHeight: 52, alignItems: 'center', justifyContent: 'center', marginTop: 22, borderRadius: 15, backgroundColor: '#B7FF30', borderWidth: 1, borderColor: '#A5E522' }}>
-          <Text style={{ color: '#0B1411', fontSize: 15, fontWeight: '900' }}>تمام، بتابع</Text>
-        </Pressable>
-      </View>
-    </View>
-  </Modal>;
-}
-
 /** Swipe inward from the left or right screen edge to go back one step, with an arrow that follows the finger. */
 function EdgeSwipeBack({ enabled, onBack, children }: { enabled: boolean; onBack: () => void; children: ReactNode }) {
   const { width } = useWindowDimensions();
@@ -5643,7 +5629,6 @@ export default function HomeScreen() {
   const openOrderId = Array.isArray(rawOpenOrder) ? rawOpenOrder[0] : rawOpenOrder;
   const [inviteToken, setInviteToken] = useState('');
   const [session, setSession] = useState<Session | null>(null);
-  const [appAnnouncement, setAppAnnouncement] = useState<AppAnnouncement | null>(null);
   // The password screen: after an email recovery code, or after an SMS code (to make a password).
   const [passwordStep, setPasswordStep] = useState<PasswordStep | null>(null);
   const [signingOut, setSigningOut] = useState(false);
@@ -5773,47 +5758,6 @@ export default function HomeScreen() {
       .finally(() => { clearTimeout(readyTimeout); if (active) setReady(true); });
     return () => { active = false; clearTimeout(readyTimeout); subscription.unsubscribe(); appStateSubscription?.remove(); };
   }, []);
-  useEffect(() => {
-    const userId = session?.user.id;
-    if (!supabase || !userId || passwordRecovery) return;
-    const client = supabase;
-    let active = true;
-    const showAnnouncement = async (data: { id: number; title: string; body: string } | null) => {
-      if (!active || !data) return;
-      const localSeen = await AsyncStorage.getItem(`labbayk:announcement-seen:${userId}:${data.id}`).catch(() => null);
-      if (active && !localSeen) setAppAnnouncement(data);
-    };
-    const loadAnnouncement = async () => {
-      const { data, error } = await client.from('notifications')
-        .select('id,title,body')
-        .eq('recipient_id', userId)
-        .eq('event_type', 'app_announcement')
-        .eq('title', offersPageAnnouncementTitle)
-        .is('read_at', null)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      if (!error) await showAnnouncement(data);
-    };
-    // At open the announcement comes with the shared request; a later insert re-reads it directly.
-    void loadAppBoot(userId).then((boot) => boot.ok ? showAnnouncement(boot.boot.announcement) : loadAnnouncement());
-    const channel = client.channel(`app-announcement-${userId}-${newRequestKey()}`)
-      // Only an announcement insert re-reads; every order update used to trigger this query too.
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `recipient_id=eq.${userId}` }, (payload) => {
-        const row = (payload.new ?? {}) as { event_type?: string; title?: string };
-        if (row.event_type === undefined || (row.event_type === 'app_announcement' && row.title === offersPageAnnouncementTitle)) void loadAnnouncement();
-      })
-      .subscribe();
-    return () => { active = false; void client.removeChannel(channel); };
-  }, [passwordRecovery, session?.user.id]);
-  const dismissAppAnnouncement = () => {
-    if (!appAnnouncement || !session?.user.id) return;
-    const { id } = appAnnouncement;
-    const userId = session.user.id;
-    setAppAnnouncement(null);
-    void AsyncStorage.setItem(`labbayk:announcement-seen:${userId}:${id}`, 'seen').catch(() => {});
-    void supabase?.rpc('mark_notification_read', { p_notification_id: id });
-  };
   const screen = !supabaseConfigured
     ? <AuthScreen inviteToken={inviteToken || undefined} theme={theme} />
     : !prefsLoaded
@@ -5837,7 +5781,7 @@ export default function HomeScreen() {
             await supabase?.auth.signOut({ scope: 'local' });
           } finally { setSigningOut(false); }
         }} theme={theme} onToggleTheme={() => applyTheme(theme === 'dark' ? 'light' : 'dark')} />;
-  return <MobileThemeContext.Provider value={themeContext}><ToastProvider theme={theme}><View style={{ flex: 1, backgroundColor: colors.background }}><NetworkStatusBanner /><EdgeSwipeBack enabled={!!session && !passwordRecovery && !signingOut} onBack={() => { if (!internalBackActionRef.current?.() && !router.canGoBack()) promptExit(); }}>{screen}</EdgeSwipeBack>{signingOut ? <View accessibilityRole="progressbar" accessibilityLabel="جاري تسجيل الخروج" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 14, backgroundColor: 'rgba(11,20,17,0.88)', zIndex: 9999 }}><ActivityIndicator size="large" color="#B7FF30" /><Text style={{ color: '#EEF3EE', fontSize: 16, fontWeight: '800' }}>جاري تسجيل الخروج…</Text></View> : null}</View><AppAnnouncementModal announcement={appAnnouncement} visible={!!session && !passwordRecovery && !!appAnnouncement} theme={theme} onDismiss={dismissAppAnnouncement} /><PhotoPickerHost theme={theme} /></ToastProvider></MobileThemeContext.Provider>;
+  return <MobileThemeContext.Provider value={themeContext}><ToastProvider theme={theme}><View style={{ flex: 1, backgroundColor: colors.background }}><NetworkStatusBanner /><EdgeSwipeBack enabled={!!session && !passwordRecovery && !signingOut} onBack={() => { if (!internalBackActionRef.current?.() && !router.canGoBack()) promptExit(); }}>{screen}</EdgeSwipeBack>{signingOut ? <View accessibilityRole="progressbar" accessibilityLabel="جاري تسجيل الخروج" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 14, backgroundColor: 'rgba(11,20,17,0.88)', zIndex: 9999 }}><ActivityIndicator size="large" color="#B7FF30" /><Text style={{ color: '#EEF3EE', fontSize: 16, fontWeight: '800' }}>جاري تسجيل الخروج…</Text></View> : null}</View><PhotoPickerHost theme={theme} /></ToastProvider></MobileThemeContext.Provider>;
 }
 
 const styleDefinitions = {

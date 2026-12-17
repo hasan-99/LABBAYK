@@ -1,19 +1,16 @@
-// One request at app open instead of five: roles, driver review status, display name, unread
-// notification count and the pending announcement all come back from the `app_boot` function.
+// One request at app open instead of four: roles, driver review status, display name and unread
+// notification count all come back from the `app_boot` function.
 // Every screen that needs one of them at start shares the same request (and its answer for a few
 // seconds). On a database that does not have the function yet, callers get `missing` and fall
 // back to the separate reads they used before.
 import { isSchemaError } from '@/lib/postgrest-errors';
 import { supabase } from '@/lib/supabase';
 
-export const offersPageAnnouncementTitle = 'صفحة العروض الجديدة';
-
 export type AppBoot = {
   roles: string[];
   reviewStatus: string | null;
   displayName: string | null;
   unread: number;
-  announcement: { id: number; title: string; body: string } | null;
 };
 // `missing` = the database has no such function (use the old reads). A plain failure (no
 // network, server error) is `ok: false, missing: false`: keep what is on screen.
@@ -28,15 +25,11 @@ function parse(data: unknown): AppBoot | null {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
   const row = data as Record<string, unknown>;
   if (!Array.isArray(row.roles)) return null;
-  const announcement = row.announcement && typeof row.announcement === 'object' ? row.announcement as Record<string, unknown> : null;
   return {
     roles: row.roles.filter((role): role is string => typeof role === 'string'),
     reviewStatus: typeof row.review_status === 'string' ? row.review_status : null,
     displayName: typeof row.display_name === 'string' ? row.display_name : null,
     unread: typeof row.unread_notifications === 'number' ? row.unread_notifications : 0,
-    announcement: announcement && typeof announcement.id === 'number'
-      ? { id: announcement.id, title: String(announcement.title ?? ''), body: String(announcement.body ?? '') }
-      : null,
   };
 }
 
@@ -44,7 +37,7 @@ async function request(): Promise<AppBootResult> {
   if (!supabase) return { ok: false, missing: false };
   if (Date.now() - missingAt < MISSING_RETRY_MS) return { ok: false, missing: true };
   try {
-    const { data, error } = await supabase.rpc('app_boot', { p_announcement_title: offersPageAnnouncementTitle });
+    const { data, error } = await supabase.rpc('app_boot', {});
     if (error) {
       const missing = isSchemaError(error);
       if (missing) missingAt = Date.now();
