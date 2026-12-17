@@ -35,6 +35,7 @@ import { launchPhotoPicker } from '@/lib/photo-picker';
 import { PhotoPickerHost } from '@/components/PhotoPickerHost';
 import { cacheKey, clearUserCache, createRefreshScheduler, isFresh, readMemory, readPersisted, writeMemory, writePersisted } from '@/lib/data-cache';
 import { loadAppBoot, offersPageAnnouncementTitle, sharedAppBoot } from '@/lib/app-boot';
+import { failureKind, useRetryWhile, withRetry } from '@/lib/net-retry';
 import { isNetworkError, isSchemaError } from '@/lib/postgrest-errors';
 import { OnScrollEnd, ScrollEndProvider, useOnScrollEnd, useScrollEndHub } from '@/lib/scroll-end';
 import { createStickySlot, StickySlotHost, StickySlotProvider } from '@/lib/sticky-slot';
@@ -661,6 +662,7 @@ function NotificationInbox({ userId, refreshKey = 0, onOpenOrder, standalone = f
   const networkResolved=typeof network.isConnected==='boolean';
   const loading=loadingState&&(online||!networkResolved);
   const countFromBootDone=useRef(false)
+  const [loadFailed,setLoadFailed]=useState(false)
   const refresh=useCallback(async()=>{
     if(!supabase || !online)return
     const pageSize=standalone?20:12
@@ -673,6 +675,7 @@ function NotificationInbox({ userId, refreshKey = 0, onOpenOrder, standalone = f
       client.from('notifications').select('id,title,body,created_at,read_at,order_id').order('created_at',{ascending:false}).order('id',{ascending:false}).limit(pageSize),
       shared?shared.then((boot)=>boot.ok?{count:boot.boot.unread,error:false}:countQuery()):countQuery(),
     ])
+    setLoadFailed(!!error)
     if(error)setMessage('ما قدرنا نحمّل التنبيهات.')
     else {setItems(data??[]);setHasMore((data??[]).length===pageSize);setMessage('');void AsyncStorage.setItem(`labbayk-notifications-${userId}`,JSON.stringify({items:data??[],unread:countError?null:unread??0})).catch(()=>{})}
     if(!countError)setUnreadCount(unread??0)
@@ -680,6 +683,8 @@ function NotificationInbox({ userId, refreshKey = 0, onOpenOrder, standalone = f
   },[online,setMessage,standalone,userId]);
   const refreshRef = useRef(refresh);
   useEffect(() => { refreshRef.current = refresh; }, [refresh]);
+  // A list that failed to load asks again by itself.
+  useRetryWhile(online && loadFailed, () => { void refreshRef.current(); });
   const [offerEnded, setOfferEnded] = useState(false);
   // Never keep a native modal open while this tab is hidden.
   useEffect(() => { if (!active) setSheet(null); }, [active]);
@@ -1112,6 +1117,8 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   }, []);
   const scheduleRefresh = useCallback(() => schedulerRef.current?.schedule(), []);
   const refreshNow = useCallback(() => schedulerRef.current?.now() ?? Promise.resolve(), []);
+  // Orders or offers failed to load while the phone is online: ask again without waiting for a pull.
+  useRetryWhile(online && operationsAreStale, scheduleRefresh);
   // Initial load and realtime refresh are server synchronization, not derived render state.
   useEffect(() => { void refreshNow(); }, [refreshNow]);
   // Switching between home and orders reuses loaded data; realtime keeps it current.
@@ -1252,9 +1259,26 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   const accept = async (offerId: string) => {
     if (!supabase || !online || operationsAreStale) { setMessage('هالإجراء يحتاج اتصالاً بالخادم. تأكد من الإنترنت وحدّث الصفحة.'); return; }
     setBusy(true); setPendingAction(`accept-${offerId}`); setMessage('');
-    const { error } = await supabase.rpc('accept_order_offer', { p_offer_id: offerId });
+    const client = supabase;
+    // Busy server or no answer: the call is sent again after a short wait.
+    const { result, unsure } = await withRetry(() => client.rpc('accept_order_offer', { p_offer_id: offerId }));
+    let error = result.error;
+    const kind = failureKind(result);
+    if (error && (unsure || kind !== 'other')) {
+      // An attempt may have reached the server although its answer was lost (a repeat is then refused as
+      // "unavailable"). Look at the order itself before telling the driver anything.
+      const orderId = offers.find((offer) => offer.id === offerId)?.order.id;
+      const mine = orderId ? await client.from('orders').select('id').eq('id', orderId).eq('driver_id', userId).maybeSingle() : null;
+      if (mine?.data) error = null;
+    }
     setBusy(false); setPendingAction('');
-    if (error) { setMessage(error.message.includes('active order limit') ? 'بإيدك طلبين هلأ. خلّص واحد منهن وبعدها اقبل طلب جديد.' : 'العرض انتهى أو قبله سائق تاني. حدّث القائمة.'); void refreshNow(); return; }
+    if (error) {
+      setMessage(error.message.includes('active order limit') ? 'بإيدك طلبين هلأ. خلّص واحد منهن وبعدها اقبل طلب جديد.'
+        : kind === 'busy' ? 'الخدمة مضغوطة هلأ وما انقبل العرض بعد. العرض لسا موجود؛ اكبس قبول بعد لحظات.'
+        : kind === 'offline' ? 'الاتصال ضعيف وما وصلنا رد. شوف طلباتك: إذا ما ظهر الطلب عندك، اكبس قبول مرة تانية.'
+        : 'العرض انتهى أو قبله سائق تاني. حدّث القائمة.');
+      void refreshNow(); return;
+    }
     // Show the result immediately; the reload that brings the full order runs in the background.
     setOffers((current) => current.filter((offer) => offer.id !== offerId)); setOffersCount((count) => Math.max(0, count - 1));
     setMessage('تم قبول الطلب من السيرفر.'); void refreshNow();
@@ -1289,7 +1313,11 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     if (amount > 100000000) { setMessage('المبلغ أكبر من المسموح. تأكد من الرقم.'); return; }
     setBusy(true); setMessage('');
     // One call saves the amount and confirms the purchase together, so the amount confirmed is the one typed here.
-    let { error: purchaseError } = await supabase.rpc('complete_order_purchase', { p_order_id: orderId, p_purchase_amount_minor: amount });
+    const client = supabase;
+    // Safe to send twice (the server ignores a repeat with the same amount), so a busy server or a lost answer is retried.
+    const purchase = await withRetry(() => client.rpc('complete_order_purchase', { p_order_id: orderId, p_purchase_amount_minor: amount }));
+    let purchaseError = purchase.result.error;
+    const purchaseKind = failureKind(purchase.result);
     if (purchaseError && (purchaseError.code === 'PGRST202' || /schema cache|Could not find the function/i.test(purchaseError.message))) {
       // A database that does not have the one-step call yet: the two older steps do the same work.
       purchaseError = null;
@@ -1299,7 +1327,12 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
         : await supabase.rpc('confirm_order_purchase', { p_order_id: orderId }));
     }
     setBusy(false);
-    if (purchaseError) { setMessage('ما قدرنا نسجل المشتريات. تأكد من حالة الطلب وجرّب مرة ثانية.'); void refreshNow(); return; }
+    if (purchaseError) {
+      setMessage(purchaseKind === 'busy' ? 'الخدمة مضغوطة هلأ وما تسجّل المبلغ بعد. اكبس مرة تانية بعد لحظات؛ المبلغ ما بيتسجّل مرتين.'
+        : purchaseKind === 'offline' ? 'الاتصال ضعيف وما وصلنا رد. اكبس مرة تانية؛ إذا كان تسجّل ما رح يتكرر.'
+        : 'ما قدرنا نسجل المشتريات. تأكد من حالة الطلب وجرّب مرة ثانية.');
+      void refreshNow(); return;
+    }
     patchOrder(orderId, { status: 'purchased', purchase_amount_minor: amount }); setMessage(fact?.storeId ? `تسجّل المبلغ واستلامك للطلب من ${fact.storeName ?? 'المحل'}. ابدأ التوصيل لما تكون جاهز.` : 'تم تأكيد الشراء. ابدأ التوصيل لما تكون جاهز.'); void refreshNow();
   };
   const startDelivery = async (orderId: string) => {
@@ -1827,6 +1860,7 @@ function DriverWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onSho
     }).catch(() => { if (active && !profileLoaded.current) setProfileLoadError('ما قدرنا نحمّل بيانات الملف. أعد المحاولة.'); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [online, offlineConfirmed, profileRefreshKey, userId]);
+  useRetryWhile(online && !!profileLoadError, () => setProfileRefreshKey((value) => value + 1));
   const profileComplete = profile.name.trim().length >= 2 && /^9\d{8}$/.test(profile.phone) && Number(profile.age) >= 18 && Number(profile.age) <= 80;
   const goTab = (next: 'home' | 'orders' | 'notifications' | 'profile') => {
     setVisitedTabs((current) => ({ ...current, [next]: true }));
@@ -1961,6 +1995,10 @@ function SignedInHome({ bootShell, userId, email, accountCreatedAt, inviteToken,
   useEffect(() => onRoleRefresh(() => setRoleTick((tick) => tick + 1)), []);
   const [checked, setChecked] = useState(false);
   const serverChecked = useRef(false);
+  // The server could not confirm the role (weak connection, busy server): ask again by itself. Without this a
+  // driver opening the app for the first time on this phone during an outage stayed on the customer screens.
+  const [roleCheckFailed, setRoleCheckFailed] = useState(false);
+  useRetryWhile(online && roleCheckFailed, () => setRoleTick((tick) => tick + 1));
   // The role this account had on this device before this launch (null = first sign-in here). Used only to
   // decide whether the role intro is new for this person; people who already used the app don't get it.
   const [priorRole, setPriorRole] = useState<{ loaded: boolean; role: OnboardingRole | 'admin' | null }>({ loaded: false, role: null });
@@ -2033,7 +2071,8 @@ function SignedInHome({ bootShell, userId, email, accountCreatedAt, inviteToken,
           ]);
           if (!driverError && !rolesError) next = { reviewStatus: driver?.review_status ?? null, roles: roleRows?.map((row) => row.role) ?? [] };
         }
-        // A failed lookup must not demote anyone: it keeps what we knew.
+        // A failed lookup must not demote anyone: it keeps what we knew, and is asked again shortly.
+        if (active) setRoleCheckFailed(!next);
         if (active && next) {
           serverChecked.current = true;
           setReviewStatus(next.reviewStatus); setRoles(next.roles);
@@ -2463,6 +2502,10 @@ function dayLabel(iso: string) {
 
 const eventLabels: Record<string, string> = { order_requested: 'أُرسل الطلب', delivery_quote_set: 'حُددت الأجرة', offers_dispatched: 'أُرسل للسائقين', driver_assigned: 'عُيّن سائق', order_accepted: 'قبل السائق الطلب', driver_accepted: 'قبل السائق الطلب', no_driver_response: 'ما رد أي سائق', order_waiting_price: 'تذكير: الطلب ناطر تسعير', store_accepted: 'قبل المحل الطلب', store_rejected: 'رفض المحل الطلب', store_unanswered: 'المحل ما رد', store_ready: 'الطلب جاهز بالمحل', store_picked: 'استلم السائق من المحل', delivery_quote_approved: 'وافق الزبون على الأجرة', delivery_quote_rejected: 'رفض الزبون الأجرة', delivery_code_issued: 'انبعت رمز التسليم', delivery_code_rejected: 'رمز التسليم غلط', customer_wait_notice: 'انبعت تنبيه انتظار للزبون', driver_declined_offer: 'اعتذر سائق', shopping_started: 'بدأ التسوق', purchase_amount_proposed_within_budget: 'سُجل مبلغ المشتريات', purchase_completed: 'تأكد الشراء', delivery_started: 'بدأ التوصيل', delivery_confirmed: 'تم تأكيد التسليم', order_disputed: 'وصل بلاغ', dispute_resolved: 'حُل البلاغ', order_paused_by_admin: 'أوقفه الأدمن مؤقتاً', admin_cancelled: 'ألغاه الأدمن', customer_cancelled: 'ألغاه العميل', cash_settled: 'تمت التسوية', loyalty_point_earned: 'كسبت نقطة لَبّيك', loyalty_points_refunded: 'رجعت نقاط لَبّيك إلى رصيدك' };
 
+const ADMIN_ORDER_LIST_COLUMNS = 'id,is_urgent,customer_id,address_id,accepted_at,delivered_at,delivery_proof_path,purchase_amount_minor,request_text,status,delivery_fee_minor,delivery_quote_set_at,driver_id,created_at,cash_collected_minor,delivery_note,loyalty_points_redeemed,loyalty_discount_minor,loyalty_discount_tier_points,shopping_admin_alerted_at,delivery_admin_alerted_at,store_id';
+const ADMIN_OPEN_STATUSES = ['requested', 'quoted', 'searching', 'accepted', 'assigned', 'shopping', 'awaiting_approval', 'purchased', 'delivering', 'disputed'] as const;
+const ADMIN_FINISHED_STATUSES = ['delivered', 'settled', 'cancelled'] as const;
+const ADMIN_FINISHED_PAGE = 100;
 const adminStatusGroup = (status: string) => ['requested', 'quoted', 'disputed'].includes(status) ? 'action' : status === 'searching' ? 'searching' : ['accepted', 'assigned', 'shopping', 'awaiting_approval', 'purchased', 'delivering'].includes(status) ? 'active' : ['delivered', 'settled'].includes(status) ? 'done' : 'other';
 type AdminFilter = 'action' | 'active' | 'done' | 'cancelled' | 'all';
 type AdminPeriod = 'all' | 'today' | 'yesterday' | 'week' | 'month';
@@ -3737,6 +3780,11 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const [search, setSearch] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [finishedShown, setFinishedShown] = useState(12);
+  // How many finished orders the list asks the server for; «عرض المزيد» raises it when the loaded ones run out.
+  const finishedLimit = useRef(ADMIN_FINISHED_PAGE);
+  const [finishedHasMore, setFinishedHasMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [listFailed, setListFailed] = useState(false);
   const [filterDriver, setFilterDriver] = useState('');
   const [filterPeriod, setFilterPeriod] = useState<AdminPeriod>('all');
   // Where an order came from: everything, ordinary orders, or one partner store.
@@ -3813,29 +3861,41 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
         lastUnansweredOrderCheck.current = Date.now();
         void supabase.rpc('flag_unanswered_orders').then(() => undefined, () => undefined);
       }
-      const [orderResult, driverResult, disputeResult] = await Promise.all([
-        supabase.from('orders').select('id,is_urgent,customer_id,address_id,accepted_at,delivered_at,delivery_proof_path,purchase_amount_minor,request_text,status,delivery_fee_minor,delivery_quote_set_at,driver_id,created_at,cash_collected_minor,delivery_note,loyalty_points_redeemed,loyalty_discount_minor,loyalty_discount_tier_points,shopping_admin_alerted_at,delivery_admin_alerted_at').order('created_at', { ascending: false }).limit(150),
+      const wantedFinished = finishedLimit.current;
+      const [openResult, finishedResult, driverResult, disputeResult] = await Promise.all([
+        // Every order still in progress, however old it is, plus the newest finished ones (more on request).
+        // The old "newest 150 of any kind" let an order still in progress drop off once 150 newer ones existed.
+        supabase.from('orders').select(ADMIN_ORDER_LIST_COLUMNS).in('status', ADMIN_OPEN_STATUSES).order('created_at', { ascending: false }).limit(500),
+        supabase.from('orders').select(ADMIN_ORDER_LIST_COLUMNS).in('status', ADMIN_FINISHED_STATUSES).order('created_at', { ascending: false }).limit(finishedLimit.current),
         supabase.from('driver_profiles').select('user_id,vehicle_description').eq('review_status', 'approved').eq('is_online', true).order('created_at'),
         supabase.from('order_disputes').select('order_id').is('resolved_at', null),
       ]);
-      if (orderResult.error || driverResult.error) { setMessage('تعذر تحميل الطلبات أو السائقين. حدّث الصفحة عند عودة الاتصال.'); return; }
-      const rows = [...(orderResult.data ?? [])];
+      if (openResult.error || finishedResult.error || driverResult.error) { setListFailed(true); setMessage('تعذر تحميل الطلبات أو السائقين. عم نعيد المحاولة.'); return; }
+      const rows = [...(openResult.data ?? []), ...(finishedResult.data ?? [])];
+      // A finished order with a dispute still open needs the administrator: bring it in even when it is older than the finished page.
+      const loadedIds = new Set(rows.map((order) => order.id));
+      const disputedMissing = [...new Set((disputeResult.data ?? []).map((row) => row.order_id))].filter((id) => !loadedIds.has(id)).slice(0, 50);
+      if (disputedMissing.length) {
+        const extra = await supabase.from('orders').select(ADMIN_ORDER_LIST_COLUMNS).in('id', disputedMissing);
+        if (!extra.error) rows.push(...(extra.data ?? []));
+      }
+      rows.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+      setFinishedHasMore((finishedResult.data ?? []).length >= wantedFinished);
       const searchingIds = rows.filter((order) => order.status === 'searching').map((order) => order.id);
       const driverIds = [...new Set(rows.flatMap((order) => order.driver_id ? [order.driver_id] : []))];
       const addressIds = [...new Set(rows.flatMap((order) => order.address_id ? [order.address_id] : []))];
       // Names only for the people on this page: customers and drivers of these orders and the online drivers.
       const shownPeople = [...rows.flatMap((order) => [order.customer_id, order.driver_id]), ...(driverResult.data ?? []).map((driver) => driver.user_id)];
-      const [declineResult, offerResult, phoneResult, addressResult, storeOrderResult, storeMeta, firstNames] = await Promise.all([
+      const [declineResult, offerResult, phoneResult, addressResult, storeMeta, firstNames] = await Promise.all([
         searchingIds.length ? supabase.from('order_events').select('order_id,actor_id').eq('event_type', 'driver_declined_offer').in('order_id', searchingIds) : Promise.resolve(null),
         searchingIds.length ? supabase.from('order_offers').select('order_id,driver_id,expires_at').eq('status', 'pending').in('order_id', searchingIds) : Promise.resolve(null),
         driverIds.length ? supabase.from('driver_profiles').select('user_id,phone_e164').in('user_id', driverIds) : Promise.resolve(null),
         addressIds.length ? supabase.from('addresses').select('id,label,street,city,neighborhood,building,landmark,contact_phone').in('id', addressIds) : Promise.resolve(null),
-        // Databases without the store columns just answer with an error: then every order counts as an ordinary one.
-        supabase.from('orders').select('id,store_id').not('store_id', 'is', null).order('created_at', { ascending: false }).limit(200),
         loadAdminStoreMeta(),
         loadAdminNames(shownPeople),
       ]);
-      if (!storeOrderResult.error) setStoreOrders(Object.fromEntries((storeOrderResult.data ?? []).map((row) => [row.id, { storeId: row.store_id ?? '' }])));
+      // The shop of each order comes with the list itself (it used to be a separate request).
+      setStoreOrders(Object.fromEntries(rows.flatMap((row) => row.store_id ? [[row.id, { storeId: row.store_id }]] : [])));
       if (storeMeta.phones) setStorePhones(storeMeta.phones);
       if (storeMeta.names) { setStoreNames(storeMeta.names); setStoreAreas(storeMeta.areas ?? {}); }
       const declineMap: Record<string, string[]> = {};
@@ -3862,15 +3922,26 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
         openDisputes: disputeResult.error ? readMemory<AdminOrdersSnapshot>(snapshotKey)?.value.openDisputes ?? {} : Object.fromEntries((disputeResult.data ?? []).map((row) => [row.order_id, true])),
       };
       hasServerData.current = true;
+      setListFailed(false);
       applySnapshot(snapshot);
       writePersisted(snapshotKey, snapshot);
       if (!initialised.current) { initialised.current = true; if (!rows.some((order) => adminStatusGroup(order.status) === 'action' || (order.status === 'searching'))) setFilter('all'); }
     } catch {
-      setMessage('تعذر تحميل الطلبات. حدّث الصفحة عند عودة الاتصال.');
+      setListFailed(true);
+      setMessage('تعذر تحميل الطلبات. عم نعيد المحاولة.');
     } finally {
       setLoading(false);
     }
   }, [setMessage, showToast, snapshotKey, applySnapshot]);
+  // The finished orders loaded so far are all on screen and the server has older ones: fetch the next page.
+  const loadOlderFinished = async () => {
+    if (loadingOlder) return;
+    setLoadingOlder(true);
+    finishedLimit.current += ADMIN_FINISHED_PAGE;
+    await refresh();
+    setFinishedShown((value) => value + 25);
+    setLoadingOlder(false);
+  };
   // Realtime bursts (one order change fires several events) collapse into one refresh.
   const schedulerRef = useRef<ReturnType<typeof createRefreshScheduler> | null>(null);
   useEffect(() => { const scheduler = createRefreshScheduler(refresh, 700); schedulerRef.current = scheduler; return () => scheduler.cancel(); }, [refresh]);
@@ -3891,6 +3962,8 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     return () => subscription.remove();
   }, [active, scheduleRefresh]);
 
+  // The list failed to load while online and on screen: ask again by itself.
+  useRetryWhile(active && online && listFailed, scheduleRefresh);
   const manualRefresh = async () => {
     if (refreshing) return;
     if (!online && !(await recheckBackend())) { setMessage('التحديث يحتاج اتصالاً بالإنترنت.'); return; }
@@ -4351,6 +4424,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       {body}
       {lane !== 'done' && laneSize > visible ? <Pressable onPress={() => setVisible((value) => value + 25)} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>عرض المزيد ({laneSize - visible})</Text></Pressable> : null}
       {lane === 'done' && finishedList.length > finishedShown ? <Pressable onPress={() => setFinishedShown((value) => value + 25)} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>عرض المزيد ({finishedList.length - finishedShown})</Text></Pressable> : null}
+      {lane === 'done' && finishedList.length <= finishedShown && finishedHasMore ? <Pressable disabled={loadingOlder} onPress={() => { void loadOlderFinished(); }} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>{loadingOlder ? 'عم نحمّل…' : 'تحميل طلبات أقدم'}</Text></Pressable> : null}
       {openFilter === 'driver' ? <FilterSheet title="السائق" value={filterDriver} options={[{ key: '', label: 'كل السائقين', sub: String(orders.filter((order) => order.driver_id).length) }, ...Object.keys(driverCounts).map((id) => ({ key: id, label: nameOf(id), sub: String(driverCounts[id]), initial: nameOf(id).slice(0, 1) }))]} onSelect={(key) => { setFilterDriver(key); setVisible(25); setFinishedShown(12); }} onClose={() => setOpenFilter(null)} /> : null}
       {openFilter === 'period' ? <FilterSheet title="الفترة" value={filterPeriod} options={(Object.keys(adminPeriodLabels) as AdminPeriod[]).map((key) => ({ key, label: adminPeriodLabels[key] }))} onSelect={(key) => { setFilterPeriod(key as AdminPeriod); setVisible(25); setFinishedShown(12); }} onClose={() => setOpenFilter(null)} /> : null}
       {openFilter === 'source' ? <FilterSheet title="المصدر" value={filterSource} options={[{ key: 'all', label: 'كل الطلبات', sub: String(orders.length) }, { key: 'normal', label: 'طلبات عادية', sub: String(sourceChips.normal) }, { key: 'stores', label: 'كل المحلات', sub: String(orders.length - sourceChips.normal) }, ...sourceChips.stores.map(([id, n]) => ({ key: id, label: storeNames[id] ?? 'محل', sub: String(n) }))]} onSelect={(key) => { setFilterSource(key); setVisible(25); setFinishedShown(12); }} onClose={() => setOpenFilter(null)} /> : null}
@@ -4699,6 +4773,10 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   // The delivery address is re-read when coming back from the address book, otherwise at most once a minute.
   const addressesFetchedAt = useRef(0);
   const addressesDirty = useRef(true);
+  const [addressLoadFailed, setAddressLoadFailed] = useState(false);
+  const [addressRetryTick, setAddressRetryTick] = useState(0);
+  const addressFailureShown = useRef(false);
+  useRetryWhile(online && addressLoadFailed && tab === 'home', () => setAddressRetryTick((tick) => tick + 1));
   useEffect(() => { if (tab === 'addresses') addressesDirty.current = true; }, [tab]);
   useEffect(() => {
     if (!draftReady || tab !== 'home' || !supabase || !online) return;
@@ -4708,7 +4786,10 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       .then(({ data, error }) => {
         if (!active) return;
         setAddressesDone(true);
-        if (error) { setRequestMessage('ما قدرنا نحمّل عنوان التوصيل. العنوان المحفوظ ما تغيّر؛ جرّب تحدّث الصفحة.'); return; }
+        setAddressLoadFailed(!!error);
+        // The first failure tells the person; the quiet retries after it do not repeat the message.
+        if (error) { if (!addressFailureShown.current) { addressFailureShown.current = true; setRequestMessage('ما قدرنا نحمّل عنوان التوصيل. العنوان المحفوظ ما تغيّر؛ عم نعيد المحاولة.'); } return; }
+        addressFailureShown.current = false;
         addressesDirty.current = false; addressesFetchedAt.current = Date.now();
         const rows = data ?? [];
         const currentAddressId = addressIdRef.current;
@@ -4723,7 +4804,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         setAddressSummary((current) => current === nextSummary ? current : nextSummary);
       });
     return () => { active = false; };
-  }, [draftReady, online, tab, userId, setRequestMessage]);
+  }, [draftReady, online, tab, userId, setRequestMessage, addressRetryTick]);
   useEffect(() => {
     if (!supabase) return;
     let active = true;
@@ -4909,6 +4990,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const ordersFetchedAt = useRef(0);
   const hasLiveOrderRef = useRef(false);
   const refreshOrdersRef = useRef<(() => void) | null>(null);
+  // «طلباتي» failed to load while online: ask again by itself instead of waiting for the slow check.
+  useRetryWhile(online && ordersAreStale, () => refreshOrdersRef.current?.());
   useEffect(() => {
     let active = true;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -4993,14 +5076,20 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (!orderId) {
       const orderArgs = { p_idempotency_key: requestKey.current, p_address_id: addressId, p_request_text: request.trim(), p_is_urgent: false, p_loyalty_discount_tier_points: loyaltyPointsSelected };
       // An order built from a partner store is tied to that store (the driver buys it there); everything else is the usual order.
-      let { data, error } = storeOrder ? await supabase.rpc('create_store_order', { p_store_id: storeOrder.storeId, ...orderArgs }) : await supabase.rpc('create_customer_order', orderArgs);
-      if (storeOrder && error && /create_store_order|schema cache|Could not find the function/i.test(error.message)) ({ data, error } = await supabase.rpc('create_customer_order', orderArgs));
+      const client = supabase;
+      // The server keeps one order per request key, so a busy server or a lost answer is retried safely.
+      let sent = await withRetry(() => storeOrder ? client.rpc('create_store_order', { p_store_id: storeOrder.storeId, ...orderArgs }) : client.rpc('create_customer_order', orderArgs));
+      if (storeOrder && sent.result.error && /create_store_order|schema cache|Could not find the function/i.test(sent.result.error.message)) sent = await withRetry(() => client.rpc('create_customer_order', orderArgs));
+      const { data, error } = sent.result;
+      const sendKind = failureKind(sent.result);
       if (error || !data) {
         setSending(false);
         const reason = error?.message ?? '';
-        if (error && isNetworkError(error)) {
+        if (error && (sendKind === 'busy' || sendKind === 'offline' || isNetworkError(error))) {
           setAwaitingConfirm(true);
-          setRequestMessage('الاتصال ضعيف وما وصلنا رد. اضغط «أعد الإرسال»؛ إذا كان طلبك وصل ما رح يتكرر.');
+          setRequestMessage(sendKind === 'busy'
+            ? 'الخدمة مضغوطة هلأ وما تأكدنا إنو طلبك وصل. اضغط «أعد الإرسال» بعد لحظات؛ إذا كان وصل ما رح يتكرر.'
+            : 'الاتصال ضعيف وما وصلنا رد. اضغط «أعد الإرسال»؛ إذا كان طلبك وصل ما رح يتكرر.');
           return;
         }
         setAwaitingConfirm(false);

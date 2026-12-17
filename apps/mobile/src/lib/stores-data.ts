@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 import { supabase } from '@/lib/supabase';
 import { cacheKey, isFresh, readMemory, readPersisted, writeMemory, writePersisted } from '@/lib/data-cache';
 import { arabicLikePattern, mapItemRows, mapStoreRows, type ItemRow, type Store, type StoreItem, type StoreRow } from '@/lib/stores';
+import { useRetryWhile } from '@/lib/net-retry';
 import { isSchemaError } from '@/lib/postgrest-errors';
 
 // The store list (every visible store with its active offers) is one small request. A store's menu is loaded
@@ -78,6 +79,9 @@ export function useStores(userId: string, enabled = true): StoresState {
       setFailed(true);
     } finally { running.current = false; setLoading(false); }
   }, [key]);
+
+  // The list failed to load: ask again by itself (5 s, 15 s, 30 s, then every minute) until it comes.
+  useRetryWhile(enabled && failed, () => { void refresh(true); });
 
   const keepMenu = useCallback((storeId: string, menu: Menu) => {
     menusRef.current = { ...menusRef.current, [storeId]: menu };
