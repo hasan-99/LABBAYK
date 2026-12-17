@@ -1238,7 +1238,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     setBusy(true); setPendingAction(`accept-${offerId}`); setMessage('');
     const { error } = await supabase.rpc('accept_order_offer', { p_offer_id: offerId });
     setBusy(false); setPendingAction('');
-    if (error) { setMessage('العرض انتهى أو قبله سائق تاني. حدّث القائمة.'); void refreshNow(); return; }
+    if (error) { setMessage(error.message.includes('active order limit') ? 'بإيدك طلبين هلأ. خلّص واحد منهن وبعدها اقبل طلب جديد.' : 'العرض انتهى أو قبله سائق تاني. حدّث القائمة.'); void refreshNow(); return; }
     // Show the result immediately; the reload that brings the full order runs in the background.
     setOffers((current) => current.filter((offer) => offer.id !== offerId)); setOffersCount((count) => Math.max(0, count - 1));
     setMessage('تم قبول الطلب من السيرفر.'); void refreshNow();
@@ -1272,20 +1272,18 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     if (fact && amount === 0) { setMessage(`المبلغ ما بيصير صفر. اكتب اللي دفعته عند ${fact.storeName ?? 'المحل'}.`); return; }
     if (amount > 100000000) { setMessage('المبلغ أكبر من المسموح. تأكد من الرقم.'); return; }
     setBusy(true); setMessage('');
-    if (amount !== existing) {
-      const { error: recordError } = await supabase.rpc('record_order_purchase', { p_order_id: orderId, p_purchase_amount_minor: amount });
-      if (recordError) {
-        setBusy(false);
-        setMessage('ما قدرنا نسجل المشتريات. تأكد من حالة الطلب.');
-        void refreshNow();
-        return;
-      }
+    // One call saves the amount and confirms the purchase together, so the amount confirmed is the one typed here.
+    let { error: purchaseError } = await supabase.rpc('complete_order_purchase', { p_order_id: orderId, p_purchase_amount_minor: amount });
+    if (purchaseError && (purchaseError.code === 'PGRST202' || /schema cache|Could not find the function/i.test(purchaseError.message))) {
+      // A database that does not have the one-step call yet: the two older steps do the same work.
+      purchaseError = null;
+      if (amount !== existing) ({ error: purchaseError } = await supabase.rpc('record_order_purchase', { p_order_id: orderId, p_purchase_amount_minor: amount }));
+      if (!purchaseError) ({ error: purchaseError } = fact?.storeId
+        ? await supabase.rpc('store_mark_order_picked', { p_order_id: orderId })
+        : await supabase.rpc('confirm_order_purchase', { p_order_id: orderId }));
     }
-    const { error: confirmError } = fact?.storeId
-      ? await supabase.rpc('store_mark_order_picked', { p_order_id: orderId })
-      : await supabase.rpc('confirm_order_purchase', { p_order_id: orderId });
     setBusy(false);
-    if (confirmError) { setMessage('انسجل المبلغ لكن ما قدرنا نأكد الشراء. جرّب مرة ثانية.'); void refreshNow(); return; }
+    if (purchaseError) { setMessage('ما قدرنا نسجل المشتريات. تأكد من حالة الطلب وجرّب مرة ثانية.'); void refreshNow(); return; }
     patchOrder(orderId, { status: 'purchased', purchase_amount_minor: amount }); setMessage(fact?.storeId ? `تسجّل المبلغ واستلامك للطلب من ${fact.storeName ?? 'المحل'}. ابدأ التوصيل لما تكون جاهز.` : 'تم تأكيد الشراء. ابدأ التوصيل لما تكون جاهز.'); void refreshNow();
   };
   const startDelivery = async (orderId: string) => {
@@ -4932,7 +4930,11 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         if (loyaltyRejected) { attemptedKey.current = null; setLoyaltyPointsSelected(0); void fetchCustomerOrders(true); }
         const storeRejected = reason.includes('Store is not accepting orders') || reason.includes('Store is closed') || reason.includes('Store is not available');
         if (storeRejected) { attemptedKey.current = null; void storesData.refresh(true); }
-        setRequestMessage(reason.includes('Store is not accepting orders') ? 'المحل وقّف استقبال الطلبات مؤقتاً. جرّب بعد شوي أو اطلب من محل غيره.'
+        // Refused before anything was saved: the request stays on screen and can be sent once one order is done.
+        const limitRejected = reason.includes('open order limit');
+        if (limitRejected) { attemptedKey.current = null; refreshOrdersRef.current?.(); }
+        setRequestMessage(limitRejected ? 'عندك 3 طلبات جارية هلأ. بس يوصل واحد منهن فيك ترسل طلب جديد.'
+          : reason.includes('Store is not accepting orders') ? 'المحل وقّف استقبال الطلبات مؤقتاً. جرّب بعد شوي أو اطلب من محل غيره.'
           : reason.includes('Store is closed') ? 'المحل مسكّر هلأ. الطلب بيفتح وقت الدوام.'
           : reason.includes('Store is not available') ? 'هالمحل مو متاح هلأ. اطلب من محل غيره أو شيل المحل من طلبك.'
           : reason.includes('Damascus and Rif Dimashq') ? 'التوصيل متاح حالياً بدمشق وريف دمشق فقط. عدّل عنوان التسليم.'

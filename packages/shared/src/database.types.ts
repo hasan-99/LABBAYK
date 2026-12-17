@@ -1375,6 +1375,10 @@ export type Database = {
         Args: { p_order_id: string }
         Returns: undefined
       }
+      complete_order_purchase: {
+        Args: { p_order_id: string; p_purchase_amount_minor: number }
+        Returns: undefined
+      }
       create_customer_order: {
         Args: {
           p_address_id: string
