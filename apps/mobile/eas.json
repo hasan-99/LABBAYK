@@ -24,6 +24,16 @@
         "buildType": "app-bundle"
       },
       "autoIncrement": true
+    },
+    "direct-apk": {
+      "extends": "production",
+      "environment": "production",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "LABBAYK_DIRECT_APK": "1"
+      }
     }
   },
   "submit": {
