@@ -1208,11 +1208,19 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   }, [refreshToastPending, loading, refreshing, operationsAreStale, setMessage]);
   useEffect(() => {
     if (!supabase || !online) return;
+    let dropped = false;
     const channel = supabase.channel(channelTopic.current)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'order_offers', filter: `driver_id=eq.${userId}` }, scheduleRefresh)
       // Only this driver's orders; listening to every order event made each driver reload for all orders.
       .on('postgres_changes', { event: '*', schema: 'public', table: 'orders', filter: `driver_id=eq.${userId}` }, scheduleRefresh)
-      .subscribe();
+      // The orders table is not broadcast, so a change made by somebody else to an order in this driver's hands
+      // (the customer or the administration cancelling it) reaches him only as his own notification.
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `recipient_id=eq.${userId}` }, scheduleRefresh)
+      .subscribe((status) => {
+        // Events sent while the connection was down are lost: re-read once it is back.
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') dropped = true;
+        else if (status === 'SUBSCRIBED' && dropped) { dropped = false; scheduleRefresh(); }
+      });
     return () => { void supabase?.removeChannel(channel); };
   }, [online, scheduleRefresh, userId]);
   useEffect(() => {
@@ -2927,7 +2935,9 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
   const { onRealtime, refreshNow } = useAdminTabRefresh(active, refresh, memoryKey);
   useEffect(() => {
     if (!supabase || !online) return;
-    const channel = supabase.channel(`admin-mobile-drivers-${channelKey.current}`).on('postgres_changes', { event: '*', schema: 'public', table: 'driver_profiles' }, onRealtime).on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, onRealtime).subscribe();
+    const channel = supabase.channel(`admin-mobile-drivers-${channelKey.current}`).on('postgres_changes', { event: '*', schema: 'public', table: 'driver_profiles' }, onRealtime).on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, onRealtime)
+      // The orders table is not broadcast; each step of an order writes to order_events, and that is what moves a driver between free and busy.
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'order_events' }, onRealtime).subscribe();
     return () => { void supabase?.removeChannel(channel); };
   }, [online, onRealtime]);
   const pending = rows.filter((row) => row.review_status === 'pending');
@@ -3051,7 +3061,9 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
   const { onRealtime, refreshNow } = useAdminTabRefresh(active, refresh, memoryKey);
   useEffect(() => {
     if (!supabase || !online) return;
-    const channel = supabase.channel(`admin-mobile-money-${channelKey.current}`).on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, onRealtime).on('postgres_changes', { event: '*', schema: 'public', table: 'driver_wallet_ledger' }, onRealtime).subscribe();
+    const channel = supabase.channel(`admin-mobile-money-${channelKey.current}`).on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, onRealtime).on('postgres_changes', { event: '*', schema: 'public', table: 'driver_wallet_ledger' }, onRealtime)
+      // Neither table above is broadcast; a delivery and its settlement each write to order_events, which is.
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'order_events' }, onRealtime).subscribe();
     return () => { void supabase?.removeChannel(channel); };
   }, [online, onRealtime]);
   const nameOf = (id: string | null) => id ? (names[id] ?? '#' + id.slice(0, 6)) : '—';
