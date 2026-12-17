@@ -27,6 +27,13 @@
     .primary .sub{color:#244322}
     a:focus-visible{outline:2px solid #fff;outline-offset:3px}
     a:hover{filter:brightness(1.08)}
+    #panel{margin-top:2px;padding:14px 15px;border:1px solid #3d5c49;border-radius:13px;background:#172b20}
+    progress{display:block;width:100%;height:12px;accent-color:var(--green);margin:0 0 10px}
+    #count{display:flex;justify-content:space-between;color:#edffc7;font-variant-numeric:tabular-nums;font-size:15px}
+    #status{margin:10px 0 0;line-height:1.7;color:var(--muted);font-size:15px}
+    #save{justify-content:center;font-size:17px;font-weight:800;min-height:56px;margin-top:12px}
+    .old{display:block;text-align:center;color:#8fe9bf;font-size:14px;padding:6px}
+    [hidden]{display:none!important}
   </style>
 </head>
 <body>
@@ -39,15 +46,144 @@
       <h1>حمّل لَبّيك لأندرويد</h1>
     </header>
     <nav class="options" aria-label="خيارات التنزيل">
-      <a class="btn primary" href="https://github.com/hasan-99/LABBAYK/releases/latest/download/LABBAYK.apk">
+      <a class="btn primary" id="direct" href="https://github.com/hasan-99/LABBAYK/releases/latest/download/LABBAYK.apk">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
-        <span><span class="title">تحميل مباشر</span><span class="sub">نزّل التطبيق من خارج المتجر بدون كاسر.</span></span>
+        <span><span class="title" id="direct-title">تحميل مباشر</span><span class="sub" id="direct-sub">نزّل التطبيق من خارج المتجر.</span></span>
       </a>
+      <div id="panel" hidden>
+        <progress max="100" value="0" aria-label="تقدّم التنزيل"></progress>
+        <div id="count"><span id="percent">0%</span><span id="amount"></span></div>
+        <p id="status" role="status"></p>
+        <a class="btn primary" id="save" download="LABBAYK.apk" hidden>احفظ التطبيق</a>
+      </div>
+      <a class="old" id="old" href="https://github.com/hasan-99/LABBAYK/releases/latest/download/LABBAYK.apk" hidden>ما زبط؟ جرّب الرابط القديم (بدّو كاسر)</a>
       <a class="btn store" href="https://play.google.com/store/apps/details?id=com.hasan99.labbayk">
         <svg viewBox="0 0 24 24" fill="none" stroke="#52d5a0" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.5 20 12 5 20.5Z"/></svg>
         <span><span class="title">تحميل من <bdi>Google Play</bdi></span><span class="sub">فعّل الكاسر (VPN) قبل ما تفتح المتجر.</span></span>
       </a>
     </nav>
   </main>
+  <script>
+  // The APK is served from this same address as small compressed pieces (folder apk-18/), because the release
+  // file servers do not open on every network. The pieces are fetched one by one (a dropped connection only
+  // repeats one piece, and a reload continues where it stopped), then unpacked on the phone into the original
+  // LABBAYK.apk. Browsers that cannot do this keep the plain link above.
+  (async function () {
+    var REL = { dir: 'apk-18/', parts: 82, part: 524288, packed: 42900983, size: 110175505, keep: 'labbayk-apk-18' };
+    var $ = function (id) { return document.getElementById(id); };
+    var direct = $('direct'), panel = $('panel'), bar = panel.querySelector('progress'), save = $('save'), note = $('status'), old = $('old');
+    if (!(window.fetch && window.DecompressionStream && window.ReadableStream && window.AbortController && window.Blob && Blob.prototype.stream)) return;
+    // Pages opened inside another app (a QR scanner, a chat app) cannot save files: ask for the real browser.
+    if (/; wv\)/.test(navigator.userAgent)) {
+      $('direct-sub').textContent = 'افتح الصفحة بمتصفح Chrome حتى ينزل الملف.';
+      direct.href = 'intent://' + location.host + location.pathname + '#Intent;scheme=https;package=com.android.chrome;end';
+      return;
+    }
+    var mb = function (n) { return (n / 1e6).toFixed(1); };
+    var name = function (i) { return REL.dir + ('00' + i).slice(-3); };
+    var want = function (i) { return i === REL.parts - 1 ? REL.packed - REL.part * (REL.parts - 1) : REL.part; };
+    var kept = null, memory = {}, busy = false, apkUrl = null, lock = null;
+    try {
+      var names = await caches.keys();
+      for (var k = 0; k < names.length; k++) if (names[k].indexOf('labbayk-apk-') === 0 && names[k] !== REL.keep) await caches.delete(names[k]);
+      kept = await caches.open(REL.keep);
+    } catch (e) { kept = null; }
+    async function piece(i) {
+      if (memory[i]) return memory[i];
+      if (!kept) return null;
+      try { var hit = await kept.match(name(i)); if (!hit) return null; var blob = await hit.blob(); return blob.size === want(i) ? blob : null; } catch (e) { return null; }
+    }
+    async function keepPiece(i, blob) {
+      if (kept) { try { await kept.put(name(i), new Response(blob)); return; } catch (e) { /* no room: hold it in memory */ } }
+      memory[i] = blob;
+    }
+    function show(done) {
+      var share = Math.min(100, 100 * done / REL.packed);
+      bar.value = share; $('percent').textContent = Math.floor(share) + '%';
+      $('amount').textContent = mb(done) + ' من ' + mb(REL.packed) + ' ميغا';
+    }
+    async function fetchPiece(i, before) {
+      var stop = new AbortController(), timer;
+      var arm = function () { clearTimeout(timer); timer = setTimeout(function () { stop.abort(); }, 30000); };
+      arm();
+      try {
+        var res = await fetch(name(i), { signal: stop.signal, cache: 'no-store', credentials: 'omit' });
+        if (!res.ok) throw new Error('http');
+        var reader = res.body.getReader(), bufs = [], got = 0;
+        for (;;) { var step = await reader.read(); if (step.done) break; arm(); bufs.push(step.value); got += step.value.byteLength; show(before + got); }
+        if (got !== want(i)) throw new Error('size');
+        return new Blob(bufs);
+      } finally { clearTimeout(timer); }
+    }
+    var pause = function (ms) { return new Promise(function (done) { setTimeout(done, ms); }); };
+    async function awake() { try { if (navigator.wakeLock && document.visibilityState === 'visible') lock = await navigator.wakeLock.request('screen'); } catch (e) { /* optional */ } }
+    document.addEventListener('visibilitychange', function () { if (busy) awake(); });
+    async function download() {
+      var done = 0;
+      for (var i = 0; i < REL.parts; i++) {
+        var have = await piece(i);
+        if (!have) {
+          for (var tries = 0; ; tries++) {
+            try { have = await fetchPiece(i, done); break; }
+            catch (e) {
+              show(done);
+              note.textContent = 'النت ضعيف أو انقطع. عم نكمّل من وين ما وقف، خلّي الصفحة مفتوحة…';
+              await pause(Math.min(1500 * (tries + 1), 8000));
+            }
+          }
+          await keepPiece(i, have);
+          note.textContent = 'عم ينزل التطبيق… خلّي الصفحة مفتوحة.';
+        }
+        done += have.size; show(done);
+      }
+    }
+    async function unpack() {
+      var blobs = [];
+      for (var i = 0; i < REL.parts; i++) { var b = await piece(i); if (!b) throw new Error('missing'); blobs.push(b); }
+      var reader = new Blob(blobs).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+      // Unpacked data is handed to the browser every few megabytes, so the whole file is never held in the page's memory.
+      var parts = [], pieces = [], held = 0, total = 0;
+      for (;;) {
+        var step = await reader.read(); if (step.done) break;
+        pieces.push(step.value); held += step.value.byteLength; total += step.value.byteLength;
+        if (total > REL.size) throw new Error('size');
+        if (held >= 8388608) { parts.push(new Blob(pieces)); pieces = []; held = 0; bar.value = 100 * total / REL.size; }
+      }
+      if (pieces.length) parts.push(new Blob(pieces));
+      if (total !== REL.size) throw new Error('size');
+      return new Blob(parts, { type: 'application/vnd.android.package-archive' });
+    }
+    async function forget() { memory = {}; try { await caches.delete(REL.keep); kept = await caches.open(REL.keep); } catch (e) { kept = null; } }
+    async function run() {
+      if (busy) return;
+      if (apkUrl) { save.click(); return; }
+      busy = true; panel.hidden = false; save.hidden = true; old.hidden = false; direct.style.opacity = '.55';
+      note.textContent = 'عم ينزل التطبيق… خلّي الصفحة مفتوحة.';
+      awake();
+      try {
+        var apk = null;
+        for (var round = 0; round < 2 && !apk; round++) {
+          await download();
+          note.textContent = 'عم نجهّز ملف التطبيق…';
+          try { apk = await unpack(); } catch (e) { await forget(); show(0); note.textContent = 'الملف ما اكتمل صح. عم نعيد التحميل…'; }
+        }
+        if (!apk) { note.textContent = 'ما قدرنا نجهّز الملف على هالمتصفح. جرّب متصفح Chrome، أو Google Play مع كاسر.'; return; }
+        apkUrl = URL.createObjectURL(apk); save.href = apkUrl; save.hidden = false; bar.value = 100;
+        $('percent').textContent = '100%'; $('amount').textContent = mb(REL.size) + ' ميغا';
+        note.textContent = 'الملف جاهز. إذا ما بلّش الحفظ لحالو اكبس «احفظ التطبيق»، وبعدها افتحه من التنزيلات وثبّته.';
+        $('direct-title').textContent = 'احفظ التطبيق';
+        save.click();
+        setTimeout(function () { try { caches.delete(REL.keep).catch(function () {}); } catch (e) { /* nothing kept */ } }, 120000);
+      } finally { busy = false; direct.style.opacity = ''; try { if (lock) lock.release(); } catch (e) { /* gone already */ } }
+    }
+    direct.addEventListener('click', function (event) { event.preventDefault(); run(); });
+    $('direct-sub').textContent = Math.round(REL.packed / 1e6) + ' ميغا · بدون كاسر · بيكمّل إذا انقطع النت';
+    // A visit after an interrupted download says so on the button.
+    var ready = 0, bytes = 0;
+    for (var p = 0; p < REL.parts; p++) { var got = await piece(p); if (!got) break; ready++; bytes += got.size; }
+    if (ready === REL.parts) $('direct-title').textContent = 'الملف نازل، اكبس لتحفظه';
+    else if (ready > 0) $('direct-title').textContent = 'كمّل التحميل (' + Math.floor(100 * bytes / REL.packed) + '%)';
+  })();
+  </script>
 </body>
 </html>
