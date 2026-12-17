@@ -6,7 +6,8 @@
   <meta name="theme-color" content="#0b1411">
   <meta name="description" content="حمّل تطبيق لَبّيك لأندرويد مباشرة أو من Google Play.">
   <title>تحميل لَبّيك لأندرويد</title>
-  <link rel="preconnect" href="https://labbayk-android.twiggyspice128.chatgpt.site">
+  <link rel="preconnect" href="https://github.com">
+  <link rel="preconnect" href="https://release-assets.githubusercontent.com">
   <style>
     :root{color-scheme:dark;--bg:#0b1411;--panel:#13231b;--green:#b7ff30;--muted:#c0d0c4;--ink:#071b10;font-family:"Noto Sans Arabic","Segoe UI",Tahoma,sans-serif}
     *{box-sizing:border-box}
@@ -31,6 +32,10 @@
     .backup{display:block;padding:10px 4px;text-align:center;color:#86e7bb;font-size:15px;font-weight:700;text-underline-offset:4px}
     #notice{margin:0;text-align:center;color:#e2f5e8;line-height:1.65;font-size:15px}
     #notice:empty{display:none}
+    .check{font:inherit;font-size:14px;cursor:pointer;color:#cde2d4;background:none;border:none;text-decoration:underline;text-underline-offset:4px;padding:12px 8px 0}
+    footer{text-align:center}
+    footer p{font-size:14px;line-height:1.7;margin:6px 0 0}
+    .check:disabled{cursor:wait;text-decoration:none}
     .btn:active{transform:scale(.985)}
   </style>
 </head>
@@ -44,32 +49,81 @@
       <h1>حمّل لَبّيك لأندرويد</h1>
     </header>
     <nav class="options" aria-label="خيارات التنزيل">
-      <a class="btn primary" href="https://labbayk-android.twiggyspice128.chatgpt.site/LABBAYK.apk" rel="noreferrer">
+      <a class="btn primary" href="https://github.com/hasan-99/LABBAYK/releases/latest/download/LABBAYK.apk">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
         <span><span class="title">تحميل مباشر</span><span class="sub">ملف APK خارج المتجر. جرّبه بدون VPN.</span></span>
       </a>
       <p id="notice" role="status"></p>
-      <a class="backup" href="https://github.com/hasan-99/LABBAYK/releases/latest/download/LABBAYK.apk" rel="noreferrer">ما بلّش التحميل؟ جرّب الرابط الاحتياطي</a>
+      <a class="backup" href="https://labbayk-android.twiggyspice128.chatgpt.site/LABBAYK.apk" rel="noreferrer">ما بلّش التحميل؟ جرّب الرابط الاحتياطي</a>
       <a class="btn store" href="https://play.google.com/store/apps/details?id=com.hasan99.labbayk">
         <svg viewBox="0 0 24 24" fill="none" stroke="#52d5a0" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.5 20 12 5 20.5Z"/></svg>
         <span><span class="title">افتح لَبّيك على <bdi>Google Play</bdi></span><span class="sub">إذا المتجر ما فتح عندك، فعّل الـVPN وجرّب مرة تانية.</span></span>
       </a>
     </nav>
+    <footer id="diagnostic" hidden>
+      <button type="button" class="check">فحص الاتصال بدون تنزيل</button>
+      <p role="status" id="result"></p>
+    </footer>
   </main>
   <script>
-    var note = document.getElementById('notice');
-    var reminder;
-    function requested(event) {
-      clearTimeout(reminder);
-      note.textContent = 'عم نطلب الملف… انتظر إشعار التنزيل من المتصفح.';
-      var backup = event.currentTarget.classList.contains('backup');
-      reminder = setTimeout(function () {
-        note.textContent = backup ? 'إذا ما ظهر الملف بالتنزيلات، جرّب Google Play.' : 'تفقّد التنزيلات بالمتصفح. إذا ما ظهر الملف، جرّب الرابط الاحتياطي.';
-      }, 10000);
-    }
-    document.querySelector('.primary').addEventListener('click', requested);
-    document.querySelector('.backup').addEventListener('click', requested);
-    window.addEventListener('pageshow', function () { clearTimeout(reminder); note.textContent = ''; });
+    (function () {
+      var first = document.querySelector('.primary');
+      var second = document.querySelector('.backup');
+      var note = document.getElementById('notice');
+      var check = document.querySelector('.check');
+      var result = document.getElementById('result');
+      var timer, previous = null;
+      var original = first.href;
+      function requested(event) {
+        var link = event.currentTarget;
+        // Keep the initial link identical to the printed direct QR.
+        // On a manual retry, avoid reusing an expired cached redirect.
+        if (link === first) {
+          first.href = previous === first ? original + '?download=1&t=' + Date.now() : original;
+        }
+        previous = link;
+        clearTimeout(timer);
+        note.textContent = 'انتظر إشعار التنزيل من المتصفح.';
+        timer = setTimeout(function () {
+          note.textContent = 'إذا ما ظهر الملف بالتنزيلات، اضغط «فحص الاتصال» تحت.';
+        }, 8000);
+      }
+      first.addEventListener('click', requested);
+      second.addEventListener('click', requested);
+      window.addEventListener('pageshow', function () {
+        clearTimeout(timer);
+        note.textContent = '';
+      });
+      if (!window.fetch || !window.Promise) return;
+      document.getElementById('diagnostic').hidden = false;
+      function reachable(url) {
+        // HEAD only. Opaque responses indicate connectivity, never a successful file transfer.
+        return new Promise(function (resolve) {
+          var controller = window.AbortController ? new AbortController() : null;
+          var limit = setTimeout(function () {
+            if (controller) controller.abort();
+            resolve(false);
+          }, 12000);
+          var opts = {method:'HEAD', mode:'no-cors', credentials:'omit', cache:'no-store', redirect:'follow', referrerPolicy:'no-referrer'};
+          if (controller) opts.signal = controller.signal;
+          fetch(url, opts).then(function () { clearTimeout(limit); resolve(true); },
+            function () { clearTimeout(limit); resolve(false); });
+        });
+      }
+      check.addEventListener('click', function () {
+        clearTimeout(timer);
+        note.textContent = '';
+        check.disabled = true;
+        result.textContent = 'عم نفحص الاتصال بالرابطين…';
+        Promise.all([reachable(original), reachable(second.href)]).then(function (ok) {
+          check.disabled = false;
+          if (ok[0] && ok[1]) result.textContent = 'الرابطان استجابا. إذا ما بدأ التنزيل، اضغط مطوّلاً على «تحميل مباشر» واختر «تنزيل الرابط».';
+          else if (ok[0]) result.textContent = 'الرابط المباشر استجاب. جرّب الزر الأخضر.';
+          else if (ok[1]) result.textContent = 'الرابط المباشر ما استجاب. جرّب الرابط الاحتياطي.';
+          else result.textContent = 'ما قدرنا نتصل بالرابطين خلال ١٢ ثانية. جرّب شبكة تانية أو افتح Google Play.';
+        });
+      });
+    })();
   </script>
 </body>
 </html>
