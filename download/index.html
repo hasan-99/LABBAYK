@@ -54,14 +54,14 @@
         <span><span class="title">تحميل مباشر</span><span class="sub">ملف APK خارج المتجر. جرّبه بدون VPN.</span></span>
       </a>
       <p id="notice" role="status"></p>
-      <a class="backup" href="https://labbayk-android.twiggyspice128.chatgpt.site/LABBAYK.apk" rel="noreferrer">ما بلّش التحميل؟ جرّب الرابط الاحتياطي</a>
+      <a class="backup" href="https://ikldhwnwhbotujfyfpzy.supabase.co/functions/v1/android-release" rel="noreferrer">ما بلّش التحميل؟ جرّب رابط لَبّيك</a>
       <a class="btn store" href="https://play.google.com/store/apps/details?id=com.hasan99.labbayk">
         <svg viewBox="0 0 24 24" fill="none" stroke="#52d5a0" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.5 20 12 5 20.5Z"/></svg>
         <span><span class="title">افتح لَبّيك على <bdi>Google Play</bdi></span><span class="sub">إذا المتجر ما فتح عندك، فعّل الـVPN وجرّب مرة تانية.</span></span>
       </a>
     </nav>
     <footer id="diagnostic" hidden>
-      <button type="button" class="check">فحص الاتصال بدون تنزيل</button>
+      <button type="button" class="check">فحص ملف التطبيق بدون تنزيل</button>
       <p role="status" id="result"></p>
     </footer>
   </main>
@@ -85,7 +85,7 @@
         clearTimeout(timer);
         note.textContent = 'انتظر إشعار التنزيل من المتصفح.';
         timer = setTimeout(function () {
-          note.textContent = 'إذا ما ظهر الملف بالتنزيلات، اضغط «فحص الاتصال» تحت.';
+          note.textContent = 'إذا ما ظهر الملف بالتنزيلات، جرّب رابط لَبّيك تحت الزر الأخضر.';
         }, 8000);
       }
       first.addEventListener('click', requested);
@@ -94,34 +94,33 @@
         clearTimeout(timer);
         note.textContent = '';
       });
-      if (!window.fetch || !window.Promise) return;
+      if (!window.fetch) return;
       document.getElementById('diagnostic').hidden = false;
-      function reachable(url) {
-        // HEAD only. Opaque responses indicate connectivity, never a successful file transfer.
-        return new Promise(function (resolve) {
-          var controller = window.AbortController ? new AbortController() : null;
-          var limit = setTimeout(function () {
-            if (controller) controller.abort();
-            resolve(false);
-          }, 12000);
-          var opts = {method:'HEAD', mode:'no-cors', credentials:'omit', cache:'no-store', redirect:'follow', referrerPolicy:'no-referrer'};
-          if (controller) opts.signal = controller.signal;
-          fetch(url, opts).then(function () { clearTimeout(limit); resolve(true); },
-            function () { clearTimeout(limit); resolve(false); });
-        });
-      }
       check.addEventListener('click', function () {
         clearTimeout(timer);
         note.textContent = '';
         check.disabled = true;
-        result.textContent = 'عم نفحص الاتصال بالرابطين…';
-        Promise.all([reachable(original), reachable(second.href)]).then(function (ok) {
+        result.textContent = 'عم نتأكد من ملف التطبيق على الخادم…';
+        var expired = false;
+        var limit = setTimeout(function () {
+          expired = true;
           check.disabled = false;
-          if (ok[0] && ok[1]) result.textContent = 'الرابطان استجابا. إذا ما بدأ التنزيل، اضغط مطوّلاً على «تحميل مباشر» واختر «تنزيل الرابط».';
-          else if (ok[0]) result.textContent = 'الرابط المباشر استجاب. جرّب الزر الأخضر.';
-          else if (ok[1]) result.textContent = 'الرابط المباشر ما استجاب. جرّب الرابط الاحتياطي.';
-          else result.textContent = 'ما قدرنا نتصل بالرابطين خلال ١٢ ثانية. جرّب شبكة تانية أو افتح Google Play.';
-        });
+          result.textContent = 'تأخّر ردّ الخادم. جرّب التحميل المباشر أو Google Play.';
+        }, 18000);
+        fetch(second.href + '/status', {credentials:'omit', cache:'no-store', redirect:'error'})
+          .then(function (r) {
+            if (!r.ok || !(r.headers.get('Content-Type') || '').startsWith('application/json')) throw Error();
+            return r.json();
+          }).then(function (data) {
+            if (expired) return;
+            if (data.file !== 'LABBAYK.apk' || typeof data.bytes !== 'number' || data.bytes < 1000000) throw Error();
+            result.textContent = 'خادم لَبّيك وصل للملف. حجمه ' + (data.bytes / 1000000).toFixed(1) + ' ميغابايت. إذا ما بدأ التنزيل عندك، جرّب رابط لَبّيك.';
+          }).catch(function () {
+            if (!expired) result.textContent = 'تعذّر التأكد من الملف. جرّب التحميل المباشر أو Google Play.';
+          }).then(function () {
+            clearTimeout(limit);
+            if (!expired) check.disabled = false;
+          });
       });
     })();
   </script>
