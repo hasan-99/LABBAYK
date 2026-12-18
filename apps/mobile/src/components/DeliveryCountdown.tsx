@@ -53,7 +53,7 @@ const PHASE_COLOR = { ok: '#B7FF30', warn: '#FFB547', late: '#FF8A7A' } as const
 const CARD_HEIGHT = 132;
 
 // Loops run on the native thread. When the person asked for reduced motion they stay still.
-export function useReduceMotion() {
+function useReduceMotion() {
   const [reduce, setReduce] = useState(false);
   useEffect(() => {
     let active = true;
@@ -64,7 +64,7 @@ export function useReduceMotion() {
   return reduce;
 }
 
-export function useLoop(duration: number, enabled: boolean, yoyo = false) {
+function useLoop(duration: number, enabled: boolean, yoyo = false) {
   const [value] = useState(() => new Animated.Value(0));
   useEffect(() => {
     value.setValue(0);
