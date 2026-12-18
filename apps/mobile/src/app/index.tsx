@@ -191,6 +191,9 @@ function stylesForTheme(definitions: Record<string, Record<string, unknown>>, th
   return StyleSheet.create(mapped as never) as Record<string, any>;
 }
 const numberFormatter = new Intl.NumberFormat('en-US');
+// Match settle_order_cash, including the exact third at the two-thirds company setting.
+const commissionBeforeDiscount = (fee: number, rate: number) =>
+  rate === 6667 ? fee - Math.round(fee / 3) : Math.floor(fee * rate / 10000 + 0.5);
 const normalizeDigits = (value: string) => value.replace(/[٠-٩۰-۹]/g, (digit) => {
   const code = digit.charCodeAt(0);
   return String(code >= 0x06F0 ? code - 0x06F0 : code - 0x0660);
@@ -3189,7 +3192,7 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
       const gone = new Set((reversed.data ?? []).map((row) => row.settlement_id));
       const list = data.filter((row) => !gone.has(row.id)).map((row) => {
         const fee = row.delivery_fee_minor; const discount = Math.min(fee, row.loyalty_discount_minor);
-        const full = Math.floor(fee * row.commission_rate_basis_points / 10000 + 0.5);
+        const full = commissionBeforeDiscount(fee, row.commission_rate_basis_points);
         return { orderId: row.order_id, fee, short: discount - full, at: row.created_at };
       }).filter((row) => row.short > 0);
       if (alive) setShortOrdersOf({ driverId, list });
@@ -3309,7 +3312,7 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
                 {detail?.loyaltyDiscount ? line(isFreeDelivery(detail.fee, detail.loyaltyDiscount) ? 'هدية الترحيب: توصيل ببلاش' : 'خصم نقاط لَبّيك', '− ' + numberFormatter.format(detail.loyaltyDiscount) + ' ل.س') : null}
                 {detail?.fee != null && detail.loyaltyDiscount ? line('أجرة التوصيل بعد الخصم', numberFormatter.format(detail.fee - detail.loyaltyDiscount) + ' ل.س') : null}
                 {detail?.rate != null ? line('نسبة العمولة', numberFormatter.format(detail.rate / 100) + '%') : null}
-                {(() => { const full = detail?.fee != null && detail.rate != null ? Math.floor(detail.fee * detail.rate / 10000 + 0.5) : null; return full !== null && detail?.loyaltyDiscount && full > Math.abs(row.amount_minor) ? <>{line('العمولة قبل الخصم', numberFormatter.format(full) + ' ل.س')}{line('الخصم انخصم من العمولة', '− ' + numberFormatter.format(full - Math.abs(row.amount_minor)) + ' ل.س')}</> : null; })()}
+                {(() => { const full = detail?.fee != null && detail.rate != null ? commissionBeforeDiscount(detail.fee, detail.rate) : null; return full !== null && detail?.loyaltyDiscount && full > Math.abs(row.amount_minor) ? <>{line('العمولة قبل الخصم', numberFormatter.format(full) + ' ل.س')}{line('الخصم انخصم من العمولة', '− ' + numberFormatter.format(full - Math.abs(row.amount_minor)) + ' ل.س')}</> : null; })()}
                 {line('العمولة', numberFormatter.format(Math.abs(row.amount_minor)) + ' ل.س', adminTone.bad.fg)}
                 {detail?.collected != null ? line('المبلغ اللي استلمه من الزبون', numberFormatter.format(detail.collected) + ' ل.س') : null}
                 {detail?.collected != null && detail.purchase != null && detail.fee != null && detail.collected > detail.purchase + detail.fee - (detail.loyaltyDiscount ?? 0) ? line('إكرامية', numberFormatter.format(detail.collected - detail.purchase - detail.fee + (detail.loyaltyDiscount ?? 0)) + ' ل.س') : null}
