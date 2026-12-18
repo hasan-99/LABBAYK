@@ -22,6 +22,7 @@ import { loginPhoneLabel, ltrText } from '@/lib/phone-login';
 import { asciiDigits } from '@/lib/driver-application';
 import { AdminAccountCard } from '@/components/AdminAccountCard';
 import { OrderConfirmDialog } from '@/components/OrderConfirmDialog';
+import { AddressSheet, MAX_ADDRESSES } from '@/components/AddressSheet';
 import { DeliveryClosedBanner } from '@/components/DeliveryClosedBanner';
 import { AdminAnnouncement } from '@/components/AdminAnnouncement';
 import { DeliveryHoursCard, useDeliveryHoursSummary } from '@/components/DeliveryHoursCard';
@@ -237,6 +238,8 @@ type DriverActiveOrder = Pick<Database['public']['Tables']['orders']['Row'], 'id
 const newRequestKey = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => { const value = Math.random() * 16 | 0; return (char === 'x' ? value : (value & 3 | 8)).toString(16); });
 type OrderImage = CustomerOrderImageDraft & { uri: string };
 type SavedAddress = Pick<Address, 'id'|'label'|'street'|'city'|'neighborhood'|'contact_phone'|'building'|'landmark'>;
+const savedAddressOf = (row: SavedAddress): SavedAddress => ({ id: row.id, label: row.label, street: row.street, city: row.city, neighborhood: row.neighborhood, contact_phone: row.contact_phone, building: row.building, landmark: row.landmark });
+type AddressBookCache = { multi: boolean; list: SavedAddress[] };
 type ProfileAvatarDraft = { uri: string; mimeType: string; extension: string };
 const orderStatus: Record<string, string> = { requested:'بانتظار تحديد أجرة التوصيل', quoted:'بانتظار سائق متاح', searching:'عم نفتش على سائق', accepted:'قبل السائق الطلب', assigned:'تم تعيين سائق', shopping:'عم نجهز طلبك', awaiting_approval:'عم نجهز طلبك', purchased:'تم الشراء', delivering:'بالطريق لعندك', delivered:'تم التوصيل', settled:'تمت التسوية', disputed:'قيد مراجعة الدعم', cancelled:'ملغي' };
 
@@ -424,7 +427,11 @@ const CustomerFooter = memo(function CustomerFooter({ tab, previousTab, notifica
 
 const DELIVERY_CITIES: { name: string; off?: boolean }[] = [{ name: 'كناكر' }, { name: 'سعسع' }, { name: 'الكسوة', off: true }, { name: 'الهبارية' }, { name: 'الدناجة' }, { name: 'مزرعة النافور' }];
 
-function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress = null, returnOnSave = false }: { userId: string; onBack: () => void; backLabel: string; onAddressSaved: (address: Address) => void; initialAddress?: SavedAddress | null; returnOnSave?: boolean }) {
+/**
+ * The address form. With `multi` (databases that keep several addresses per customer) it edits the address
+ * passed in, or adds a new one with `addNew`; otherwise it edits the customer's single address as before.
+ */
+function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress = null, returnOnSave = false, multi = false, addNew = false, seedPhone = '', canDelete = false, onAddressDeleted }: { userId: string; onBack: () => void; backLabel: string; onAddressSaved: (address: Address, replacedId: string | null) => void; initialAddress?: SavedAddress | null; returnOnSave?: boolean; multi?: boolean; addNew?: boolean; seedPhone?: string; canDelete?: boolean; onAddressDeleted?: (deletedId: string, nextId: string | null) => void }) {
   const { colors: c, styles: s } = useMobileTheme();
   const online = useInternetAvailable();
   const [addresses, setAddresses] = useState<Address[]>([]);
@@ -433,7 +440,7 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress
   const [manualNeighborhood, setManualNeighborhood] = useState(initialAddress?.neighborhood ?? '');
   const [label, setLabel] = useState(initialAddress?.label ?? '');
   const [landmark, setLandmark] = useState(initialAddress?.landmark ?? '');
-  const [contactPhone, setContactPhone] = useState(initialAddress?.contact_phone ?? '');
+  const [contactPhone, setContactPhone] = useState(initialAddress?.contact_phone ?? seedPhone);
   const [editingAddress, setEditingAddress] = useState<Address | null>(null);
   const editingAddressRef = useRef<Address | null>(null);
   const [busy, setBusy] = useState(false);
@@ -442,19 +449,19 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress
   // saving waits for the full row from the server so no field is overwritten with a blank.
   const [provisional, setProvisional] = useState(!!initialAddress);
   const provisionalRef = useRef(!!initialAddress);
-  const addressLoading = online && addressLoadingState && !provisional;
+  const addressLoading = online && addressLoadingState && !provisional && !addNew;
   const [, setMessage] = useToastMessage();
   const fieldsDirty = useRef(false);
   // Signed in with a mobile number: a new address starts with that number (it can still be changed).
   useEffect(() => {
-    if (initialAddress || !supabase) return;
+    if (initialAddress || seedPhone || !supabase) return;
     let live = true;
     void supabase.auth.getSession().then(({ data }) => {
       const phone = loginPhoneLabel(data.session?.user.phone);
       if (live && phone && !fieldsDirty.current && !editingAddressRef.current) setContactPhone((current) => current || phone);
     }).catch(() => {});
     return () => { live = false; };
-  }, [initialAddress]);
+  }, [initialAddress, seedPhone]);
 
   const fillAddress = useCallback((address: Address) => {
     editingAddressRef.current = address;
@@ -466,7 +473,9 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress
 
   const refresh = useCallback(async () => {
     if (!supabase || !online) return;
-    const { data: addressRows, error: addressError } = await supabase.from('addresses').select('id,user_id,zone_id,label,governorate,city,neighborhood,street,building,floor,landmark,notes,contact_phone,is_default,latitude,longitude,created_at,updated_at').eq('user_id', userId).order('is_default', { ascending: false }).order('updated_at', { ascending: false }).limit(20);
+    let query = supabase.from('addresses').select('id,user_id,zone_id,label,governorate,city,neighborhood,street,building,floor,landmark,notes,contact_phone,is_default,latitude,longitude,created_at,updated_at').eq('user_id', userId);
+    if (multi) query = query.is('archived_at', null);
+    const { data: addressRows, error: addressError } = await query.order('is_default', { ascending: false }).order('updated_at', { ascending: false }).limit(20);
     setAddressLoadingState(false);
     if (addressError) { setMessage(provisionalRef.current ? 'ما قدرنا نحدّث عنوانك من السيرفر. الحفظ بيرجع يشتغل لما يتحسن الاتصال.' : 'ما قدرنا نحمّل عنوانك. أعد فتح الصفحة وجرب مرة ثانية.'); return; }
     const rows: Address[] = addressRows ?? [];
@@ -481,8 +490,8 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress
       }
       return;
     }
-    if (!editingAddressRef.current && rows.length) fillAddress(rows[0]);
-  }, [online, userId, fillAddress, setMessage, initialAddress?.id]);
+    if (!editingAddressRef.current && rows.length && !addNew) fillAddress(rows[0]);
+  }, [online, userId, fillAddress, setMessage, initialAddress?.id, multi, addNew]);
   // Refresh synchronizes this form with Supabase; updates follow the completed request.
   useEffect(() => { void refresh(); }, [refresh]);
 
@@ -512,6 +521,7 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress
     if (rpcError && !rpcMissing) {
       setBusy(false);
       setMessage(rpcError.message.includes('Damascus and Rif Dimashq') ? 'التوصيل متاح حالياً بدمشق وريف دمشق فقط.'
+        : rpcError.message.includes('Too many addresses') ? `وصلت للحد: ${MAX_ADDRESSES} عناوين. احذف عنوان لتضيف غيرو.`
         : isNetworkError(rpcError) ? 'الاتصال ضعيف وما وصلنا رد. افتح الصفحة من جديد وتأكد إذا انحفظ العنوان قبل ما تعيد.'
         : 'ما انحفظ العنوان. تأكد من المعلومات وجرب مرة ثانية.');
       return;
@@ -545,9 +555,27 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress
     const addedAddress = !editingAddress;
     fillAddress(savedAddress);
     setAddresses((current) => [savedAddress!, ...current.filter((address) => address.id !== editingAddress?.id && address.id !== savedAddress!.id)]);
-    onAddressSaved(savedAddress);
+    onAddressSaved(savedAddress, editingAddress?.id ?? null);
     setMessage(addedAddress ? 'انحفظ عنوان التوصيل.' : 'انحفظ تعديل عنوان التوصيل.');
     if (addedAddress || returnOnSave) onBack();
+  };
+  const remove = async () => {
+    const target = editingAddress;
+    if (!supabase || !target || busy) return;
+    if (!online) { setMessage('حذف العنوان يحتاج اتصالاً بالإنترنت.'); return; }
+    if (!await confirmDialog('حذف العنوان', `بدك تحذف «${target.label}»؟ طلباتك السابقة ما بتتأثر.`, 'حذف', { danger: true })) return;
+    setBusy(true);
+    const { data: nextId, error } = await supabase.rpc('delete_customer_address', { p_address_id: target.id });
+    setBusy(false);
+    if (error) {
+      setMessage(error.message.includes('Last address') ? 'هاد آخر عنوان عندك، ما بينحذف.'
+        : isNetworkError(error) ? 'الاتصال ضعيف وما وصلنا رد. افتح الصفحة من جديد وتأكد إذا انحذف العنوان.'
+        : 'ما انحذف العنوان. جرّب مرة ثانية.');
+      return;
+    }
+    onAddressDeleted?.(target.id, typeof nextId === 'string' ? nextId : null);
+    setMessage(`انحذف «${target.label}».`);
+    onBack();
   };
 
   if (addressLoading) return <View style={s.addressPage} accessibilityRole="progressbar" accessibilityLabel="تحميل العنوان">
@@ -558,8 +586,8 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress
   </View>;
 
   return <View style={s.addressPage}>
-    <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:8}}><Text style={[s.pageTitle,{flex:1}]}>{editingAddress || provisional ? 'تعديل العنوان' : 'إضافة عنوان التوصيل'}</Text><Pressable onPress={onBack} style={[s.backNavigation,{alignSelf:'auto',marginBottom:0,marginLeft:12}]} accessibilityRole="button" accessibilityLabel={backLabel}><Text style={s.backNavigationText}>رجوع</Text></Pressable></View>
-    <Text style={s.pageDescription}>عنوان واحد لكل طلباتك. رقم التواصل إلزامي حتى يقدر السائق يتصل فيك.</Text>
+    <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:8}}><Text style={[s.pageTitle,{flex:1}]}>{editingAddress || provisional ? 'تعديل العنوان' : multi ? 'إضافة عنوان' : 'إضافة عنوان التوصيل'}</Text><Pressable onPress={onBack} style={[s.backNavigation,{alignSelf:'auto',marginBottom:0,marginLeft:12}]} accessibilityRole="button" accessibilityLabel={backLabel}><Text style={s.backNavigationText}>رجوع</Text></Pressable></View>
+    <Text style={s.pageDescription}>{multi ? 'رقم التواصل إلزامي حتى يقدر السائق يتصل فيك.' : 'عنوان واحد لكل طلباتك. رقم التواصل إلزامي حتى يقدر السائق يتصل فيك.'}</Text>
     <View style={s.profileCard}>
       <Text style={s.label}>المحافظة</Text><View style={s.zoneList}><View style={[s.zoneOption,s.zoneSelected]}><Text style={[s.zoneName,s.zoneNameSelected]}>ريف دمشق</Text></View></View>
       <Text style={s.label}>المدينة أو البلدة</Text>
@@ -579,6 +607,7 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress
       <Text style={s.label}>مكان معروف قريب <Text style={s.optional}>اختياري</Text></Text><TextInput value={landmark} onChangeText={typed(setLandmark)} maxLength={160} placeholder="مقابل الجامع، جنب الصيدلية..." placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="مكان معروف قريب"/>
       <Text style={s.label}>رقم اتصال أو واتساب <Text style={{ color: c.danger, fontSize: 12 }}>إلزامي</Text></Text><TextInput value={contactPhone} onChangeText={(value) => typed(setContactPhone)(asciiDigits(value))} maxLength={24} keyboardType="phone-pad" placeholder="09xx xxx xxx" placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'ltr'}]} accessibilityLabel="رقم اتصال أو واتساب"/>
       <Pressable disabled={busy || addressLoading} onPress={() => void save()} style={[s.saveAddress,(busy || addressLoading)&&s.disabled]} accessibilityRole="button"><Text style={s.saveAddressText}>{addressLoading?'عم نحمّل عنوانك…':busy?'عم نحفظ…':editingAddress || provisional?'حفظ التعديلات':'حفظ العنوان'}</Text></Pressable>
+      {multi && canDelete && editingAddress && !provisional ? <Pressable disabled={busy} onPress={() => void remove()} accessibilityRole="button" style={[{ minHeight: 48, marginTop: 10, borderRadius: 13, borderWidth: 1, borderColor: c.danger, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }, busy && s.disabled]}><SymbolView name={{ ios: 'trash', android: 'delete', web: 'delete' }} tintColor={c.danger} size={18} /><Text style={{ color: c.danger, fontWeight: '800', fontSize: 14 }}>حذف هالعنوان</Text></Pressable> : null}
     </View>
   </View>;
 }
@@ -2169,7 +2198,6 @@ type ReceiptData = { storeName?: string; id: string; createdAt: string | null; d
 // A paper-style receipt for a finished order. Commission is read here (admins from the settlement, drivers from their own wallet).
 function CustomerHomeSkeleton() {
   return <View style={{ gap: 14, marginTop: 4 }} accessibilityLabel="عم نحمّل الصفحة">
-    <SkeletonBlock width="100%" height={58} style={{ borderRadius: 18, alignSelf: 'stretch' }} />
     <SkeletonBlock width="100%" height={200} style={{ borderRadius: 24, alignSelf: 'stretch' }} />
     <SkeletonBlock width="100%" height={380} style={{ borderRadius: 20, alignSelf: 'stretch' }} />
   </View>;
@@ -4487,6 +4515,12 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [addressId, setAddressId] = useState('');
   const addressIdRef = useRef('');
   const [selectedAddress, setSelectedAddress] = useState<SavedAddress | null>(null);
+  // Several addresses per customer need the database change that marks old copies; without it the app keeps one address as before.
+  const [addressList, setAddressList] = useState<SavedAddress[]>([]);
+  const [multiAddresses, setMultiAddresses] = useState(false);
+  const archiveColumn = useRef<boolean | null>(null);
+  const [addressSheet, setAddressSheet] = useState<'pick' | 'confirm' | null>(null);
+  const [addressFormTarget, setAddressFormTarget] = useState<SavedAddress | 'new' | null>(null);
   const [addressKnown, setAddressKnown] = useState(false);
   const [profileName, setProfileName] = useState('');
   const [profileNameDraft, setProfileNameDraft] = useState('');
@@ -4618,6 +4652,25 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     setTab(previous);
     if (confirmReturn) { setConfirmReturn(false); if (previous === 'home' && request.trim()) setConfirm('ask'); }
   };
+  const openAddressForm = (target: SavedAddress | 'new' | null) => { setAddressFormTarget(target); navigate('addresses'); };
+  // iOS cannot show one window while another is still closing.
+  const afterWindow = (run: () => void) => { if (Platform.OS === 'ios') setTimeout(run, 320); else run(); };
+  const saveAddressBook = (list: SavedAddress[]) => { setAddressList(list); writePersisted<AddressBookCache>(cacheKey(userId, 'customer-addresses'), { multi: multiAddresses, list }); };
+  const applyAddress = (saved: SavedAddress) => {
+    // A different address is a different order: it must not reuse the key of one already on its way.
+    if (addressIdRef.current && addressIdRef.current !== saved.id && !pendingOrderId && !awaitingConfirm) requestKey.current = newRequestKey();
+    addressIdRef.current = saved.id; setAddressId(saved.id); setAddressSummary(`${saved.label} · ${saved.neighborhood}`); setSelectedAddress(saved);
+    writePersisted(cacheKey(userId, 'customer-address'), saved);
+  };
+  const openAddressPicker = () => {
+    if (sending) return;
+    if (multiAddresses && addressList.length) setAddressSheet('pick'); else openAddressForm(null);
+  };
+  const closeAddressSheet = () => {
+    const back = addressSheet === 'confirm';
+    setAddressSheet(null);
+    return back;
+  };
   useEffect(() => {
     onRegisterBackAction(() => {
       if (tab === 'stores' && openStoreId) {
@@ -4645,7 +4698,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   useEffect(() => {
     let active = true;
     draftDirty.current = false;
-    void Promise.all([loadCustomerOrderDraft(userId), readPersisted<SavedAddress | null>(cacheKey(userId, 'customer-address'), 60 * 24 * 60 * 60 * 1000)]).then(([draft, savedAddress]) => {
+    void Promise.all([loadCustomerOrderDraft(userId), readPersisted<SavedAddress | null>(cacheKey(userId, 'customer-address'), 60 * 24 * 60 * 60 * 1000), readPersisted<AddressBookCache | null>(cacheKey(userId, 'customer-addresses'), 60 * 24 * 60 * 60 * 1000)]).then(([draft, savedAddress, savedBook]) => {
       if (!active) return;
       if (draft && !draftDirty.current) {
         setRequest(draft.request);
@@ -4663,6 +4716,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         addressIdRef.current = known.id; setAddressId(known.id); setSelectedAddress(known);
         setAddressSummary(`${known.label} · ${known.neighborhood}`); setAddressKnown(true);
       }
+      const book = savedBook?.value;
+      if (book && Array.isArray(book.list)) { setAddressList(book.list); setMultiAddresses(!!book.multi); }
       setDraftLoadedFor(userId);
     });
     return () => { active = false; };
@@ -4688,8 +4743,15 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (!draftReady || tab !== 'home' || !supabase || !online) return;
     if (!addressesDirty.current && Date.now() - addressesFetchedAt.current < 60 * 1000) return;
     let active = true;
-    void supabase.from('addresses').select('id,label,city,neighborhood,is_default,street,contact_phone,building,landmark').eq('user_id', userId).order('is_default', { ascending: false }).order('updated_at', { ascending: false }).limit(20)
-      .then(({ data, error }) => {
+    const client = supabase;
+    const read = (live: boolean) => {
+      const query = client.from('addresses').select('id,label,city,neighborhood,is_default,street,contact_phone,building,landmark').eq('user_id', userId);
+      return (live ? query.is('archived_at', null) : query).order('is_default', { ascending: false }).order('updated_at', { ascending: false }).limit(20);
+    };
+    void (async () => {
+        let live = archiveColumn.current !== false;
+        let { data, error } = await read(live);
+        if (error && live && isSchemaError(error)) { archiveColumn.current = false; live = false; ({ data, error } = await read(false)); }
         if (!active) return;
         setAddressesDone(true);
         setAddressLoadFailed(!!error);
@@ -4703,12 +4765,16 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         const nextAddressId = address?.id ?? '';
         if (currentAddressId && currentAddressId !== nextAddressId) requestKey.current = newRequestKey();
         if (currentAddressId !== nextAddressId) { addressIdRef.current = nextAddressId; setAddressId(nextAddressId); }
-        const nextSelected = address ? { id: address.id, label: address.label, street: address.street, city: address.city, neighborhood: address.neighborhood, contact_phone: address.contact_phone, building: address.building, landmark: address.landmark } : null;
+        const nextSelected = address ? savedAddressOf(address) : null;
         setSelectedAddress(nextSelected);
         writePersisted(cacheKey(userId, 'customer-address'), nextSelected);
         const nextSummary = address ? `${address.label} · ${address.neighborhood}` : 'ما تحدد لسه';
         setAddressSummary((current) => current === nextSummary ? current : nextSummary);
-      });
+        archiveColumn.current = live;
+        const list = live ? rows.map(savedAddressOf) : nextSelected ? [nextSelected] : [];
+        setAddressList(list); setMultiAddresses(live);
+        writePersisted<AddressBookCache>(cacheKey(userId, 'customer-addresses'), { multi: live, list });
+      })();
     return () => { active = false; };
   }, [draftReady, online, tab, userId, setRequestMessage, addressRetryTick]);
   useEffect(() => {
@@ -5184,13 +5250,45 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   if (homeReady) setHomeSettled(true);
   return <SafeAreaView style={s.safe}>
     <WelcomeOfferModal offer={welcomeOffer} visible={welcomeOpen} onClose={() => setWelcomeOpen(false)} onStart={() => { setWelcomeOpen(false); navigate('home'); }} />
-    <OrderConfirmDialog palette={c} light={theme === 'light'} celebrate={living} phase={confirm} address={addressSummary} request={request} storeName={storeOrder?.store ?? null} photos={orderImages.length} busy={sending} busyLabel={uploadStep ? `عم نرفع الصورة ${uploadStep.index} من ${uploadStep.total}` : 'جاري إرسال طلبك'} onConfirm={() => void confirmAndSend()} onBack={() => setConfirm(null)} onChangeAddress={() => { setConfirm(null); setConfirmReturn(true); navigate('addresses'); }} onFollow={() => { setConfirm(null); navigate('orders'); }} onDone={() => setConfirm(null)} />
+    <OrderConfirmDialog palette={c} light={theme === 'light'} celebrate={living} phase={confirm} address={addressSummary} request={request} storeName={storeOrder?.store ?? null} photos={orderImages.length} busy={sending} busyLabel={uploadStep ? `عم نرفع الصورة ${uploadStep.index} من ${uploadStep.total}` : 'جاري إرسال طلبك'} onConfirm={() => void confirmAndSend()} onBack={() => setConfirm(null)} onChangeAddress={() => { setConfirm(null); if (multiAddresses && addressList.length) afterWindow(() => setAddressSheet('confirm')); else { setConfirmReturn(true); openAddressForm(null); } }} onFollow={() => { setConfirm(null); navigate('orders'); }} onDone={() => setConfirm(null)} />
+    <AddressSheet visible={!!addressSheet} palette={c} light={theme === 'light'} addresses={addressList} selectedId={addressId}
+      onPick={(id) => {
+        const picked = addressList.find((row) => row.id === id);
+        const back = closeAddressSheet();
+        if (picked && picked.id !== addressIdRef.current) {
+          if (pendingOrderId || awaitingConfirm || sending) setRequestMessage('في طلب عم ينبعت هلق. استنى ليخلص وبعدين غيّر العنوان.');
+          else applyAddress(picked);
+        }
+        if (back && request.trim()) afterWindow(() => setConfirm('ask'));
+      }}
+      onEdit={(id) => { const target = addressList.find((row) => row.id === id); const back = closeAddressSheet(); if (!target) return; if (back) setConfirmReturn(true); openAddressForm(target); }}
+      onAdd={() => { const back = closeAddressSheet(); if (back) setConfirmReturn(true); openAddressForm('new'); }}
+      onClose={() => { const back = closeAddressSheet(); if (back && request.trim()) afterWindow(() => setConfirm('ask')); }} />
     <View accessibilityRole="main" style={{flex:1}}>
-      <View style={s.header}><View style={s.brand}><View style={s.brandMark}><Image source={require('../../assets/images/labbayk-delivery-logo.png')} style={s.brandLogo} contentFit="contain" accessibilityLabel="شعار لَبّيك"/></View><View><Text style={s.brandName}>لَبّيك</Text><Text style={s.brandTag}>اطلب، والباقي علينا.</Text></View></View><View style={s.headerActions}><Pressable onPress={() => navigate('notifications')} accessibilityRole="button" accessibilityLabel={notificationCount > 0 ? `التنبيهات، ${notificationCount} غير مقروء` : 'التنبيهات'} style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center', marginLeft: 6 }}><Wiggle on={living} count={notificationCount}><SymbolView name={{ ios: notificationCount > 0 ? 'bell.badge.fill' : 'bell.fill', android: notificationCount > 0 ? 'notifications_active' : 'notifications', web: notificationCount > 0 ? 'notifications_active' : 'notifications' }} tintColor={notificationCount > 0 ? c.primary : c.text} size={21} /></Wiggle>{notificationCount > 0 ? <View style={[s.navigationNotificationBadge, { top: -4, right: undefined, left: -4, backgroundColor: '#FF4D4D', borderColor: c.background }]}><Text style={[s.navigationNotificationBadgeText, { color: '#FFFFFF' }]}>{notificationCount > 99 ? '99+' : notificationCount}</Text></View> : null}</Pressable></View></View>
+      <View style={s.header}>{(tab === 'home' || tab === 'stores') && (selectedAddress || addressesDone) ? <>
+        <View style={[s.brandMark, { width: 44, height: 44 }]}><Image source={require('../../assets/images/labbayk-delivery-logo.png')} style={s.brandLogo} contentFit="contain" accessibilityLabel="شعار لَبّيك"/></View>
+        <Pressable onPress={openAddressPicker} accessibilityRole="button" accessibilityLabel={selectedAddress ? `التوصيل إلى ${addressSummary}` : 'أضف عنوان التوصيل'} accessibilityHint={selectedAddress ? 'يفتح عناوينك لتغيير عنوان التوصيل' : undefined} style={{ flex: 1, minWidth: 0, minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 }}>
+          <Text style={{ color: c.muted, fontSize: 11, fontWeight: '700' }}>التوصيل إلى</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, maxWidth: '100%' }}>
+            <Text numberOfLines={1} style={{ color: c.text, fontSize: 15.5, fontWeight: '900', flexShrink: 1 }}>{selectedAddress ? addressSummary : 'أضف عنوان التوصيل'}</Text>
+            <SymbolView name={{ ios: 'chevron.down', android: 'keyboard_arrow_down', web: 'keyboard_arrow_down' }} tintColor={c.muted} size={19} />
+          </View>
+        </Pressable>
+      </> : <View style={s.brand}><View style={s.brandMark}><Image source={require('../../assets/images/labbayk-delivery-logo.png')} style={s.brandLogo} contentFit="contain" accessibilityLabel="شعار لَبّيك"/></View><View><Text style={s.brandName}>لَبّيك</Text><Text style={s.brandTag}>اطلب، والباقي علينا.</Text></View></View>}<View style={s.headerActions}><Pressable onPress={() => navigate('notifications')} accessibilityRole="button" accessibilityLabel={notificationCount > 0 ? `التنبيهات، ${notificationCount} غير مقروء` : 'التنبيهات'} style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center', marginLeft: 6 }}><Wiggle on={living} count={notificationCount}><SymbolView name={{ ios: notificationCount > 0 ? 'bell.badge.fill' : 'bell.fill', android: notificationCount > 0 ? 'notifications_active' : 'notifications', web: notificationCount > 0 ? 'notifications_active' : 'notifications' }} tintColor={notificationCount > 0 ? c.primary : c.text} size={21} /></Wiggle>{notificationCount > 0 ? <View style={[s.navigationNotificationBadge, { top: -4, right: undefined, left: -4, backgroundColor: '#FF4D4D', borderColor: c.background }]}><Text style={[s.navigationNotificationBadgeText, { color: '#FFFFFF' }]}>{notificationCount > 99 ? '99+' : notificationCount}</Text></View> : null}</Pressable></View></View>
       <StickySlotProvider slot={storeBarSlot}><View style={{flex:1}}>
       <KeyboardScroll ref={bodyScrollRef} style={s.bodyScroll} contentContainerStyle={s.content} scrollEventThrottle={tab === 'stores' ? 32 : undefined} refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={() => void pullRefresh()} tintColor={c.primary} colors={[c.primary]} progressBackgroundColor={c.surface} />}>
       <StaggeredSections instant transitionKey={`${tab}-${tab === 'orders' && ordersLoading ? 'loading' : 'ready'}`}>
-      {tab === 'stores' ? <EntranceSection transitionKey={tab}><StoresFlow stores={storesData.stores} loading={storesData.loading} failed={storesData.failed} online={online} theme={theme} openStoreId={openStoreId} onOpenStore={setOpenStoreId} lines={linesForOpenStore} onAddLine={addStoreLine} onAddCustomLine={addCustomStoreLine} onRefresh={() => void storesData.refresh(true)} onLoadItems={storesData.loadItems} onAnywhere={() => navigate('home')} scrollRef={bodyScrollRef} /></EntranceSection> : tab === 'addresses' ? <EntranceSection transitionKey={tab}><AddressBook userId={userId} onBack={goBack} returnOnSave={confirmReturn} backLabel={`العودة إلى ${tabHistory[tabHistory.length - 1] === 'profile' ? 'حسابي' : 'الرئيسية'}`} initialAddress={selectedAddress} onAddressSaved={(address) => { const saved: SavedAddress = { id: address.id, label: address.label, street: address.street, city: address.city, neighborhood: address.neighborhood, contact_phone: address.contact_phone, building: address.building, landmark: address.landmark }; addressIdRef.current = address.id; setAddressId(address.id); setAddressSummary(`${address.label} · ${address.neighborhood}`); setSelectedAddress(saved); writePersisted(cacheKey(userId, 'customer-address'), saved); }} /></EntranceSection> : tab === 'home' && !homeSettled ? <CustomerHomeSkeleton /> : tab === 'home' ? <>
+      {tab === 'stores' ? <EntranceSection transitionKey={tab}><StoresFlow stores={storesData.stores} loading={storesData.loading} failed={storesData.failed} online={online} theme={theme} openStoreId={openStoreId} onOpenStore={setOpenStoreId} lines={linesForOpenStore} onAddLine={addStoreLine} onAddCustomLine={addCustomStoreLine} onRefresh={() => void storesData.refresh(true)} onLoadItems={storesData.loadItems} onAnywhere={() => navigate('home')} scrollRef={bodyScrollRef} /></EntranceSection> : tab === 'addresses' ? <EntranceSection transitionKey={tab}><AddressBook key={addressFormTarget === 'new' ? 'new' : addressFormTarget?.id ?? 'current'} userId={userId} onBack={goBack} returnOnSave={confirmReturn || multiAddresses} multi={multiAddresses} addNew={addressFormTarget === 'new'} seedPhone={addressFormTarget === 'new' ? selectedAddress?.contact_phone ?? '' : ''} canDelete={addressList.length > 1} backLabel={`العودة إلى ${tabHistory[tabHistory.length - 1] === 'profile' ? 'حسابي' : 'الرئيسية'}`} initialAddress={addressFormTarget === 'new' ? null : addressFormTarget ?? selectedAddress} onAddressSaved={(address, replacedId) => {
+        const saved = savedAddressOf(address);
+        const kept = addressList.filter((row) => row.id !== saved.id);
+        saveAddressBook(replacedId && kept.some((row) => row.id === replacedId) ? kept.map((row) => row.id === replacedId ? saved : row) : [...kept, saved]);
+        // A new address becomes the one in use; an edited one only if it already was.
+        if (!multiAddresses || !replacedId || !addressIdRef.current || replacedId === addressIdRef.current) applyAddress(saved);
+      }} onAddressDeleted={(deletedId, nextId) => {
+        const list = addressList.filter((row) => row.id !== deletedId);
+        saveAddressBook(list);
+        if (addressIdRef.current === deletedId) { const next = list.find((row) => row.id === nextId) ?? list[0]; if (next) applyAddress(next); }
+      }} /></EntranceSection> : tab === 'home' && !homeSettled ? <CustomerHomeSkeleton /> : tab === 'home' ? <>
       {tab === 'home' && showArrival && arrivalOrder && <DeliveryArrivalCard deliveredAt={arrivalOrder.delivered_at} online={online} onPress={() => { setSeenArrivals((ids) => [...ids, arrivalOrder.id]); setNotificationOrderId(arrivalOrder.id); navigate('orders'); }} />}
       {tab === 'home' && countdownOrder && <DeliveryCountdownCard acceptedAt={countdownOrder.accepted_at} status={countdownOrder.status} online={online} onPress={() => { setOrderFilter('live'); navigate('orders'); }} />}
       {tab === 'home' && !countdownOrder && activeCustomerOrders.length > 0 && <Pressable onPress={() => { setOrderFilter('live'); navigate('orders'); }} accessibilityRole="button" accessibilityLabel={activeCustomerOrders.length === 1 ? `${bannerLabels[activeCustomerOrders[0].status] ?? 'طلبك جارٍ'}. تتبّع الطلب` : `لديك ${activeCustomerOrders.length} طلبات جارية. عرض`} style={{ backgroundColor: c.surface, borderColor: '#3F6A2E', borderWidth: 1, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 10, gap: 8, marginBottom: 10 }}>
@@ -5204,7 +5302,6 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       </Pressable>}
       <WelcomeOfferStrip offer={welcomeOffer} light={theme === 'light'} onPress={() => setWelcomeOpen(true)} />
       {closed && <DeliveryClosedBanner light={theme === 'light'} title={closed.title} detail={closed.detail} />}
-      {selectedAddress && <Pressable style={s.address} onPress={() => navigate('addresses')} accessibilityRole="button" accessibilityLabel={`تغيير عنوان التوصيل: ${addressSummary}`} accessibilityHint="يفتح تفاصيل العنوان لتعديله"><View style={s.pin}><SymbolView name={{ios:'house.fill',android:'home',web:'home'}} tintColor={theme === 'light' ? '#385616' : c.primary} size={17}/></View><View style={s.addressCopy}><Text style={s.addressEyebrow}>عنوان التوصيل الحالي</Text><Text style={s.addressName} numberOfLines={1}>{addressSummary}</Text></View><View style={s.addressChangeButton}><SymbolView name={{ios:'pencil',android:'edit',web:'edit'}} tintColor="#0B1411" size={14}/><Text numberOfLines={1} style={s.addressChange}>تغيير</Text></View></Pressable>}
       {living ? <HomeGreeting name={profileName} color={c.text} /> : null}
       <View style={[s.heroImageWrap, sending && { opacity: 0.45 }]}><Image source={require('../../assets/images/labbayk-hero.jpg')} style={s.heroImage} contentFit="cover" contentPosition={{ top: '12%' }} accessibilityLabel="لَبّيك لتلبية احتياجاتك اليومية. كل شي ناقصك، بطلب واحد. اطلب منتجاتك الآن واستلمها بسرعة وأمان."/></View>
       <StoreCirclesRow stores={storesData.stores} loading={storesData.loading} theme={theme} onOpenStore={(id) => { setOpenStoreId(id); navigate('stores'); }} onSeeAll={() => { setOpenStoreId(null); navigate('stores'); }} />
@@ -5226,7 +5323,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       </View>
       {openUntil ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 14, paddingHorizontal: 4 }}><View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: theme === 'light' ? '#287A55' : c.primary }} /><Text style={{ flex: 1, color: theme === 'light' ? '#287A55' : c.primary, fontSize: 13.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{openUntil}</Text></View> : null}
       <View style={[s.note, sending && { opacity: 0.45 }]}><Text style={s.noteIcon}>ⓘ</Text><Text style={s.noteText}>بعد إرسال الطلب، الإدارة بتحدد أجرة التوصيل وبتعيّن سائق أو بتبعته للسائقين المتاحين. الدفع كاش عند الاستلام.</Text></View>
-      <Pressable disabled={sending || preparingPhotos || !draftReady || !online || (closedForNewOrder && hasAddress)} onPress={() => { if (!hasAddress) { navigate('addresses'); return; } if (pendingOrderId || awaitingConfirm) { void submitOrder(); return; } askBeforeSending(); }} style={[s.submit, (sending || preparingPhotos || !draftReady || !online || (closedForNewOrder && hasAddress))&&s.disabled]} accessibilityRole="button">{sending ? <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 10 }}><Text style={s.submitText}>{uploadStep ? `عم نرفع الصورة ${uploadStep.index} من ${uploadStep.total}` : 'جاري إرسال طلبك'}</Text><ActivityIndicator color="#0B1411" /></View> : <Text style={s.submitText}>{!hasAddress?'إضافة عنوان تسليم':!online?'بانتظار الاتصال':preparingPhotos?'عم نجهّز الصور…':pendingOrderId?'إكمال رفع الصور وإرسال الطلب':awaitingConfirm?'أعد الإرسال':closed?closed.button:'إرسال الطلب'}</Text>}</Pressable>
+      <Pressable disabled={sending || preparingPhotos || !draftReady || !online || (closedForNewOrder && hasAddress)} onPress={() => { if (!hasAddress) { openAddressForm(null); return; } if (pendingOrderId || awaitingConfirm) { void submitOrder(); return; } askBeforeSending(); }} style={[s.submit, (sending || preparingPhotos || !draftReady || !online || (closedForNewOrder && hasAddress))&&s.disabled]} accessibilityRole="button">{sending ? <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 10 }}><Text style={s.submitText}>{uploadStep ? `عم نرفع الصورة ${uploadStep.index} من ${uploadStep.total}` : 'جاري إرسال طلبك'}</Text><ActivityIndicator color="#0B1411" /></View> : <Text style={s.submitText}>{!hasAddress?'إضافة عنوان تسليم':!online?'بانتظار الاتصال':preparingPhotos?'عم نجهّز الصور…':pendingOrderId?'إكمال رفع الصور وإرسال الطلب':awaitingConfirm?'أعد الإرسال':closed?closed.button:'إرسال الطلب'}</Text>}</Pressable>
       </> : tab === 'orders' ? <View style={s.orderPage}><StaggeredSections transitionKey={`${tab}-orders`}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4, marginBottom: 2 }}>
           <View><Text style={s.accountPageTitle}>طلباتي</Text></View>
@@ -5349,7 +5446,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         <View style={s.profileSectionCard}>
           <View style={[s.profileSectionHeading,{flexDirection:'row'}]}><Text style={[s.profileSectionTitle,{flex:0}]}>عنوان التوصيل</Text><View style={s.profileHeadingIcon}><SymbolView name={{ ios: 'mappin.and.ellipse', android: 'location_on', web: 'location_on' }} tintColor={c.primary} size={21}/></View></View>
           {selectedAddress ? <View style={s.profileAddressSummary}><Text style={s.profileAddressName}>{selectedAddress.label}</Text><Text style={s.profileAddressLine}>{selectedAddress.neighborhood}، {selectedAddress.city}</Text><Text style={s.profileAddressLine}>{selectedAddress.street}{selectedAddress.building ? '، بناء ' + selectedAddress.building : ''}</Text><View style={{marginTop:8,paddingTop:8,borderTopWidth:1,borderTopColor:c.border}}><Text style={s.profileAddressLine}>رقم التواصل</Text><Text style={[s.profileAddressPhone,{marginTop:3,fontSize:14,writingDirection:'ltr',textAlign:'left'}]}>{ltrPhone(selectedAddress.contact_phone)}</Text></View></View> : <View style={s.profileAddressEmpty}><Text style={s.profileAddressEmptyTitle}>ما أضفت عنوان توصيل بعد</Text><Text style={s.profileAddressLine}>أضف عنوانك حتى يصير إرسال الطلب أسرع.</Text></View>}
-          <Pressable onPress={() => navigate('addresses')} style={[s.profileSectionAction, s.profileSectionActionPrimary]} accessibilityRole="button"><Text style={[s.profileSectionActionText, s.profileSectionActionTextPrimary]}>{selectedAddress ? 'تعديل العنوان' : 'إضافة عنوان توصيل'}</Text><SymbolView name={{ ios: 'pencil', android: 'edit', web: 'edit' }} tintColor={theme === 'light' ? '#17210F' : c.background} size={17}/></Pressable>
+          <Pressable onPress={openAddressPicker} style={[s.profileSectionAction, s.profileSectionActionPrimary]} accessibilityRole="button"><Text style={[s.profileSectionActionText, s.profileSectionActionTextPrimary]}>{!selectedAddress ? 'إضافة عنوان توصيل' : multiAddresses ? 'تغيير أو إضافة عنوان' : 'تعديل العنوان'}</Text><SymbolView name={{ ios: 'pencil', android: 'edit', web: 'edit' }} tintColor={theme === 'light' ? '#17210F' : c.background} size={17}/></Pressable>
         </View>
         {inviteToken && !driverStatus ? <DriverApplicationFlow key={inviteToken} userId={userId} initialToken={inviteToken} knownStatus={driverStatus}/> : <DriverJoinCard theme={theme} userId={userId} status={driverStatus} online={online} defaultName={profileName} onApplied={() => onDriverApplied?.()}/>}
         <View style={s.profileSectionCard}><View style={[s.profileSectionHeading,{flexDirection:'row'}]}><Text style={[s.profileSectionTitle,{flex:0}]}>المظهر</Text><View style={s.profileHeadingIcon}><SymbolView name={{ios:'circle.lefthalf.filled',android:'contrast',web:'contrast'}} tintColor={c.primary} size={21}/></View></View><Pressable onPress={onToggleTheme} accessibilityRole="switch" accessibilityState={{checked:theme==='dark'}} accessibilityLabel={theme === 'dark' ? 'تفعيل الوضع الفاتح' : 'تفعيل الوضع الداكن'} style={{minHeight:58,flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingHorizontal:8}}><View style={s.profileThemeCopy}><Text style={s.profileThemeTitle}>الوضع {theme === 'dark' ? 'الداكن' : 'الفاتح'}</Text><Text style={s.profileThemeHint}>التبديل إلى الوضع {theme === 'dark' ? 'الفاتح' : 'الداكن'}</Text></View><View style={{width:52,height:30,borderRadius:15,backgroundColor:theme==='dark'?'#779C38':c.border,justifyContent:'center'}}><View style={{position:'absolute',left:theme==='dark'?25:3,top:3,width:24,height:24,borderRadius:12,backgroundColor:'#F5F5F5'}}/></View></Pressable></View>

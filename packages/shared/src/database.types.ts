@@ -22,6 +22,7 @@ export type Database = {
       }
       addresses: {
         Row: {
+          archived_at?: string | null
           building: string | null
           city: string
           contact_phone: string
@@ -42,6 +43,7 @@ export type Database = {
           zone_id: string | null
         }
         Insert: {
+          archived_at?: string | null
           building?: string | null
           city: string
           contact_phone: string
@@ -62,6 +64,7 @@ export type Database = {
           zone_id?: string | null
         }
         Update: {
+          archived_at?: string | null
           building?: string | null
           city?: string
           contact_phone?: string
@@ -1455,6 +1458,10 @@ export type Database = {
       }
       record_order_purchase: {
         Args: { p_order_id: string; p_purchase_amount_minor: number }
+        Returns: string
+      }
+      delete_customer_address: {
+        Args: { p_address_id: string }
         Returns: string
       }
       save_customer_address: {
