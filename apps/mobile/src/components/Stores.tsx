@@ -230,10 +230,10 @@ function StoresList({ stores, loading, failed, online, theme, onOpenStore, onRef
   </View>;
 }
 
-function Cover({ store, height, now, shift, children }: { store: Store; height: number; now: Date; shift?: Animated.AnimatedInterpolation<number>; children?: React.ReactNode }) {
+function Cover({ store, height, now, children }: { store: Store; height: number; now: Date; children?: React.ReactNode }) {
   const tone = TONE[store.tone]; const art = ART[store.kind]; const open = acceptsOrders(store, now);
   return <View style={{ height, overflow: 'hidden', backgroundColor: tone.bg, filter: open ? undefined : [{ saturate: 0.45 }, { brightness: 0.85 }] }}>
-    <CoverArt shift={shift}>{store.coverUri ? <>
+    {store.coverUri ? <>
       <Image source={{ uri: store.coverUri }} cachePolicy="memory-disk" contentFit="cover" transition={150} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} accessibilityLabel={`صورة ${store.name}`} />
       <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 56, backgroundColor: 'rgba(0,0,0,0.18)' }} />
     </> : <>
@@ -241,14 +241,9 @@ function Cover({ store, height, now, shift, children }: { store: Store; height: 
     <Text style={{ position: 'absolute', left: 22, bottom: -4, fontSize: height > 130 ? 100 : 74, transform: [{ rotate: '-10deg' }] }}>{art[0]}</Text>
     <Text style={{ position: 'absolute', left: height > 130 ? 140 : 104, top: height > 130 ? 38 : 14, fontSize: height > 130 ? 50 : 38, opacity: 0.85, transform: [{ rotate: '12deg' }] }}>{art[1]}</Text>
     <Text style={{ position: 'absolute', left: height > 130 ? 210 : 150, bottom: height > 130 ? 26 : 10, fontSize: height > 130 ? 36 : 28, opacity: 0.6, transform: [{ rotate: '-6deg' }] }}>{art[2]}</Text>
-    </>}</CoverArt>
+    </>}
     {children}
   </View>;
-}
-/** The cover's picture. With `shift` (the new look) it slides down slower than the page scrolls. */
-function CoverArt({ shift, children }: { shift?: Animated.AnimatedInterpolation<number>; children: React.ReactNode }) {
-  if (!shift) return <>{children}</>;
-  return <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, transform: [{ translateY: shift }] }}>{children}</Animated.View>;
 }
 /** The store's name with a back button, shown at the top of the screen once its cover has scrolled away (new look). */
 const NAME_BAR = 46;
@@ -437,19 +432,17 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   useOnScrollEnd(showMoreItems, itemsHidden > 0 && tab !== 'info');
   const reduce = useReduceMotion();
 
-  // The new look («الشكل الحيّ»): the page grows in from where the store was tapped, its cover slides
-  // slower than the page, the store's name stays at the top, and the first rows arrive one after the other.
+  // The new look («الشكل الحيّ»): the page grows in from where the store was tapped, the store's name
+  // stays at the top, and the first rows arrive one after the other. Nothing here works per scroll frame.
   const living = useLivingLook();
   const [enter] = useState(() => new Animated.Value(living ? 0 : 1));
   const [origin] = useState(() => `${Math.round(Math.max(20, lastStoreTap.x - 22))}px ${Math.round(Math.min(420, Math.max(40, lastStoreTap.y - 110)))}px`);
   useEffect(() => {
     if (!living) { enter.setValue(1); return; }
-    const animation = Animated.timing(enter, { toValue: 1, duration: reduce ? 1 : 340, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    const animation = Animated.timing(enter, { toValue: 1, duration: reduce ? 1 : 220, easing: Easing.out(Easing.cubic), useNativeDriver: true });
     animation.start();
     return () => animation.stop();
   }, [enter, living, reduce]);
-  const [scrollY] = useState(() => new Animated.Value(0));
-  const [coverShift] = useState(() => scrollY.interpolate({ inputRange: [0, 240], outputRange: [0, 108], extrapolate: 'clamp' }));
   const [pastCover, setPastCover] = useState(false);
   const nameBar = living ? NAME_BAR : 0;
   const backRef = useRef(onOpenStore);
@@ -496,9 +489,7 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   useScrollPosition((event) => {
     viewport.current = { y: event.contentOffset.y, height: event.layoutMeasurement.height, content: event.contentSize.height };
     if (living) {
-      const y = Math.max(0, event.contentOffset.y);
-      if (y <= 260) scrollY.setValue(y);
-      const past = y > 150;
+      const past = event.contentOffset.y > 150;
       setPastCover((current) => current === past ? current : past);
     }
     updateSpy();
@@ -569,7 +560,7 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   useEffect(() => { if (focusItemId) goToItem(focusItemId); }, [focusItemId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return <Animated.View
-    style={living ? { direction: 'rtl', transformOrigin: origin, opacity: enter.interpolate({ inputRange: [0, 0.6, 1], outputRange: [0, 1, 1] }), transform: [{ scale: enter.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1] }) }] } : { direction: 'rtl' }}
+    style={living ? { direction: 'rtl', transformOrigin: origin, opacity: enter.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0.35, 1, 1] }), transform: [{ scale: enter.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] }) }] } : { direction: 'rtl' }}
     onTouchStart={(event) => {
       const touch = event.nativeEvent.touches[0];
       touchStart.current = touch ? { x: touch.pageX, y: touch.pageY } : null;
@@ -581,7 +572,7 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
     onResponderTerminate={() => { touchStart.current = null; }}
   >
     <View style={{ marginHorizontal: -22, marginTop: -12 }}>
-      <Cover store={store} height={176} now={now} shift={living && !reduce ? coverShift : undefined}>
+      <Cover store={store} height={176} now={now}>
         <Pressable onPress={() => onOpenStore(null)} accessibilityRole="button" accessibilityLabel="رجوع إلى المتاجر" style={{ position: 'absolute', right: 16, top: 12, zIndex: 5, width: 40, height: 40, borderRadius: 13, backgroundColor: 'rgba(11,20,17,0.78)', alignItems: 'center', justifyContent: 'center' }}><Sym ios="arrow.right" android="arrow_forward" size={21} color="#FFFFFF" /></Pressable>
         <StatusPill store={store} now={now} left={offers.length ? 96 : 10} top={12} />
       </Cover>

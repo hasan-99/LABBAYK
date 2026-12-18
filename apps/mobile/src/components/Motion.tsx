@@ -1,14 +1,30 @@
 // «الشكل الحيّ»: the small movements of the customer app's new look. Every piece here is used only
 // while the look is on (see lib/app-look); with it off the app renders exactly what it rendered before.
 // All movements run on the native driver and stay still when the phone asks for reduced motion.
-import { useEffect, useRef, useState, type ComponentProps, type ComponentRef, type ReactNode } from 'react';
-import { Animated, Easing, Pressable as NativePressable, View, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ComponentRef, type ReactNode } from 'react';
+import { AccessibilityInfo, Animated, Easing, Pressable as NativePressable, View, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
 import { AppText as Text } from '@/components/AppText';
 import { Pressable } from '@/components/PressableFeedback';
-import { useReduceMotion } from '@/components/DeliveryCountdown';
 
 const AnimatedPressable = Animated.createAnimatedComponent(NativePressable);
+
+// The phone's «reduce motion» setting, asked once for the whole app instead of once per moving piece.
+let reduceMotion = false;
+let reduceWatched = false;
+const reduceListeners = new Set<() => void>();
+const setReduce = (next: boolean) => { if (next === reduceMotion) return; reduceMotion = next; for (const listener of [...reduceListeners]) listener(); };
+const subscribeReduce = (listener: () => void) => {
+  if (!reduceWatched) {
+    reduceWatched = true;
+    void AccessibilityInfo.isReduceMotionEnabled().then(setReduce).catch(() => undefined);
+    AccessibilityInfo.addEventListener('reduceMotionChanged', setReduce);
+  }
+  reduceListeners.add(listener);
+  return () => { reduceListeners.delete(listener); };
+};
+const readReduce = () => reduceMotion;
+export function useReduceMotion() { return useSyncExternalStore(subscribeReduce, readReduce, readReduce); }
 
 /** A button that sinks a little under the finger and springs back. With `on` false it is the app's usual button. */
 export function Springy({ on, style, children, onPressIn, onPressOut, ...props }: Omit<ComponentProps<typeof NativePressable>, 'style' | 'children'> & { on: boolean; style?: StyleProp<ViewStyle>; children?: ReactNode }) {
@@ -23,11 +39,11 @@ export function Rise({ index = 0, children }: { index?: number; children: ReactN
   const reduce = useReduceMotion();
   const [t] = useState(() => new Animated.Value(0));
   useEffect(() => {
-    const animation = Animated.timing(t, { toValue: 1, duration: reduce ? 1 : 320, delay: reduce ? 0 : 120 + index * 45, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    const animation = Animated.timing(t, { toValue: 1, duration: reduce ? 1 : 200, delay: reduce ? 0 : index * 28, easing: Easing.out(Easing.cubic), useNativeDriver: true });
     animation.start();
     return () => animation.stop();
   }, [index, reduce, t]);
-  return <Animated.View style={{ opacity: t, transform: [{ translateY: t.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }] }}>{children}</Animated.View>;
+  return <Animated.View style={{ opacity: t, transform: [{ translateY: t.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }] }}>{children}</Animated.View>;
 }
 
 /** Children pop in when they first appear (the basket bar after the first item). */
@@ -148,7 +164,7 @@ const DOT = 46;
 function FlyingItem({ flight, onDone }: { flight: Flight; onDone: (id: number) => void }) {
   const [t] = useState(() => new Animated.Value(0));
   useEffect(() => {
-    const animation = Animated.timing(t, { toValue: 1, duration: 620, easing: Easing.inOut(Easing.quad), useNativeDriver: true });
+    const animation = Animated.timing(t, { toValue: 1, duration: 480, easing: Easing.inOut(Easing.quad), useNativeDriver: true });
     animation.start(() => onDone(flight.id));
     return () => animation.stop();
   }, [flight.id, onDone, t]);
