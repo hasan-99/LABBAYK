@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { usePasswordStatus } from '@/hooks/useAccountLogin';
 import { ActivityIndicator, TextInput, View } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
 import { Pressable } from '@/components/PressableFeedback';
@@ -13,22 +14,13 @@ type Palette = { text: string; muted: string; surface: string; raised: string; b
 // A phone account that only ever used SMS codes makes one here, so it stops needing a code each time.
 export function PasswordCard({ palette: c, hasPhone, hasEmail }: { palette: Palette; hasPhone: boolean; hasEmail: boolean }) {
   const showToast = useAppToast();
-  // null while asking; 'unknown' when the database cannot tell (older database or no connection).
-  const [status, setStatus] = useState<'set' | 'none' | 'unknown' | null>(null);
+  const { status, setStatus } = usePasswordStatus();
   const [step, setStep] = useState<'idle' | 'form' | 'code'>('idle');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [nonce, setNonce] = useState('');
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (!supabase) return;
-    let live = true;
-    void supabase.rpc('my_password_set').then(({ data, error }) => {
-      if (live) setStatus(error ? 'unknown' : data === true ? 'set' : 'none');
-    }, () => { if (live) setStatus('unknown'); });
-    return () => { live = false; };
-  }, []);
   const light = c.primary === '#343A32';
   const accent = light ? '#365600' : '#B7FF30';
   const cancel = () => { setStep('idle'); setPassword(''); setConfirm(''); setNonce(''); setShow(false); };

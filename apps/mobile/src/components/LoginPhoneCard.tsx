@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useLoginIdentity } from '@/hooks/useAccountLogin';
 import { ActivityIndicator, Text as PlainText, TextInput, View } from 'react-native';
 import { SvgXml } from 'react-native-svg';
 import { AppText as Text } from '@/components/AppText';
@@ -15,21 +16,13 @@ type Palette = { text: string; muted: string; surface: string; raised: string; b
 // signs in with the number or the email. A phone account sees its number here too (and can change it).
 export function LoginPhoneCard({ palette: c }: { palette: Palette }) {
   const showToast = useAppToast();
-  const [phone, setPhone] = useState<string | null | undefined>(undefined);
-  const [email, setEmail] = useState('');
+  const { phone, setPhone, email } = useLoginIdentity();
   const [step, setStep] = useState<'idle' | 'number' | 'code'>('idle');
   const [input, setInput] = useState('');
   const [challenge, setChallenge] = useState('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [resending, setResending] = useState(false);
-  useEffect(() => {
-    if (!supabase) return;
-    let live = true;
-    void supabase.auth.getSession().then(({ data }) => { if (live) { setPhone(data.session?.user.phone || null); setEmail(data.session?.user.email || ''); } });
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => { if (live) { setPhone(session?.user.phone || null); setEmail(session?.user.email || ''); } });
-    return () => { live = false; data.subscription.unsubscribe(); };
-  }, []);
   const light = c.primary === '#343A32';
   const accent = light ? '#365600' : '#B7FF30';
   const shown = `⁦${loginPhoneLabel(syrianMobileE164(input))}⁩`;

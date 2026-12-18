@@ -20,6 +20,7 @@ import { readStoredSession, recheckBackend, supabase, supabaseConfigured } from 
 import { getBackendHealth, subscribeBackendHealth, type BackendHealth } from '@/lib/network-health';
 import { loginPhoneLabel, ltrText } from '@/lib/phone-login';
 import { asciiDigits } from '@/lib/driver-application';
+import { AdminAccountCard } from '@/components/AdminAccountCard';
 import { LoginPhoneCard } from '@/components/LoginPhoneCard';
 import { LoginEmailCard } from '@/components/LoginEmailCard';
 import { clearCustomerOrderDraft, clearCustomerOrdersSnapshot, loadCustomerOrderDraft, loadCustomerOrdersSnapshot, saveCustomerOrderDraft, saveCustomerOrdersSnapshot, type CustomerOrderImageDraft, type CustomerOrderSnapshot } from '@/lib/customer-order-draft';
@@ -2546,7 +2547,7 @@ function timeAgo(iso: string) {
 type AdminTabKey = 'orders' | 'drivers' | 'money' | 'stores';
 type AdminBadgeKey = AdminTabKey | 'account';
 type AdminBadgeSetter = (key: AdminBadgeKey, count: number) => void;
-type AdminPage = 'account' | 'feedback' | 'reports' | 'loyalty';
+type AdminPage = 'account' | 'accountEdit' | 'feedback' | 'reports' | 'loyalty';
 // What every admin screen needs from the workspace: whether the bottom bar covers the bottom of the screen.
 type AdminChrome = { tabBar: boolean };
 const AdminChromeContext = createContext<AdminChrome | null>(null);
@@ -3640,12 +3641,7 @@ function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnre
   };
   const toggle = <View style={{ width: 46, height: 27, borderRadius: 14, backgroundColor: theme === 'dark' ? color.primary : color.border, justifyContent: 'center', paddingHorizontal: 3 }}><View style={{ alignSelf: theme === 'dark' ? 'flex-start' : 'flex-end', width: 21, height: 21, borderRadius: 11, backgroundColor: '#F5F5F5' }} /></View>;
   return <AdminTabShell title="حسابي والإعدادات" subtitle="" onRefresh={() => void refresh()} refreshing={refreshing}>
-    <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18 }}>
-      <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'person.crop.circle', android: 'admin_panel_settings', web: 'admin_panel_settings' }} tintColor={color.primary} size={22} /></View>
-      <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: color.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>مدير لَبّيك</Text><Text selectable numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'ltr', marginTop: 1 }}>{ltrText(email)}</Text></View>
-      <AdminPill label="حساب الإدارة" tone="ok" />
-    </View>
-    <LoginPhoneCard palette={color} />
+    <AdminAccountCard palette={color} email={email} onEdit={() => onOpen('accountEdit')} />
     <AdminGroup title="متابعة">
       <AdminListRow title="ملاحظات المستخدمين" hint="اقتراحات ومشاكل من التطبيق" symbol={{ ios: 'bubble.left', android: 'chat_bubble_outline', web: 'chat_bubble_outline' }} onPress={() => onOpen('feedback')} trailing={feedbackUnread ? <AdminPill label={`${feedbackUnread} جديدة`} tone="warn" /> : undefined} />
       <AdminListRow title="سجل البلاغات" hint="المحلولة · المفتوحة بتطلع بـ«بدها قرارك» بالطلبات" symbol={{ ios: 'flag', android: 'flag', web: 'flag' }} onPress={() => onOpen('reports')} />
@@ -3753,6 +3749,7 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
     {visited.money ? <View style={pane('money')}><AdminMoneyTab userId={userId} active={!page && tab === 'money'} onBadge={setBadge} onOpenOrder={openOrder} onDetail={detailSetter.money} /></View> : null}
     {visited.stores ? <View style={pane('stores')}><AdminStoresPage theme={theme} Shell={AdminTabShell} onDetail={detailSetter.stores} onChanged={invalidateAdminStoreMeta} /></View> : null}
     {page === 'account' ? <AdminAccountPage email={email} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} feedbackUnread={badges.account ?? 0} onOpen={setPage} /> : null}
+    {page === 'accountEdit' ? <AdminTabShell title="تعديل الحساب" subtitle="" onBack={toAccount}><LoginPhoneCard palette={color} /></AdminTabShell> : null}
     {page === 'feedback' ? <AdminFeedbackPage onBack={toAccount} onSeen={clearFeedbackBadge} /> : null}
     {page === 'reports' ? <AdminReportsPage userId={userId} onBack={toAccount} /> : null}
     {page === 'loyalty' ? <AdminLoyaltyPage onBack={toAccount} /> : null}
