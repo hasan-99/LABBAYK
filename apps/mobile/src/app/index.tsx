@@ -22,6 +22,9 @@ import { loginPhoneLabel, ltrText } from '@/lib/phone-login';
 import { asciiDigits } from '@/lib/driver-application';
 import { AdminAccountCard } from '@/components/AdminAccountCard';
 import { OrderConfirmDialog } from '@/components/OrderConfirmDialog';
+import { DeliveryClosedBanner } from '@/components/DeliveryClosedBanner';
+import { DeliveryHoursCard } from '@/components/DeliveryHoursCard';
+import { closedCopy, openUntilLine, useDeliveryStatus } from '@/lib/delivery-hours';
 import { DownloadCountsCard } from '@/components/DownloadCountsCard';
 import { LoginPhoneCard } from '@/components/LoginPhoneCard';
 import { LoginEmailCard } from '@/components/LoginEmailCard';
@@ -3646,6 +3649,7 @@ function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnre
   const toggle = <View style={{ width: 46, height: 27, borderRadius: 14, backgroundColor: theme === 'dark' ? color.primary : color.border, justifyContent: 'center', paddingHorizontal: 3 }}><View style={{ alignSelf: theme === 'dark' ? 'flex-start' : 'flex-end', width: 21, height: 21, borderRadius: 11, backgroundColor: '#F5F5F5' }} /></View>;
   return <AdminTabShell title="حسابي والإعدادات" subtitle="" onRefresh={() => void refresh()} refreshing={refreshing}>
     <AdminAccountCard palette={color} email={email} onEdit={() => onOpen('accountEdit')} />
+    <DeliveryHoursCard palette={color} light={theme === 'light'} round={countsRound} />
     <DownloadCountsCard palette={color} round={countsRound} />
     <AdminGroup title="متابعة">
       <AdminListRow title="ملاحظات المستخدمين" hint="اقتراحات ومشاكل من التطبيق" symbol={{ ios: 'bubble.left', android: 'chat_bubble_outline', web: 'chat_bubble_outline' }} onPress={() => onOpen('feedback')} trailing={feedbackUnread ? <AdminPill label={`${feedbackUnread} جديدة`} tone="warn" /> : undefined} />
@@ -4602,6 +4606,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [addressSummary, setAddressSummary] = useState('ما تحدد لسه');
   // The check-before-sending window: 'ask' before the order goes, 'done' once it has arrived.
   const [confirm, setConfirm] = useState<'ask' | 'done' | null>(null);
+  const delivery = useDeliveryStatus(true);
   // «تغيير» in that window opens the address page; coming back from it reopens the window.
   const [confirmReturn, setConfirmReturn] = useState(false);
   const [addressId, setAddressId] = useState('');
@@ -5089,12 +5094,18 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const arrivalOrder = !countdownOrder && activeCustomerOrders.length === 0 ? orders.find((order) => ['delivered', 'settled'].includes(order.status) && !!order.delivered_at) ?? null : null;
   const showArrival = !!arrivalOrder && !seenArrivals.includes(arrivalOrder.id);
   const bannerLabels: Record<string, string> = { requested: 'عم نجهّز طلبك', quoted: 'عم نفتش على سائق لطلبك', searching: 'عم نفتش على سائق لطلبك', accepted: 'قبل السائق طلبك', assigned: 'قبل السائق طلبك', shopping: 'السائق عم يجهّز طلبك', awaiting_approval: 'السائق عم يجهّز طلبك', purchased: 'طلبك جاهز للتوصيل', delivering: '🛵 طلبك بالطريق لعندك', disputed: 'طلبك قيد مراجعة الدعم' };
+  // Delivery hours: while closed the request can be written but a new order cannot be sent. Finishing
+  // or repeating an order that was already sent is left to the server.
+  const closed = delivery.status && !delivery.status.open ? closedCopy(delivery.status) : null;
+  const closedForNewOrder = !!closed && !pendingOrderId && !awaitingConfirm;
+  const openUntil = delivery.status ? openUntilLine(delivery.status) : '';
   // What stops an order from being sent right now, as the line shown to the customer ('' when nothing does).
   const sendBlocker = () => !draftReady ? 'عم نسترجع مسودتك المحفوظة. جرّب بعد لحظة.'
     : !online ? 'إرسال الطلب يحتاج اتصالاً. مسودتك محفوظة على هالجهاز.'
     : orderImages.some((image) => !image.uploaded && !image.uri) ? 'أعد اختيار الصور التي تحتاج رفعاً، ثم أرسل الطلب لإكماله.'
     : !pendingOrderId && !addressReadyForOrder ? 'أضف عنوان تسليم بدمشق أو ريف دمشق حتى نكمل الطلب.'
-    : !pendingOrderId && (!addressId || !request.trim()) ? 'اختار العنوان واكتب تفاصيل طلبك.' : '';
+    : !pendingOrderId && (!addressId || !request.trim()) ? 'اختار العنوان واكتب تفاصيل طلبك.'
+    : closedForNewOrder && closed ? `${closed.title}. ${closed.detail}.` : '';
   // A new order is checked by the customer first (address + order); finishing or repeating one already sent is not asked again.
   const askBeforeSending = () => {
     const blocker = sendBlocker();
@@ -5144,7 +5155,11 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         // Refused before anything was saved: the request stays on screen and can be sent once one order is done.
         const limitRejected = reason.includes('open order limit');
         if (limitRejected) { attemptedKey.current = null; refreshOrdersRef.current?.(); }
+        // Delivery closed in the meantime: nothing was saved, the request stays, and the home shows why.
+        const closedRejected = reason.includes('Delivery is closed');
+        if (closedRejected) { attemptedKey.current = null; delivery.refresh(); }
         setRequestMessage(limitRejected ? 'عندك 3 طلبات جارية هلأ. بس يوصل واحد منهن فيك ترسل طلب جديد.'
+          : closedRejected ? 'التوصيل مسكّر هلق. طلبك بعدو مكتوب عندك، ابعتو بس نفتح.'
           : reason.includes('Store is not accepting orders') ? 'المحل وقّف استقبال الطلبات مؤقتاً. جرّب بعد شوي أو اطلب من محل غيره.'
           : reason.includes('Store is closed') ? 'المحل مسكّر هلأ. الطلب بيفتح وقت الدوام.'
           : reason.includes('Store is not available') ? 'هالمحل مو متاح هلأ. اطلب من محل غيره أو شيل المحل من طلبك.'
@@ -5356,6 +5371,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           : activeCustomerOrders.slice(0, 2).map((order) => <View key={order.id} style={{ flexDirection: 'row-reverse', justifyContent: 'space-between', gap: 8 }}><Text numberOfLines={1} style={{ flex: 1, color: c.muted, fontSize: 12.5, textAlign: 'right' }}>{splitPickup(order.request_text).body}</Text><Text style={{ color: c.text, fontSize: 12.5, fontWeight: '800' }}>{bannerLabels[order.status] ?? orderStatus[order.status] ?? order.status}</Text></View>)}
       </Pressable>}
       <WelcomeOfferStrip offer={welcomeOffer} light={theme === 'light'} onPress={() => setWelcomeOpen(true)} />
+      {closed && <DeliveryClosedBanner light={theme === 'light'} title={closed.title} detail={closed.detail} />}
       {selectedAddress && <Pressable style={s.address} onPress={() => navigate('addresses')} accessibilityRole="button" accessibilityLabel={`تغيير عنوان التوصيل: ${addressSummary}`} accessibilityHint="يفتح تفاصيل العنوان لتعديله"><View style={s.pin}><SymbolView name={{ios:'house.fill',android:'home',web:'home'}} tintColor={theme === 'light' ? '#385616' : c.primary} size={17}/></View><View style={s.addressCopy}><Text style={s.addressEyebrow}>عنوان التوصيل الحالي</Text><Text style={s.addressName} numberOfLines={1}>{addressSummary}</Text></View><View style={s.addressChangeButton}><SymbolView name={{ios:'pencil',android:'edit',web:'edit'}} tintColor="#0B1411" size={14}/><Text numberOfLines={1} style={s.addressChange}>تغيير</Text></View></Pressable>}
       <View style={[s.heroImageWrap, sending && { opacity: 0.45 }]}><Image source={require('../../assets/images/labbayk-hero.jpg')} style={s.heroImage} contentFit="cover" contentPosition={{ top: '12%' }} accessibilityLabel="لَبّيك لتلبية احتياجاتك اليومية. كل شي ناقصك، بطلب واحد. اطلب منتجاتك الآن واستلمها بسرعة وأمان."/></View>
       <StoreCirclesRow stores={storesData.stores} loading={storesData.loading} theme={theme} onOpenStore={(id) => { setOpenStoreId(id); navigate('stores'); }} onSeeAll={() => { setOpenStoreId(null); navigate('stores'); }} />
@@ -5383,8 +5399,9 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           {!preparingPhotos && orderImages.length === 0 && <Pressable onPress={() => void pickOrderImages()} disabled={sending || awaitingConfirm} style={{ minHeight: 52, borderRadius: 16, borderWidth: 1.5, borderStyle: 'dashed', borderColor: '#5F7A3E', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12 }} accessibilityRole="button" accessibilityLabel="إضافة صورة"><View style={s.addImageIcon}><Text style={s.attachmentIcon}>＋</Text></View><Text style={s.addImageTitle}>إضافة صورة</Text></Pressable>}
         </View>
       </View>
+      {openUntil ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 14, paddingHorizontal: 4 }}><View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: theme === 'light' ? '#287A55' : c.primary }} /><Text style={{ flex: 1, color: theme === 'light' ? '#287A55' : c.primary, fontSize: 13.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{openUntil}</Text></View> : null}
       <View style={[s.note, sending && { opacity: 0.45 }]}><Text style={s.noteIcon}>ⓘ</Text><Text style={s.noteText}>بعد إرسال الطلب، الإدارة بتحدد أجرة التوصيل وبتعيّن سائق أو بتبعته للسائقين المتاحين. الدفع كاش عند الاستلام.</Text></View>
-      <Pressable disabled={sending || preparingPhotos || !draftReady || !online} onPress={() => { if (!hasAddress) { navigate('addresses'); return; } if (pendingOrderId || awaitingConfirm) { void submitOrder(); return; } askBeforeSending(); }} style={[s.submit, (sending || preparingPhotos || !draftReady || !online)&&s.disabled]} accessibilityRole="button">{sending ? <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 10 }}><Text style={s.submitText}>{uploadStep ? `عم نرفع الصورة ${uploadStep.index} من ${uploadStep.total}` : 'جاري إرسال طلبك'}</Text><ActivityIndicator color="#0B1411" /></View> : <Text style={s.submitText}>{!hasAddress?'إضافة عنوان تسليم':!online?'بانتظار الاتصال':preparingPhotos?'عم نجهّز الصور…':pendingOrderId?'إكمال رفع الصور وإرسال الطلب':awaitingConfirm?'أعد الإرسال':'إرسال الطلب'}</Text>}</Pressable>
+      <Pressable disabled={sending || preparingPhotos || !draftReady || !online || (closedForNewOrder && hasAddress)} onPress={() => { if (!hasAddress) { navigate('addresses'); return; } if (pendingOrderId || awaitingConfirm) { void submitOrder(); return; } askBeforeSending(); }} style={[s.submit, (sending || preparingPhotos || !draftReady || !online || (closedForNewOrder && hasAddress))&&s.disabled]} accessibilityRole="button">{sending ? <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 10 }}><Text style={s.submitText}>{uploadStep ? `عم نرفع الصورة ${uploadStep.index} من ${uploadStep.total}` : 'جاري إرسال طلبك'}</Text><ActivityIndicator color="#0B1411" /></View> : <Text style={s.submitText}>{!hasAddress?'إضافة عنوان تسليم':!online?'بانتظار الاتصال':preparingPhotos?'عم نجهّز الصور…':pendingOrderId?'إكمال رفع الصور وإرسال الطلب':awaitingConfirm?'أعد الإرسال':closed?closed.button:'إرسال الطلب'}</Text>}</Pressable>
       </> : tab === 'orders' ? <View style={s.orderPage}><StaggeredSections transitionKey={`${tab}-orders`}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4, marginBottom: 2 }}>
           <View><Text style={s.accountPageTitle}>طلباتي</Text></View>

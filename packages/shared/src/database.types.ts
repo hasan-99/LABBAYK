@@ -1523,6 +1523,9 @@ export type Database = {
         Args: never
         Returns: boolean
       }
+      get_delivery_status: { Args: never; Returns: Json }
+      set_delivery_hours: { Args: { p_open_minute: number; p_close_minute: number }; Returns: Json }
+      set_delivery_open: { Args: { p_open: boolean }; Returns: Json }
       get_download_page_counts: {
         Args: never
         Returns: Json
