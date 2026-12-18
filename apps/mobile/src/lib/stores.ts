@@ -5,11 +5,17 @@ export type StoreKind = 'bazouriya' | 'roastery' | 'restaurant' | 'asroniyeh' | 
 export type StoreTone = 'lime' | 'dark' | 'mint' | 'sun' | 'rose' | 'sky';
 export type StoreIcon = 'storefront' | 'restaurant' | 'bakery_dining' | 'shopping_cart' | 'local_cafe' | 'icecream';
 
-export type StoreItem = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; imageUri?: string | null; sortOrder: number; soldOutUntil: string | null; fixedPriceMinor?: number | null };
+export type StoreItem = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; imageUri?: string | null; sortOrder: number; soldOutUntil: string | null;
+  /** What the customer pays for one unit: the offer price while an offer is on, else the usual price. */
+  fixedPriceMinor?: number | null;
+  /** The usual price, only while an offer price is on (shown crossed out). */
+  oldPriceMinor?: number | null };
 export type StoreOffer = { id: string; itemId: string; need: number; reward: string; emoji: string; endsAt: string | null };
 export type Store = { id: string; name: string; kind: StoreKind; area: string; openHour: number; closeHour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logoUri: string | null;
   /** The wide cover photo the admin uploaded; missing (older saved copies) or null = the drawn cover. */
   coverUri?: string | null; pausedUntil: string | null; items: StoreItem[]; offers: StoreOffer[];
+  /** Some item of the store is on an offer price. */
+  sale?: boolean;
   /** The menu is loaded per store when it is opened: false until its items arrived once (from the server or the saved copy). Undefined = items came with the store. */
   itemsReady?: boolean; itemsFailed?: boolean };
 export type Cart = Record<string, number>; // item id -> total quantity, what offers count
@@ -241,7 +247,7 @@ export function arabicLikePattern(query: string): string | null {
 }
 
 // ---------- Rows from the database ----------
-export type ItemRow = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; image_path?: string | null; sort_order: number; sold_out_until?: string | null; fixed_price_minor?: number | null; created_at?: string };
+export type ItemRow = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; image_path?: string | null; sort_order: number; sold_out_until?: string | null; fixed_price_minor?: number | null; offer_price_minor?: number | null; created_at?: string };
 type OfferRow = { id: string; item_id: string; need: number; reward: string; emoji: string; ends_at: string | null; created_at?: string };
 export type StoreRow = { id: string; name: string; kind: string; area: string; open_hour: number; close_hour: number; tags: string[] | null; icon: string; tone: string; logo_path?: string | null; cover_path?: string | null; paused_until?: string | null; sort_order?: number; created_at?: string; store_items?: ItemRow[] | null; store_offers?: OfferRow[] | null };
 const KIND_KEYS = new Set<string>(STORE_KINDS.map((k) => k.key));
@@ -260,9 +266,14 @@ export function mapStoreRows(rows: StoreRow[], logoUrl: (path: string) => string
       .map((o) => ({ id: o.id, itemId: o.item_id, need: o.need, reward: o.reward, emoji: o.emoji, endsAt: o.ends_at })),
   }));
 }
+/** The price to pay and, while an offer is on, the usual price beside it. An offer that is not below the usual price is ignored. */
+export function itemPrices(usual: number | null, offer: number | null): { fixedPriceMinor: number | null; oldPriceMinor: number | null } {
+  const on = usual != null && offer != null && offer > 0 && offer < usual;
+  return { fixedPriceMinor: on ? offer : usual, oldPriceMinor: on ? usual : null };
+}
 export function mapItemRows(rows: ItemRow[], itemImageUrl: (path: string) => string = () => ''): StoreItem[] {
   return [...rows].sort((a, b) => a.sort_order - b.sort_order || (a.created_at ?? '').localeCompare(b.created_at ?? ''))
-    .map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, imageUri: i.image_path ? itemImageUrl(i.image_path) || null : null, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until ?? null, fixedPriceMinor: i.fixed_price_minor ?? null }));
+    .map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, imageUri: i.image_path ? itemImageUrl(i.image_path) || null : null, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until ?? null, ...itemPrices(i.fixed_price_minor ?? null, i.offer_price_minor ?? null) }));
 }
 /** Items grouped by category, keeping the order the admin gave them. */
 export function groupItems(items: StoreItem[]): { category: string; items: StoreItem[] }[] {

@@ -27,7 +27,7 @@ const palettes: Record<'dark' | 'light', Palette> = {
 };
 
 type AStore = { id: string; name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logo_path: string | null; cover_path?: string | null; paused_until?: string | null; visible: boolean; sort_order: number };
-type AItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; fixed_price_minor: number | null; image_path?: string | null; sold_out_until?: string | null };
+type AItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; fixed_price_minor: number | null; offer_price_minor?: number | null; image_path?: string | null; sold_out_until?: string | null };
 type AOffer = { id: string; store_id: string; item_id: string; need: number; reward: string; emoji: string; ends_at: string | null; active: boolean };
 type Write = PromiseLike<{ error: { message: string } | null }>;
 // switches being saved right now (a second tap on the same one waits for the first)
@@ -82,12 +82,16 @@ async function fetchAll() {
   const pauseSupported = rows.some((row) => 'paused_until' in row);
   return { stores, itemCounts, offers: o.data as unknown as AOffer[], contacts, contactsSupported: !ct.error, coversSupported, pauseSupported };
 }
+let offerPriceSupported: boolean | null = null;
 async function fetchStoreItems(storeId: string): Promise<AItem[] | null> {
   if (!supabase) return null;
   const columns = 'id,store_id,category,name,unit,description,emoji,sort_order,fixed_price_minor';
   const read = (list: string) => supabase!.from('store_items').select(list).eq('store_id', storeId).order('sort_order').order('created_at');
   // The photo and «خلص» columns come with a newer database: without them those two controls are hidden.
-  let result = await read(`${columns},image_path,sold_out_until`);
+  // The offer price comes with a newer database again: without it the «سعر العرض» field is hidden.
+  let result = offerPriceSupported === false ? await read(`${columns},image_path,sold_out_until`) : await read(`${columns},image_path,sold_out_until,offer_price_minor`);
+  if (result.error && isSchemaError(result.error) && offerPriceSupported !== false) { offerPriceSupported = false; result = await read(`${columns},image_path,sold_out_until`); }
+  else if (!result.error && offerPriceSupported === null) offerPriceSupported = true;
   if (result.error && isSchemaError(result.error)) result = await read(columns);
   return result.error ? null : (result.data as unknown as AItem[]);
 }
@@ -350,9 +354,9 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
           : groups.length === 0 ? <Text style={{ color: p.muted, textAlign: 'center', lineHeight: 22 }}>ما في أصناف. أضف أول صنف.</Text> : null}
         {groups.map((g) => <View key={g.category} style={{ gap: 8 }}>
           <Text style={{ color: p.text, fontSize: 14, fontWeight: '900', textAlign: 'right' }}>{g.category}</Text>
-          <View style={box}>{g.rows.map((item, index) => { const out = isSoldOut({ soldOutUntil: item.sold_out_until ?? null }); return <View key={item.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}><Pressable onPress={() => setSheet({ kind: 'item', id: item.id })} accessibilityRole="button" accessibilityLabel={`تعديل ${item.name}`} style={({ pressed }) => ({ flex: 1, minWidth: 0, ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, opacity: pressed ? 0.75 : out ? 0.55 : 1 })}>
+          <View style={box}>{g.rows.map((item, index) => { const out = isSoldOut({ soldOutUntil: item.sold_out_until ?? null }); const onOffer = !!item.fixed_price_minor && !!item.offer_price_minor && item.offer_price_minor < item.fixed_price_minor; return <View key={item.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}><Pressable onPress={() => setSheet({ kind: 'item', id: item.id })} accessibilityRole="button" accessibilityLabel={`تعديل ${item.name}`} style={({ pressed }) => ({ flex: 1, minWidth: 0, ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, opacity: pressed ? 0.75 : out ? 0.55 : 1 })}>
             {item.image_path ? <Image source={{ uri: storeItemImageUrl(item.image_path) }} cachePolicy="memory-disk" contentFit="cover" style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: p.raised }} accessibilityLabel={`صورة ${item.name}`} /> : tile(item.emoji)}
-            <View style={{ flex: 1, minWidth: 0, gap: 3 }}><Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{item.name}</Text><Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{item.unit}{item.fixed_price_minor ? ` · ${amountLabel(item.fixed_price_minor)}` : ''}{item.description ? ` · ${item.description}` : ''}</Text>{out || myOffers.some((o) => o.item_id === item.id) ? <View style={{ flexDirection: 'row', gap: 6 }}>{out ? chip('خلص · مخفي عن الزباين', 'mute') : null}{myOffers.some((o) => o.item_id === item.id) ? chip('🎁 عليه عرض', 'gold') : null}</View> : null}</View>
+            <View style={{ flex: 1, minWidth: 0, gap: 3 }}><Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{item.name}</Text><Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{item.unit}{item.fixed_price_minor ? ` · ${amountLabel(item.fixed_price_minor)}` : ''}{item.description ? ` · ${item.description}` : ''}</Text>{out || onOffer || myOffers.some((o) => o.item_id === item.id) ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{out ? chip('خلص · مخفي عن الزباين', 'mute') : null}{onOffer ? chip(`🏷️ سعر العرض ${amountLabel(item.offer_price_minor!)}`, 'gold') : null}{myOffers.some((o) => o.item_id === item.id) ? chip('🎁 عليه عرض', 'gold') : null}</View> : null}</View>
           </Pressable>
             {'sold_out_until' in item ? <Switch value={!out} onValueChange={(next) => setItemAvailable(item, next)} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={`${item.name}: ${out ? 'خلص' : 'متوفر'}`} /> : <Sym name="chevron_left" size={18} color={p.muted} />}
           </View>; })}</View>
@@ -377,7 +381,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
         </View>; })}</View> : null}
       </> : null}
 
-      {store && sheet?.kind === 'item' ? <ItemSheet p={p} busy={busy} fixedPriceRequired={isFixedMenuStore(store.kind)} photoSupported={!itemsLoading && (myItems.length === 0 ? pauseSupported : 'image_path' in myItems[0])} initial={sheet.id ? myItems.find((i) => i.id === sheet.id) ?? null : null} categories={[...new Set(myItems.map((i) => i.category))]} onClose={() => setSheet(null)}
+      {store && sheet?.kind === 'item' ? <ItemSheet p={p} busy={busy} fixedPriceRequired={isFixedMenuStore(store.kind)} offerSupported={!itemsLoading && offerPriceSupported === true} photoSupported={!itemsLoading && (myItems.length === 0 ? pauseSupported : 'image_path' in myItems[0])} initial={sheet.id ? myItems.find((i) => i.id === sheet.id) ?? null : null} categories={[...new Set(myItems.map((i) => i.category))]} onClose={() => setSheet(null)}
         onDelete={sheet.id ? () => { const item = myItems.find((i) => i.id === sheet.id); if (item) void del(`حذف ${item.name}؟`, 'العروض المربوطة بهذا الصنف رح تنحذف كمان.', async () => { const deleted = await supabase!.from('store_items').delete().eq('id', item.id); if (!deleted.error && item.image_path) void supabase!.storage.from('store-item-images').remove([item.image_path]); return deleted; }, 'انحذف الصنف.', () => setSheet(null)); } : undefined}
         onSave={(v, photo) => saveItem(sheet.id ? myItems.find((i) => i.id === sheet.id) ?? null : null, v, photo)} /> : null}
       {store && sheet?.kind === 'offer' ? <OfferSheet p={p} busy={busy} items={myItems} initial={sheet.id ? offers.find((o) => o.id === sheet.id) ?? null : null} onClose={() => setSheet(null)}
@@ -525,7 +529,7 @@ function StoreForm({ p, busy, initial, phoneInitial, phoneSupported, coversSuppo
   </View>;
 }
 
-type ItemValues = { category: string; name: string; unit: string; description: string | null; emoji: string; fixed_price_minor: number | null };
+type ItemValues = { category: string; name: string; unit: string; description: string | null; emoji: string; fixed_price_minor: number | null; offer_price_minor?: number | null };
 type ItemPhotoChange = { draft: ShrunkPhoto | null; remove: boolean };
 const ITEM_UNITS = ['كيلو', 'غرام', 'حبة', 'عبوة', 'كيس', 'ربطة', 'صحن', 'وجبة', 'سندويشة', 'لتر', 'قطعة', 'علبة', 'باكيت', 'قارورة', 'صندوق', 'زوج', 'دستة', 'كوب', 'نفر', 'فروج'];
 const UNIT_GROUPS: { title: string; units: string[] }[] = [
@@ -540,7 +544,7 @@ const CATEGORY_GROUPS: { title: string; match: RegExp }[] = [
   { title: 'مشروبات', match: /قهوة|بن|شاي|متة|مشروبات/i },
   { title: 'مونة ومستلزمات', match: /مونة|مرطبانات|عسل|دبس|طحينة|حلويات|خبز|ناشفة|زيوت|خلّ|خل |صلصات/i },
 ];
-function ItemSheet({ p, busy, fixedPriceRequired, photoSupported, initial, categories, onSave, onClose, onDelete }: { p: Palette; busy: boolean; fixedPriceRequired: boolean; photoSupported: boolean; initial: AItem | null; categories: string[]; onSave: (v: ItemValues, photo: ItemPhotoChange) => void; onClose: () => void; onDelete?: () => void }) {
+function ItemSheet({ p, busy, fixedPriceRequired, photoSupported, offerSupported, initial, categories, onSave, onClose, onDelete }: { p: Palette; busy: boolean; fixedPriceRequired: boolean; photoSupported: boolean; offerSupported: boolean; initial: AItem | null; categories: string[]; onSave: (v: ItemValues, photo: ItemPhotoChange) => void; onClose: () => void; onDelete?: () => void }) {
   const toast = useAppToast();
   // The item photo: picked square, made smaller, uploaded on save.
   const [photoDraft, setPhotoDraft] = useState<ShrunkPhoto | null>(null);
@@ -570,7 +574,11 @@ function ItemSheet({ p, busy, fixedPriceRequired, photoSupported, initial, categ
   const [fixedPriceText, setFixedPriceText] = useState(initial?.fixed_price_minor ? String(initial.fixed_price_minor) : '');
   const fixedPrice = fixedPriceText.trim() ? parseWhole(fixedPriceText, MAX_FIXED_PRICE) : null;
   const fixedPriceInvalid = !!fixedPriceText.trim() && fixedPrice === null;
-  const valid = !!(category.trim() && name.trim() && unit.trim() && emoji.trim()) && !fixedPriceInvalid && (!fixedPriceRequired || fixedPrice !== null);
+  // The offer price: what customers pay while it is set; the usual price shows crossed out beside it.
+  const [offerPriceText, setOfferPriceText] = useState(initial?.offer_price_minor ? String(initial.offer_price_minor) : '');
+  const offerPrice = offerPriceText.trim() ? parseWhole(offerPriceText, MAX_FIXED_PRICE) : null;
+  const offerPriceInvalid = offerSupported && fixedPrice !== null && !!offerPriceText.trim() && (offerPrice === null || offerPrice >= fixedPrice);
+  const valid = !!(category.trim() && name.trim() && unit.trim() && emoji.trim()) && !fixedPriceInvalid && (!fixedPriceRequired || fixedPrice !== null) && !offerPriceInvalid;
   const filteredCategories = categories.filter((item) => item.includes(categoryQuery.trim()));
   const groupedCategories = CATEGORY_GROUPS.map((group) => ({ title: group.title, items: filteredCategories.filter((item) => group.match.test(item)) })).filter((group) => group.items.length > 0);
   const otherCategories = filteredCategories.filter((item) => !CATEGORY_GROUPS.some((group) => group.match.test(item)));
@@ -605,9 +613,10 @@ function ItemSheet({ p, busy, fixedPriceRequired, photoSupported, initial, categ
       {customUnit ? <TextInput value={unit} onChangeText={(value) => setUnit(value.slice(0, 20))} maxLength={20} placeholder="اكتب وحدة مخصصة" placeholderTextColor={p.muted} accessibilityLabel="وحدة مخصصة" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 11, fontSize: 15, minHeight: 48, textAlign: 'right', writingDirection: 'rtl' }} /> : null}
     </View>
     <View style={{ gap: 7 }}><Label p={p}>{fixedPriceRequired ? 'السعر الثابت (مطلوب)' : 'السعر الثابت (اختياري)'}</Label><TextInput value={fixedPriceText} onChangeText={(value) => setFixedPriceText(value.replace(/[^0-9٠-٩]/g, '').slice(0, 10))} keyboardType="number-pad" placeholder={fixedPriceRequired ? 'سعر الوجبة بالليرة السورية' : 'اتركه فارغاً للأصناف بالوزن أو المبلغ'} placeholderTextColor={p.muted} accessibilityLabel="السعر الثابت للصنف بالليرة السورية" style={{ color: p.text, backgroundColor: p.bg, borderColor: fixedPriceInvalid ? p.danger : p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'right', writingDirection: 'rtl' }} />{fixedPriceInvalid ? <Text style={{ color: p.danger, fontSize: 12, textAlign: 'right' }}>أدخل سعراً صحيحاً بين 1 و {MAX_FIXED_PRICE.toLocaleString('en-US')} ل.س.</Text> : fixedPrice !== null ? <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{amountLabel(fixedPrice)} / {unit || 'الوحدة'}</Text> : fixedPriceRequired ? <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>لا يمكن حفظ هالصنف بلا سعر ثابت.</Text> : null}</View>
+    {offerSupported && fixedPrice !== null ? <View style={{ gap: 7 }}><Label p={p}>سعر العرض (اختياري)</Label><TextInput value={offerPriceText} onChangeText={(value) => setOfferPriceText(value.replace(/[^0-9٠-٩]/g, '').slice(0, 10))} keyboardType="number-pad" placeholder="اتركه فارغاً إذا ما في عرض" placeholderTextColor={p.muted} accessibilityLabel="سعر العرض للصنف بالليرة السورية" style={{ color: p.text, backgroundColor: p.bg, borderColor: offerPriceInvalid ? p.danger : p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'right', writingDirection: 'rtl' }} />{offerPriceInvalid ? <Text style={{ color: p.danger, fontSize: 12, textAlign: 'right' }}>سعر العرض لازم يكون أقل من السعر الثابت ({amountLabel(fixedPrice)}).</Text> : offerPrice !== null ? <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>الزبون بيدفع {amountLabel(offerPrice)} وبيشوف {amountLabel(fixedPrice)} مشطوبة. فضّي الحقل ليرجع السعر العادي.</Text> : null}</View> : null}
     <Field p={p} label="وصف قصير (اختياري)" value={description} onChange={setDescription} max={80} />
     <Field p={p} label="إيموجي" value={emoji} onChange={setEmoji} max={8} />
-    <SaveBtn p={p} label="حفظ" disabled={!valid} busy={busy} onPress={() => onSave({ category: category.trim(), name: name.trim(), unit: unit.trim(), description: description.trim() || null, emoji: emoji.trim(), fixed_price_minor: fixedPrice }, { draft: photoDraft, remove: photoRemoved })} />
+    <SaveBtn p={p} label="حفظ" disabled={!valid} busy={busy} onPress={() => onSave({ category: category.trim(), name: name.trim(), unit: unit.trim(), description: description.trim() || null, emoji: emoji.trim(), fixed_price_minor: fixedPrice, ...(offerSupported ? { offer_price_minor: fixedPrice !== null ? offerPrice : null } : {}) }, { draft: photoDraft, remove: photoRemoved })} />
     {onDelete ? <DeleteBtn p={p} label="حذف الصنف" onPress={onDelete} disabled={busy} /> : null}
   </Sheet_>;
 }

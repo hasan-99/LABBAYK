@@ -967,6 +967,7 @@ export type Database = {
       }
       store_items: {
         Row: {
+          offer_price_minor?: number | null
           fixed_price_minor: number | null
           sold_out_until: string | null
           category: string
@@ -981,6 +982,7 @@ export type Database = {
           unit: string
         }
         Insert: {
+          offer_price_minor?: number | null
           fixed_price_minor?: number | null
           sold_out_until?: string | null
           category: string
@@ -995,6 +997,7 @@ export type Database = {
           unit: string
         }
         Update: {
+          offer_price_minor?: number | null
           fixed_price_minor?: number | null
           sold_out_until?: string | null
           category?: string

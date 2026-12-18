@@ -19,6 +19,9 @@ const STALE_OK_MS = 24 * 60 * 60 * 1000;
 const MENU_STALE_OK_MS = 3 * 24 * 60 * 60 * 1000;
 const LIST_COLUMNS = 'id,name,kind,area,open_hour,close_hour,tags,icon,tone,logo_path,cover_path,paused_until,sort_order,created_at,store_offers(id,item_id,need,reward,emoji,ends_at,created_at)';
 const ITEM_COLUMNS = 'id,store_id,category,name,unit,description,emoji,image_path,sort_order,sold_out_until,fixed_price_minor,created_at';
+// The offer price comes with a newer database: asked for first, dropped when the column is missing.
+const ITEM_COLUMNS_WITH_OFFER = `${ITEM_COLUMNS},offer_price_minor`;
+let offerPriceColumn: boolean | null = null;
 
 export const storeLogoUrl = (path: string) => supabase ? supabase.storage.from('store-logos').getPublicUrl(path).data.publicUrl : '';
 export const storeCoverUrl = (path: string) => supabase ? supabase.storage.from('store-covers').getPublicUrl(path).data.publicUrl : '';
@@ -28,6 +31,13 @@ export const storeItemImageUrl = (path: string) => supabase ? supabase.storage.f
 export async function fetchStores(): Promise<Store[]> {
   if (!supabase) throw new Error('not configured');
   const query = (columns: string) => supabase!.from('stores').select(columns).eq('visible', true).order('sort_order', { ascending: true }).order('created_at', { ascending: true });
+  // Which stores have an item on an offer price: a small request beside the list, never a reason for the list to fail.
+  const sale: Promise<Set<string>> = offerPriceColumn === false ? Promise.resolve(new Set<string>())
+    : Promise.resolve(supabase.from('store_items').select('store_id').not('offer_price_minor', 'is', null).limit(2000)).then(({ data: rows, error: saleError }) => {
+      if (saleError) { if (isSchemaError(saleError)) offerPriceColumn = false; return new Set<string>(); }
+      offerPriceColumn = true;
+      return new Set((rows ?? []).map((row) => row.store_id));
+    }, () => new Set<string>());
   let { data, error } = await query(LIST_COLUMNS);
   if (error && isSchemaError(error)) ({ data, error } = await query(LIST_COLUMNS.replace('cover_path,', '')));
   // Older databases lack the newer columns: fall back step by step. Only for a missing column:
@@ -35,14 +45,17 @@ export async function fetchStores(): Promise<Store[]> {
   if (error && isSchemaError(error)) ({ data, error } = await query(LIST_COLUMNS.replace('cover_path,', '').replace('paused_until,', '')));
   if (error && isSchemaError(error)) ({ data, error } = await query(LIST_COLUMNS.replace('cover_path,', '').replace('paused_until,', '').replace('logo_path,', '')));
   if (error) throw error;
-  return mapStoreRows((data ?? []) as unknown as StoreRow[], storeLogoUrl, storeItemImageUrl, storeCoverUrl);
+  const onSale = await sale;
+  return mapStoreRows((data ?? []) as unknown as StoreRow[], storeLogoUrl, storeItemImageUrl, storeCoverUrl).map((store) => onSale.has(store.id) ? { ...store, sale: true } : store);
 }
 
 /** One store's menu. */
 export async function fetchStoreItems(storeId: string): Promise<StoreItem[]> {
   if (!supabase) throw new Error('not configured');
   const query = (columns: string) => supabase!.from('store_items').select(columns).eq('store_id', storeId).order('sort_order', { ascending: true }).order('created_at', { ascending: true });
-  let { data, error } = await query(ITEM_COLUMNS);
+  let { data, error } = await query(offerPriceColumn === false ? ITEM_COLUMNS : ITEM_COLUMNS_WITH_OFFER);
+  if (error && isSchemaError(error) && offerPriceColumn !== false) { offerPriceColumn = false; ({ data, error } = await query(ITEM_COLUMNS)); }
+  else if (!error && offerPriceColumn === null) offerPriceColumn = true;
   if (error && isSchemaError(error)) ({ data, error } = await query(ITEM_COLUMNS.replace('image_path,', '').replace('sold_out_until,', '')));
   if (error && isSchemaError(error)) ({ data, error } = await query(ITEM_COLUMNS.replace('image_path,', '').replace('sold_out_until,', '').replace('fixed_price_minor,', '')));
   if (error) throw error;

@@ -96,6 +96,7 @@ function useClock() {
   return now;
 }
 const offersNoun = (n: number) => (n === 1 ? 'عرض' : 'عروض');
+const SALE = '#E5484D';
 
 /** Where the customer last tapped a store (screen coordinates): the store page grows in from there in the new look. */
 const lastStoreTap = { x: 200, y: 300 };
@@ -284,7 +285,10 @@ function StoreCard({ store, p, theme, now, onPress }: { store: Store; p: Palette
   const living = useLivingLook();
   return <Springy on={living} onPressIn={rememberStoreTap} onPress={onPress} accessibilityRole="button" accessibilityLabel={`${store.name}، ${kindLabel(store.kind)}`} style={{ marginTop: 12, borderRadius: 22, overflow: 'hidden', backgroundColor: p.surface, borderWidth: 1, borderColor: p.border }}>
     <Cover store={store} height={118} now={now}>
-      {n ? <View style={{ position: 'absolute', right: 10, top: 10, paddingHorizontal: 10, height: 26, borderRadius: 13, backgroundColor: INK, justifyContent: 'center' }}><Text style={{ color: LIME, fontSize: 11.5, fontWeight: '900' }}>🎁 {n} {offersNoun(n)}</Text></View> : null}
+      {n || store.sale ? <View style={{ position: 'absolute', right: 10, top: 10, flexDirection: 'row', gap: 6 }}>
+        {n ? <View style={{ paddingHorizontal: 10, height: 26, borderRadius: 13, backgroundColor: INK, justifyContent: 'center' }}><Text style={{ color: LIME, fontSize: 11.5, fontWeight: '900' }}>🎁 {n} {offersNoun(n)}</Text></View> : null}
+        {store.sale ? <View style={{ paddingHorizontal: 10, height: 26, borderRadius: 13, backgroundColor: SALE, justifyContent: 'center' }}><Text style={{ color: '#FFFFFF', fontSize: 11.5, fontWeight: '900' }}>تخفيضات</Text></View> : null}
+      </View> : null}
       <StatusPill store={store} now={now} />
     </Cover>
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 11, paddingHorizontal: 14, marginTop: -22 }}>
@@ -334,6 +338,7 @@ type StoreItem = Store['items'][number];
 const StoreItemRow = memo(function StoreItemRow({ item, store, open, now, offers, cart, lines, picked, flashing, flash, registerRow, setPickId, onAddLine, p, theme, living = false }: { living?: boolean; item: StoreItem; store: Store; open: boolean; now: Date; offers: StoreOffer[]; cart: Cart; lines: StoreLine[]; picked: boolean; flashing: boolean; flash: Animated.Value; registerRow: (id: string, node: View | null) => void; setPickId: (id: string | null) => void; onAddLine: FlowProps['onAddLine']; p: Palette; theme: Theme }) {
   const out = isSoldOut(item, now); const can = open && !out;
   const q = cart[item.id] ?? 0; const perks = offers.filter((offer) => offer.itemId === item.id);
+  const sale = !out && item.fixedPriceMinor != null && item.oldPriceMinor != null;
   const picking = picked && can;
   const mine = lines.filter((line) => line.itemId === item.id);
   const tile = useRef<ComponentRef<typeof View> | null>(null);
@@ -344,7 +349,7 @@ const StoreItemRow = memo(function StoreItemRow({ item, store, open, now, offers
         <Text style={{ fontSize: 33 }}>{item.emoji}</Text>
         {item.imageUri ? <StoreItemPhoto key={item.imageUri} uri={item.imageUri} /> : null}
       </View>
-      <View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800' }}>{item.name}</Text><Text style={{ color: out ? '#FF8A8A' : p.muted, fontSize: 11.5, lineHeight: 18, fontWeight: out ? '800' : '400' }}>{out ? 'غير متوفر حالياً' : item.fixedPriceMinor != null ? `${amountLabel(item.fixedPriceMinor)} · ${item.unit}${item.description ? ` · ${item.description}` : ''}` : `بالوزن أو بالمبلغ${item.description ? ` · ${item.description}` : ''}`}</Text></View>
+      <View style={{ flex: 1, minWidth: 0 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800', flexShrink: 1 }}>{item.name}</Text>{sale ? <View style={{ paddingHorizontal: 8, height: 20, borderRadius: 10, backgroundColor: SALE, justifyContent: 'center' }}><Text style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '900' }}>عرض</Text></View> : null}</View><Text accessibilityLabel={sale ? `${amountLabel(item.fixedPriceMinor!)} بدل ${amountLabel(item.oldPriceMinor!)}، ${item.unit}` : undefined} style={{ color: out ? '#FF8A8A' : p.muted, fontSize: 11.5, lineHeight: 18, fontWeight: out ? '800' : '400' }}>{out ? 'غير متوفر حالياً' : sale ? <><Text style={{ color: theme === 'dark' ? LIME : p.accent, fontWeight: '900', fontSize: 12.5 }}>{amountLabel(item.fixedPriceMinor!)}</Text>{'  '}<Text style={{ textDecorationLine: 'line-through' }}>{amountLabel(item.oldPriceMinor!)}</Text>{` · ${item.unit}${item.description ? ` · ${item.description}` : ''}`}</> : item.fixedPriceMinor != null ? `${amountLabel(item.fixedPriceMinor)} · ${item.unit}${item.description ? ` · ${item.description}` : ''}` : `بالوزن أو بالمبلغ${item.description ? ` · ${item.description}` : ''}`}</Text></View>
       <Pressable disabled={!can} onPress={() => setPickId(picking ? null : item.id)} android_ripple={{ color: 'rgba(11,20,17,0.35)', radius: 26 }} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityRole="button" accessibilityState={{ expanded: picking }} accessibilityLabel={picking ? `إغلاق خيارات ${item.name}` : `إضافة ${item.name}`} style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center', opacity: can ? 1 : 0.35 }}><Text style={{ color: INK, fontSize: 20, fontWeight: '900', lineHeight: 22, transform: [{ rotate: picking ? '45deg' : '0deg' }] }}>+</Text></Pressable>
     </Pressable>
     {mine.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>{mine.map((line) => <View key={line.id} style={{ alignSelf: 'flex-start', paddingHorizontal: 11, paddingVertical: 4, borderRadius: 11, backgroundColor: p.tint }}><Text style={{ color: theme === 'dark' ? LIME : '#405D1B', fontSize: 11.5, fontWeight: '800' }}>{line.mode === 'request' ? 'طلب خاص' : line.mode === 'fixed' ? `${line.qty} ×` : line.mode === 'amount' ? 'بمبلغ' : 'بالوزن'} {line.mode === 'request' ? '' : lineValueLabel(line)}</Text></View>)}</View> : null}
