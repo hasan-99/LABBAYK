@@ -64,6 +64,27 @@
     </nav>
   </main>
   <script>
+  // Counting only: the page reports that it was opened and which button was pressed, so the owner sees daily
+  // numbers (no person or phone is recorded). Nothing is shown and nothing waits for it: if the report
+  // fails, the page behaves exactly the same. The key below is the app's public key, the one inside the app.
+  var labbaykCount = function (event) {
+    try {
+      var key = 'sb_publishable_0loMxYtxD3wipglWApXKag_dTxYRlW8';
+      fetch('https://ikldhwnwhbotujfyfpzy.supabase.co/rest/v1/rpc/count_download_page', {
+        method: 'POST', keepalive: true, credentials: 'omit', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', apikey: key, Authorization: 'Bearer ' + key },
+        body: JSON.stringify({ p_event: event, p_source: location.search ? 'link' : 'qr' })
+      })['catch'](function () {});
+    } catch (e) { /* counting is optional */ }
+  };
+  labbaykCount('open');
+  try {
+    document.querySelector('.store').addEventListener('click', function () { labbaykCount('store'); });
+    // Browsers where the script below does not take over keep the plain link: the press is still counted.
+    document.getElementById('direct').addEventListener('click', function () { if (!window.labbaykModern) labbaykCount('start'); });
+  } catch (e) { /* counting is optional */ }
+  </script>
+  <script>
   // The APK is served from this same address as small compressed pieces (folder apk-18/), because the release
   // file servers do not open on every network. The pieces are fetched one by one (a dropped connection only
   // repeats one piece, and a reload continues where it stopped), then unpacked on the phone into the original
@@ -79,6 +100,7 @@
       direct.href = 'intent://' + location.host + location.pathname + '#Intent;scheme=https;package=com.android.chrome;end';
       return;
     }
+    window.labbaykModern = true;
     var mb = function (n) { return (n / 1e6).toFixed(1); };
     var name = function (i) { return REL.dir + ('00' + i).slice(-3); };
     var want = function (i) { return i === REL.parts - 1 ? REL.packed - REL.part * (REL.parts - 1) : REL.part; };
@@ -158,6 +180,7 @@
       if (busy) return;
       if (apkUrl) { save.click(); return; }
       busy = true; panel.hidden = false; save.hidden = true; old.hidden = false; direct.style.opacity = '.55';
+      labbaykCount('start');
       note.textContent = 'عم ينزل التطبيق… خلّي الصفحة مفتوحة.';
       awake();
       try {
@@ -168,6 +191,7 @@
           try { apk = await unpack(); } catch (e) { await forget(); show(0); note.textContent = 'الملف ما اكتمل صح. عم نعيد التحميل…'; }
         }
         if (!apk) { note.textContent = 'ما قدرنا نجهّز الملف على هالمتصفح. جرّب متصفح Chrome، أو Google Play مع كاسر.'; return; }
+        labbaykCount('done');
         apkUrl = URL.createObjectURL(apk); save.href = apkUrl; save.hidden = false; bar.value = 100;
         $('percent').textContent = '100%'; $('amount').textContent = mb(REL.size) + ' ميغا';
         note.textContent = 'الملف جاهز. إذا ما بلّش الحفظ لحالو اكبس «احفظ التطبيق»، وبعدها افتحه من التنزيلات وثبّته.';
