@@ -21,6 +21,7 @@ import { getBackendHealth, subscribeBackendHealth, type BackendHealth } from '@/
 import { loginPhoneLabel, ltrText } from '@/lib/phone-login';
 import { asciiDigits } from '@/lib/driver-application';
 import { AdminAccountCard } from '@/components/AdminAccountCard';
+import { OrderConfirmDialog } from '@/components/OrderConfirmDialog';
 import { DownloadCountsCard } from '@/components/DownloadCountsCard';
 import { LoginPhoneCard } from '@/components/LoginPhoneCard';
 import { LoginEmailCard } from '@/components/LoginEmailCard';
@@ -411,7 +412,7 @@ const CustomerFooter = memo(function CustomerFooter({ tab, previousTab, notifica
   </>;
 });
 
-function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress = null }: { userId: string; onBack: () => void; backLabel: string; onAddressSaved: (address: Address) => void; initialAddress?: SavedAddress | null }) {
+function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress = null, returnOnSave = false }: { userId: string; onBack: () => void; backLabel: string; onAddressSaved: (address: Address) => void; initialAddress?: SavedAddress | null; returnOnSave?: boolean }) {
   const { colors: c, styles: s } = useMobileTheme();
   const online = useInternetAvailable();
   const [addresses, setAddresses] = useState<Address[]>([]);
@@ -533,7 +534,7 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress
     setAddresses((current) => [savedAddress!, ...current.filter((address) => address.id !== editingAddress?.id && address.id !== savedAddress!.id)]);
     onAddressSaved(savedAddress);
     setMessage(addedAddress ? 'انحفظ عنوان التوصيل.' : 'انحفظ تعديل عنوان التوصيل.');
-    if (addedAddress) onBack();
+    if (addedAddress || returnOnSave) onBack();
   };
 
   if (addressLoading) return <View style={s.addressPage} accessibilityRole="progressbar" accessibilityLabel="تحميل العنوان">
@@ -4599,6 +4600,10 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [notificationOrderId,setNotificationOrderId]=useState<string|null>(null);
   const [orderFilter,setOrderFilter]=useState<'all'|'live'|'done'>('all');
   const [addressSummary, setAddressSummary] = useState('ما تحدد لسه');
+  // The check-before-sending window: 'ask' before the order goes, 'done' once it has arrived.
+  const [confirm, setConfirm] = useState<'ask' | 'done' | null>(null);
+  // «تغيير» in that window opens the address page; coming back from it reopens the window.
+  const [confirmReturn, setConfirmReturn] = useState(false);
   const [addressId, setAddressId] = useState('');
   const addressIdRef = useRef('');
   const [selectedAddress, setSelectedAddress] = useState<SavedAddress | null>(null);
@@ -4639,6 +4644,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const navigate = useCallback((nextTab: string) => {
     if (nextTab === tab) return;
     if (nextTab !== 'orders') setNotificationOrderId(null);
+    if (nextTab !== 'addresses') setConfirmReturn(false);
     if (nextTab !== tab) setTabHistory((history) => [...history, tab]);
     setTab(nextTab);
   }, [tab]);
@@ -4730,6 +4736,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     const previous = tabHistory[tabHistory.length - 1] ?? 'home';
     setTabHistory((history) => history.slice(0, -1));
     setTab(previous);
+    if (confirmReturn) { setConfirmReturn(false); if (previous === 'home' && request.trim()) setConfirm('ask'); }
   };
   useEffect(() => {
     onRegisterBackAction(() => {
@@ -5082,13 +5089,22 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const arrivalOrder = !countdownOrder && activeCustomerOrders.length === 0 ? orders.find((order) => ['delivered', 'settled'].includes(order.status) && !!order.delivered_at) ?? null : null;
   const showArrival = !!arrivalOrder && !seenArrivals.includes(arrivalOrder.id);
   const bannerLabels: Record<string, string> = { requested: 'عم نجهّز طلبك', quoted: 'عم نفتش على سائق لطلبك', searching: 'عم نفتش على سائق لطلبك', accepted: 'قبل السائق طلبك', assigned: 'قبل السائق طلبك', shopping: 'السائق عم يجهّز طلبك', awaiting_approval: 'السائق عم يجهّز طلبك', purchased: 'طلبك جاهز للتوصيل', delivering: '🛵 طلبك بالطريق لعندك', disputed: 'طلبك قيد مراجعة الدعم' };
+  // What stops an order from being sent right now, as the line shown to the customer ('' when nothing does).
+  const sendBlocker = () => !draftReady ? 'عم نسترجع مسودتك المحفوظة. جرّب بعد لحظة.'
+    : !online ? 'إرسال الطلب يحتاج اتصالاً. مسودتك محفوظة على هالجهاز.'
+    : orderImages.some((image) => !image.uploaded && !image.uri) ? 'أعد اختيار الصور التي تحتاج رفعاً، ثم أرسل الطلب لإكماله.'
+    : !pendingOrderId && !addressReadyForOrder ? 'أضف عنوان تسليم بدمشق أو ريف دمشق حتى نكمل الطلب.'
+    : !pendingOrderId && (!addressId || !request.trim()) ? 'اختار العنوان واكتب تفاصيل طلبك.' : '';
+  // A new order is checked by the customer first (address + order); finishing or repeating one already sent is not asked again.
+  const askBeforeSending = () => {
+    const blocker = sendBlocker();
+    if (blocker) { setRequestMessage(blocker); return; }
+    Keyboard.dismiss(); setRequestMessage(''); setConfirm('ask');
+  };
   const submitOrder = async () => {
-    if (!draftReady) { setRequestMessage('عم نسترجع مسودتك المحفوظة. جرّب بعد لحظة.'); return; }
-    if (!online) { setRequestMessage('إرسال الطلب يحتاج اتصالاً. مسودتك محفوظة على هالجهاز.'); return; }
+    const blocker = sendBlocker();
+    if (blocker) { setRequestMessage(blocker); return; }
     if (!supabase) return;
-    if (orderImages.some((image) => !image.uploaded && !image.uri)) { setRequestMessage('أعد اختيار الصور التي تحتاج رفعاً، ثم أرسل الطلب لإكماله.'); return; }
-    if (!pendingOrderId && !addressReadyForOrder) { setRequestMessage('أضف عنوان تسليم بدمشق أو ريف دمشق حتى نكمل الطلب.'); return; }
-    if (!pendingOrderId && (!addressId || !request.trim())) { setRequestMessage('اختار العنوان واكتب تفاصيل طلبك.'); return; }
     // Feedback first: the button switches to its busy state before any storage or network work.
     setSending(true); setRequestMessage(''); attemptedKey.current = requestKey.current;
     await saveCustomerOrderDraft(userId, { storeOrder: storeOrder ?? undefined, schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, loyaltyPointsToRedeem: loyaltyPointsSelected, idempotencyKey: requestKey.current, pendingOrderId: pendingOrderId || undefined, images: orderImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
@@ -5195,8 +5211,10 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     forgetKeptOrderPhotos(userId);
     forgetOrderImages('order-images', orderId);
     refreshOrdersRef.current?.();
-    requestKey.current = newRequestKey(); setRequest(''); setLoyaltyPointsSelected(0); setStoreOrder(null); setOrderImages([]); setPendingOrderId(''); setRequestMessage('وصلنا طلبك! الإدارة رح تحدد أجرة التوصيل وتتابع إسناده لسائق.'); navigate('orders');
+    requestKey.current = newRequestKey(); setRequest(''); setLoyaltyPointsSelected(0); setStoreOrder(null); setOrderImages([]); setPendingOrderId(''); setRequestMessage(''); setConfirm('done');
   };
+  // Sent from the check window: it stays open while sending, turns into «وصلنا طلبك» on success, and closes on a failure so the reason shows under the button.
+  const confirmAndSend = async () => { await submitOrder(); setConfirm((current) => current === 'done' ? current : null); };
   const pickOrderImages = async () => {
     if (sending || preparingPhotos || awaitingConfirm) return;
     const result = await launchPhotoPicker({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 3 - orderImages.length, quality: 0.65, exif: false });
@@ -5319,12 +5337,13 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   if (homeReady) setHomeSettled(true);
   return <SafeAreaView style={s.safe}>
     <WelcomeOfferModal offer={welcomeOffer} visible={welcomeOpen} onClose={() => setWelcomeOpen(false)} onStart={() => { setWelcomeOpen(false); navigate('home'); }} />
+    <OrderConfirmDialog palette={c} light={theme === 'light'} phase={confirm} address={addressSummary} request={request} storeName={storeOrder?.store ?? null} photos={orderImages.length} busy={sending} busyLabel={uploadStep ? `عم نرفع الصورة ${uploadStep.index} من ${uploadStep.total}` : 'جاري إرسال طلبك'} onConfirm={() => void confirmAndSend()} onBack={() => setConfirm(null)} onChangeAddress={() => { setConfirm(null); setConfirmReturn(true); navigate('addresses'); }} onFollow={() => { setConfirm(null); navigate('orders'); }} onDone={() => setConfirm(null)} />
     <View accessibilityRole="main" style={{flex:1}}>
       <View style={s.header}><View style={s.brand}><View style={s.brandMark}><Image source={require('../../assets/images/labbayk-delivery-logo.png')} style={s.brandLogo} contentFit="contain" accessibilityLabel="شعار لَبّيك"/></View><View><Text style={s.brandName}>لَبّيك</Text><Text style={s.brandTag}>اطلب، والباقي علينا.</Text></View></View><View style={s.headerActions}><Pressable onPress={() => navigate('notifications')} accessibilityRole="button" accessibilityLabel={notificationCount > 0 ? `التنبيهات، ${notificationCount} غير مقروء` : 'التنبيهات'} style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center', marginLeft: 6 }}><SymbolView name={{ ios: notificationCount > 0 ? 'bell.badge.fill' : 'bell.fill', android: notificationCount > 0 ? 'notifications_active' : 'notifications', web: notificationCount > 0 ? 'notifications_active' : 'notifications' }} tintColor={notificationCount > 0 ? c.primary : c.text} size={21} />{notificationCount > 0 ? <View style={[s.navigationNotificationBadge, { top: -4, right: undefined, left: -4, backgroundColor: '#FF4D4D', borderColor: c.background }]}><Text style={[s.navigationNotificationBadgeText, { color: '#FFFFFF' }]}>{notificationCount > 99 ? '99+' : notificationCount}</Text></View> : null}</Pressable></View></View>
       <StickySlotProvider slot={storeBarSlot}><View style={{flex:1}}>
       <KeyboardScroll ref={bodyScrollRef} style={s.bodyScroll} contentContainerStyle={s.content} scrollEventThrottle={tab === 'stores' ? 32 : undefined} refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={() => void pullRefresh()} tintColor={c.primary} colors={[c.primary]} progressBackgroundColor={c.surface} />}>
       <StaggeredSections instant transitionKey={`${tab}-${tab === 'orders' && ordersLoading ? 'loading' : 'ready'}`}>
-      {tab === 'stores' ? <EntranceSection transitionKey={tab}><StoresFlow stores={storesData.stores} loading={storesData.loading} failed={storesData.failed} online={online} theme={theme} openStoreId={openStoreId} onOpenStore={setOpenStoreId} lines={linesForOpenStore} onAddLine={addStoreLine} onAddCustomLine={addCustomStoreLine} onRefresh={() => void storesData.refresh(true)} onLoadItems={storesData.loadItems} onAnywhere={() => navigate('home')} scrollRef={bodyScrollRef} /></EntranceSection> : tab === 'offers' ? <EntranceSection transitionKey={tab}><OffersScreen balance={loyaltyBalance} lifetime={lifetimePointsEarned} enabled={offerEnabled} onBack={goBack} /></EntranceSection> : tab === 'addresses' ? <EntranceSection transitionKey={tab}><AddressBook userId={userId} onBack={goBack} backLabel={`العودة إلى ${tabHistory[tabHistory.length - 1] === 'profile' ? 'حسابي' : 'الرئيسية'}`} initialAddress={selectedAddress} onAddressSaved={(address) => { const saved: SavedAddress = { id: address.id, label: address.label, street: address.street, city: address.city, neighborhood: address.neighborhood, contact_phone: address.contact_phone, building: address.building, landmark: address.landmark }; addressIdRef.current = address.id; setAddressId(address.id); setAddressSummary(`${address.label} · ${address.neighborhood}`); setSelectedAddress(saved); writePersisted(cacheKey(userId, 'customer-address'), saved); }} /></EntranceSection> : tab === 'home' && !homeSettled ? <CustomerHomeSkeleton /> : tab === 'home' ? <>
+      {tab === 'stores' ? <EntranceSection transitionKey={tab}><StoresFlow stores={storesData.stores} loading={storesData.loading} failed={storesData.failed} online={online} theme={theme} openStoreId={openStoreId} onOpenStore={setOpenStoreId} lines={linesForOpenStore} onAddLine={addStoreLine} onAddCustomLine={addCustomStoreLine} onRefresh={() => void storesData.refresh(true)} onLoadItems={storesData.loadItems} onAnywhere={() => navigate('home')} scrollRef={bodyScrollRef} /></EntranceSection> : tab === 'offers' ? <EntranceSection transitionKey={tab}><OffersScreen balance={loyaltyBalance} lifetime={lifetimePointsEarned} enabled={offerEnabled} onBack={goBack} /></EntranceSection> : tab === 'addresses' ? <EntranceSection transitionKey={tab}><AddressBook userId={userId} onBack={goBack} returnOnSave={confirmReturn} backLabel={`العودة إلى ${tabHistory[tabHistory.length - 1] === 'profile' ? 'حسابي' : 'الرئيسية'}`} initialAddress={selectedAddress} onAddressSaved={(address) => { const saved: SavedAddress = { id: address.id, label: address.label, street: address.street, city: address.city, neighborhood: address.neighborhood, contact_phone: address.contact_phone, building: address.building, landmark: address.landmark }; addressIdRef.current = address.id; setAddressId(address.id); setAddressSummary(`${address.label} · ${address.neighborhood}`); setSelectedAddress(saved); writePersisted(cacheKey(userId, 'customer-address'), saved); }} /></EntranceSection> : tab === 'home' && !homeSettled ? <CustomerHomeSkeleton /> : tab === 'home' ? <>
       {tab === 'home' && showArrival && arrivalOrder && <DeliveryArrivalCard deliveredAt={arrivalOrder.delivered_at} online={online} onPress={() => { setSeenArrivals((ids) => [...ids, arrivalOrder.id]); setNotificationOrderId(arrivalOrder.id); navigate('orders'); }} />}
       {tab === 'home' && countdownOrder && <DeliveryCountdownCard acceptedAt={countdownOrder.accepted_at} status={countdownOrder.status} online={online} onPress={() => { setOrderFilter('live'); navigate('orders'); }} />}
       {tab === 'home' && !countdownOrder && activeCustomerOrders.length > 0 && <Pressable onPress={() => { setOrderFilter('live'); navigate('orders'); }} accessibilityRole="button" accessibilityLabel={activeCustomerOrders.length === 1 ? `${bannerLabels[activeCustomerOrders[0].status] ?? 'طلبك جارٍ'}. تتبّع الطلب` : `لديك ${activeCustomerOrders.length} طلبات جارية. عرض`} style={{ backgroundColor: c.surface, borderColor: '#3F6A2E', borderWidth: 1, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 10, gap: 8, marginBottom: 10 }}>
@@ -5365,7 +5384,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         </View>
       </View>
       <View style={[s.note, sending && { opacity: 0.45 }]}><Text style={s.noteIcon}>ⓘ</Text><Text style={s.noteText}>بعد إرسال الطلب، الإدارة بتحدد أجرة التوصيل وبتعيّن سائق أو بتبعته للسائقين المتاحين. الدفع كاش عند الاستلام.</Text></View>
-      <Pressable disabled={sending || preparingPhotos || !draftReady || !online} onPress={() => { if (!hasAddress) { navigate('addresses'); return; } void submitOrder(); }} style={[s.submit, (sending || preparingPhotos || !draftReady || !online)&&s.disabled]} accessibilityRole="button">{sending ? <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 10 }}><Text style={s.submitText}>{uploadStep ? `عم نرفع الصورة ${uploadStep.index} من ${uploadStep.total}` : 'جاري إرسال طلبك'}</Text><ActivityIndicator color="#0B1411" /></View> : <Text style={s.submitText}>{!hasAddress?'إضافة عنوان تسليم':!online?'بانتظار الاتصال':preparingPhotos?'عم نجهّز الصور…':pendingOrderId?'إكمال رفع الصور وإرسال الطلب':awaitingConfirm?'أعد الإرسال':'إرسال الطلب'}</Text>}</Pressable>
+      <Pressable disabled={sending || preparingPhotos || !draftReady || !online} onPress={() => { if (!hasAddress) { navigate('addresses'); return; } if (pendingOrderId || awaitingConfirm) { void submitOrder(); return; } askBeforeSending(); }} style={[s.submit, (sending || preparingPhotos || !draftReady || !online)&&s.disabled]} accessibilityRole="button">{sending ? <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 10 }}><Text style={s.submitText}>{uploadStep ? `عم نرفع الصورة ${uploadStep.index} من ${uploadStep.total}` : 'جاري إرسال طلبك'}</Text><ActivityIndicator color="#0B1411" /></View> : <Text style={s.submitText}>{!hasAddress?'إضافة عنوان تسليم':!online?'بانتظار الاتصال':preparingPhotos?'عم نجهّز الصور…':pendingOrderId?'إكمال رفع الصور وإرسال الطلب':awaitingConfirm?'أعد الإرسال':'إرسال الطلب'}</Text>}</Pressable>
       </> : tab === 'orders' ? <View style={s.orderPage}><StaggeredSections transitionKey={`${tab}-orders`}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4, marginBottom: 2 }}>
           <View><Text style={s.accountPageTitle}>طلباتي</Text></View>
