@@ -2977,7 +2977,7 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
     if (!supabase) return;
     const client = supabase;
     // The application's first and last name name a driver whose account has no display name yet.
-    const driversWith = (columns: string) => client.from('driver_profiles').select(columns).order('created_at', { ascending: false }).returns<AdminDriverRow[]>();
+    const driversWith = (columns: string) => client.from('driver_profiles').select(columns).neq('review_status', 'rejected').order('created_at', { ascending: false }).returns<AdminDriverRow[]>();
     let [driverResult, orderResult] = await Promise.all([
       driversWith('user_id,review_status,vehicle_description,created_at,is_online,first_name,last_name'),
       client.from('orders').select('driver_id').in('status', ['accepted', 'assigned', 'shopping', 'awaiting_approval', 'purchased', 'delivering']),
@@ -3022,9 +3022,9 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
   useEffect(() => { onBadge('drivers', pending.length); }, [pending.length, onBadge]);
   const applicationNames = useMemo(() => Object.fromEntries(rows.flatMap((row) => { const full = [row.first_name, row.last_name].filter((part) => part?.trim()).join(' ').trim(); return full ? [[row.user_id, full]] : []; })), [rows]);
   const nameOf = (id: string) => names[id] || applicationNames[id] || '#' + id.slice(0, 6);
-  // متاح: approved, online and free. مشغول: has an order on the way. غير متصل: everyone else (offline, suspended, rejected).
+  // متاح: approved, online and free. مشغول: has an order on the way. غير متصل: everyone else (offline or suspended).
   const kindOf = (row: AdminDriverRow): 'free' | 'busy' | 'off' => row.review_status === 'approved' && busyDrivers[row.user_id] ? 'busy' : row.review_status === 'approved' && row.is_online ? 'free' : 'off';
-  const members = rows.filter((row) => row.review_status !== 'pending');
+  const members = rows.filter((row) => row.review_status !== 'pending' && row.review_status !== 'rejected');
   const kindCount = { free: 0, busy: 0, off: 0 };
   for (const row of members) kindCount[kindOf(row)] += 1;
   const team = members.filter((row) => segment === 'all' || kindOf(row) === segment).sort((x, y) => ({ free: 0, busy: 1, off: 2 })[kindOf(x)] - ({ free: 0, busy: 1, off: 2 })[kindOf(y)]);
@@ -3040,7 +3040,7 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
     setMessage(approved ? 'تم قبول السائق.' : 'تم رفض الطلب.'); await refreshNow();
     return true;
   };
-  const statusOf = (row: AdminDriverRow): { label: string; tone: keyof typeof adminTone | 'mute' } => row.review_status === 'suspended' ? { label: 'موقوف مؤقتاً', tone: 'bad' } : row.review_status === 'rejected' ? { label: 'مرفوض', tone: 'mute' } : !row.is_online ? { label: 'غير متصل', tone: 'mute' } : busyDrivers[row.user_id] ? { label: 'عنده طلب', tone: 'warn' } : { label: 'متاح', tone: 'ok' };
+  const statusOf = (row: AdminDriverRow): { label: string; tone: keyof typeof adminTone | 'mute' } => row.review_status === 'suspended' ? { label: 'موقوف مؤقتاً', tone: 'bad' } : !row.is_online ? { label: 'غير متصل', tone: 'mute' } : busyDrivers[row.user_id] ? { label: 'عنده طلب', tone: 'warn' } : { label: 'متاح', tone: 'ok' };
   const avatar = (id: string) => <View style={{ width: 40, height: 40, borderRadius: 20, overflow: 'hidden', borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}>{avatarUrls[id] ? <Image source={avatarSource(avatarUrls[id], avatarPaths[id] ?? null)} cachePolicy="memory-disk" style={{ width: '100%', height: '100%' }} contentFit="cover" accessibilityLabel={`صورة ${nameOf(id)}`} /> : <Text style={{ color: color.primary, fontSize: 16, fontWeight: '900' }}>{nameOf(id).slice(0, 1)}</Text>}</View>;
   const approveInline = async (id: string) => {
     if (!(await confirmPositive('اعتماد السائق؟', `${nameOf(id)} رح يصير سائق ويقدر يستقبل طلبات.`, 'اعتماد'))) return;
@@ -4154,8 +4154,12 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     if (!fee || !Number.isSafeInteger(amount) || amount < 0 || amount > 100000000) { setMessage('أدخل أجرة توصيل صحيحة.'); return; }
     if (mode === 'driver' && !driverId) { setMessage('اختر السائق الذي تريد إسناد الطلب له.'); return; }
     setBusy(true);
-    const { data, error } = await supabase.rpc('admin_price_and_dispatch_order', { p_order_id: sheet.id, p_fee_minor: amount, p_driver_id: mode === 'driver' ? driverId : null, p_reason: reason.trim() });
+    const { data, error } = await supabase.rpc('admin_price_and_dispatch_checked', { p_order_id: sheet.id, p_expected_quote_at: sheet.delivery_quote_set_at, p_fee_minor: amount, p_driver_id: mode === 'driver' ? driverId : null, p_reason: reason.trim() });
     setBusy(false);
+    if (error?.message === 'Order quote changed') {
+      setSheet(null); setPricingOpen(false); await refreshNow();
+      setMessage('تم تسعير الطلب من أدمن تاني. افتح الطلب من جديد لتشوف السعر.'); return;
+    }
     if (error) { setMessage('ما قدرنا نحفظ الأجرة أو نرسل الطلب. تأكد من توفر السائق وحاول مرة ثانية.'); return; }
     setSheet(null); setPricingOpen(false); await refreshNow();
     setMessage(mode === 'driver' ? 'تم تحديد الأجرة وإرسال الطلب للسائق المحدد، بانتظار رده.' : data ? `تم إرسال العرض إلى ${data} سائق متاح؛ أول من يقبل يحصل على الطلب.` : 'تم حفظ الأجرة، ولا يوجد سائق متاح حالياً. أعد الإرسال عند توفر سائق.');

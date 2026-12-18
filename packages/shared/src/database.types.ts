@@ -1398,6 +1398,10 @@ export type Database = {
         }
         Returns: string
       }
+      admin_price_and_dispatch_checked: {
+        Args: { p_order_id: string; p_fee_minor: number; p_driver_id: string | null; p_reason: string; p_expected_quote_at: string | null }
+        Returns: number
+      }
       admin_price_and_dispatch_order: {
         Args: { p_order_id: string; p_fee_minor: number; p_driver_id: string | null; p_reason: string }
         Returns: number
