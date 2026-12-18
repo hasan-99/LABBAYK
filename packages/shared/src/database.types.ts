@@ -1523,6 +1523,10 @@ export type Database = {
         Args: never
         Returns: boolean
       }
+      get_download_page_counts: {
+        Args: never
+        Returns: Json
+      }
       get_welcome_offer: {
         Args: never
         Returns: { enabled: boolean; free_orders: number; remaining: number; order_ids: string[]; started_at: string | null }[]

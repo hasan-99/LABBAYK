@@ -21,6 +21,7 @@ import { getBackendHealth, subscribeBackendHealth, type BackendHealth } from '@/
 import { loginPhoneLabel, ltrText } from '@/lib/phone-login';
 import { asciiDigits } from '@/lib/driver-application';
 import { AdminAccountCard } from '@/components/AdminAccountCard';
+import { DownloadCountsCard } from '@/components/DownloadCountsCard';
 import { LoginPhoneCard } from '@/components/LoginPhoneCard';
 import { LoginEmailCard } from '@/components/LoginEmailCard';
 import { clearCustomerOrderDraft, clearCustomerOrdersSnapshot, loadCustomerOrderDraft, loadCustomerOrdersSnapshot, saveCustomerOrderDraft, saveCustomerOrdersSnapshot, type CustomerOrderImageDraft, type CustomerOrderSnapshot } from '@/lib/customer-order-draft';
@@ -3621,6 +3622,7 @@ function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnre
   const adminTone = useAdminTone();
   const [loyalty, setLoyalty] = useState<boolean | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [countsRound, setCountsRound] = useState(0);
   const loadLoyalty = useCallback(async () => {
     if (!supabase) return;
     const { data, error } = await supabase.from('app_offers').select('loyalty_enabled').eq('id', 1).maybeSingle();
@@ -3636,12 +3638,14 @@ function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnre
   const refresh = async () => {
     if (!supabase || refreshing) return;
     setRefreshing(true);
+    setCountsRound((round) => round + 1);
     try { await Promise.all([loadLoyalty(), supabase.auth.refreshSession().catch(() => undefined)]); }
     finally { setRefreshing(false); }
   };
   const toggle = <View style={{ width: 46, height: 27, borderRadius: 14, backgroundColor: theme === 'dark' ? color.primary : color.border, justifyContent: 'center', paddingHorizontal: 3 }}><View style={{ alignSelf: theme === 'dark' ? 'flex-start' : 'flex-end', width: 21, height: 21, borderRadius: 11, backgroundColor: '#F5F5F5' }} /></View>;
   return <AdminTabShell title="حسابي والإعدادات" subtitle="" onRefresh={() => void refresh()} refreshing={refreshing}>
     <AdminAccountCard palette={color} email={email} onEdit={() => onOpen('accountEdit')} />
+    <DownloadCountsCard palette={color} round={countsRound} />
     <AdminGroup title="متابعة">
       <AdminListRow title="ملاحظات المستخدمين" hint="اقتراحات ومشاكل من التطبيق" symbol={{ ios: 'bubble.left', android: 'chat_bubble_outline', web: 'chat_bubble_outline' }} onPress={() => onOpen('feedback')} trailing={feedbackUnread ? <AdminPill label={`${feedbackUnread} جديدة`} tone="warn" /> : undefined} />
       <AdminListRow title="سجل البلاغات" hint="المحلولة · المفتوحة بتطلع بـ«بدها قرارك» بالطلبات" symbol={{ ios: 'flag', android: 'flag', web: 'flag' }} onPress={() => onOpen('reports')} />
