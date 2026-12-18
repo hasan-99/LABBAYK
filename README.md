@@ -1,4 +1,3 @@
-
 # LABBAYK Android downloads
 
 Static GitHub Pages entry point for the public APK and the owner publishing tools. The public download links directly to the latest stable release asset named `LABBAYK.apk`. Printed QR codes can continue using that existing direct URL.
