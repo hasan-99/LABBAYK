@@ -35,7 +35,7 @@ assert.equal((await m.loadCustomerOrderDraft('u')).storeOrder, undefined, 'a mal
 
 // «طلباتي» snapshot: the text is kept (shortened), finished and cancelled orders stay, driver and delivery time survive.
 const ORDER = '11111111-2222-4333-8444-555555555555';
-const order = { id: ORDER, status: 'delivering', delivery_fee_minor: 5000, delivery_quote_set_at: null, delivery_quote_approved_at: null, purchase_amount_minor: null, purchase_approved_at: null, created_at: new Date().toISOString(), accepted_at: null, delivery_proof_path: null, loyalty_points_redeemed: 0, loyalty_discount_minor: 0, request_text: 'خ'.repeat(m.SNAPSHOT_TEXT_LIMIT + 50), driver_id: 'd1', delivered_at: null, secret_extra: 'x' };
+const order = { id: ORDER, status: 'delivering', delivery_fee_minor: 5000, delivery_quote_set_at: null, delivery_quote_approved_at: null, purchase_amount_minor: null, purchase_approved_at: null, created_at: new Date().toISOString(), accepted_at: null, delivery_proof_path: null, loyalty_discount_minor: 0, request_text: 'خ'.repeat(m.SNAPSHOT_TEXT_LIMIT + 50), driver_id: 'd1', delivered_at: null, secret_extra: 'x' };
 await m.saveCustomerOrdersSnapshot('u', [order, { ...order, id: ORDER.replace('1111', '2222'), status: 'cancelled', request_text: 'قصير' }, { ...order, id: ORDER.replace('1111', '3333'), status: 'not-a-status' }]);
 const snapshot = await m.loadCustomerOrdersSnapshot('u');
 assert.equal(snapshot.orders.length, 2, 'unknown statuses are dropped, cancelled ones kept');

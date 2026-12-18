@@ -10,13 +10,12 @@ export type CustomerOrderDraft = {
   request: string;
   addressId: string;
   idempotencyKey: string;
-  loyaltyPointsToRedeem?: 0 | 3 | 4 | 5;
   pendingOrderId?: string;
   images?: CustomerOrderImageDraft[];
   storeOrder?: CustomerOrderStoreDraft;
 };
 
-type OrderSummary = Pick<Database['public']['Tables']['orders']['Row'], 'id'|'status'|'delivery_fee_minor'|'delivery_quote_set_at'|'delivery_quote_approved_at'|'purchase_amount_minor'|'purchase_approved_at'|'created_at'|'accepted_at'|'delivery_proof_path'|'loyalty_points_redeemed'|'loyalty_discount_minor'|'request_text'> & { driver_id?: string | null; delivered_at?: string | null };
+type OrderSummary = Pick<Database['public']['Tables']['orders']['Row'], 'id'|'status'|'delivery_fee_minor'|'delivery_quote_set_at'|'delivery_quote_approved_at'|'purchase_amount_minor'|'purchase_approved_at'|'created_at'|'accepted_at'|'delivery_proof_path'|'loyalty_discount_minor'|'request_text'> & { driver_id?: string | null; delivered_at?: string | null };
 /** The customer's own order text is kept (shortened) so «طلباتي» is readable straight away and offline. */
 export const SNAPSHOT_TEXT_LIMIT = 300;
 export type CustomerOrderSnapshot = { schemaVersion: 1; orders: OrderSummary[]; syncedAt: string };
@@ -58,14 +57,13 @@ export const loadCustomerOrderDraft = (userId: string) => enqueue(async (): Prom
     if (!validImages) { await removeOfflineItem(storageKey(userId)); return null; }
     const images = (draft.images ?? []) as CustomerOrderImageDraft[];
     const pendingOrderId = typeof draft.pendingOrderId === 'string' && /^[a-f0-9-]{36}$/i.test(draft.pendingOrderId) ? draft.pendingOrderId : undefined;
-    const loyaltyPointsToRedeem = draft.loyaltyPointsToRedeem === 3 || draft.loyaltyPointsToRedeem === 4 || draft.loyaltyPointsToRedeem === 5 ? draft.loyaltyPointsToRedeem : 0;
     // The store link only counts while the order lines it wrote are still at the start of the text.
     const so = draft.storeOrder as Partial<CustomerOrderStoreDraft> | undefined;
     const storeOrder = so && typeof so === 'object' && typeof so.block === 'string' && so.block.length > 0 && so.block.length <= 3000 && draft.request.startsWith(so.block)
       && typeof so.store === 'string' && so.store.length <= 120 && typeof so.summary === 'string' && so.summary.length <= 300
       && typeof so.storeId === 'string' && /^[a-f0-9-]{36}$/i.test(so.storeId)
       ? { block: so.block, store: so.store, storeId: so.storeId, summary: so.summary } : undefined;
-    return { schemaVersion: 1, savedAt: new Date(savedAt).toISOString(), request: draft.request, addressId: draft.addressId, idempotencyKey: draft.idempotencyKey, loyaltyPointsToRedeem, pendingOrderId, images, storeOrder };
+    return { schemaVersion: 1, savedAt: new Date(savedAt).toISOString(), request: draft.request, addressId: draft.addressId, idempotencyKey: draft.idempotencyKey, pendingOrderId, images, storeOrder };
   } catch {
     // This catch only covers parsing/validation. Storage read failures are handled above.
     await removeOfflineItem(storageKey(userId)).catch(() => {});
@@ -84,7 +82,7 @@ export const clearCustomerOrderDraft = (userId: string) => enqueue(async () => {
 });
 
 const activeOrderStatuses = new Set(['requested','quoted','searching','accepted','assigned','shopping','awaiting_approval','purchased','delivering','delivered','disputed','settled','cancelled']);
-const summaryFields: (keyof OrderSummary)[] = ['id','status','delivery_fee_minor','delivery_quote_set_at','delivery_quote_approved_at','purchase_amount_minor','purchase_approved_at','created_at','accepted_at','loyalty_points_redeemed','loyalty_discount_minor','delivery_proof_path','driver_id','delivered_at'];
+const summaryFields: (keyof OrderSummary)[] = ['id','status','delivery_fee_minor','delivery_quote_set_at','delivery_quote_approved_at','purchase_amount_minor','purchase_approved_at','created_at','accepted_at','loyalty_discount_minor','delivery_proof_path','driver_id','delivered_at'];
 const shortText = (value: unknown) => typeof value === 'string' ? value.slice(0, SNAPSHOT_TEXT_LIMIT) : '';
 const optionalString = (value: unknown) => typeof value === 'string' ? value : null;
 
@@ -118,7 +116,7 @@ export const loadCustomerOrdersSnapshot = (userId: string) => enqueue(async (): 
       && (order.delivery_quote_set_at === null || typeof order.delivery_quote_set_at === 'string')
       && (order.delivery_quote_approved_at === null || typeof order.delivery_quote_approved_at === 'string')
       && (order.purchase_approved_at === null || typeof order.purchase_approved_at === 'string'))
-      .map((order) => ({ ...order, request_text: shortText(order.request_text), driver_id: optionalString(order.driver_id), delivered_at: optionalString(order.delivered_at), loyalty_points_redeemed: Number(order.loyalty_points_redeemed ?? 0), loyalty_discount_minor: Number(order.loyalty_discount_minor ?? 0) }));
+      .map((order) => ({ ...order, request_text: shortText(order.request_text), driver_id: optionalString(order.driver_id), delivered_at: optionalString(order.delivered_at), loyalty_discount_minor: Number(order.loyalty_discount_minor ?? 0) }));
     const result: CustomerOrderSnapshot = { schemaVersion: 1, orders: orders.slice(0, 30), syncedAt: new Date(syncedAt).toISOString() };
     if (legacySnapshot) await setOfflineItem(snapshotKey(userId), JSON.stringify(result));
     return result;
