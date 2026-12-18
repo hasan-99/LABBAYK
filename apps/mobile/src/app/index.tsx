@@ -23,6 +23,7 @@ import { asciiDigits } from '@/lib/driver-application';
 import { AdminAccountCard } from '@/components/AdminAccountCard';
 import { OrderConfirmDialog } from '@/components/OrderConfirmDialog';
 import { DeliveryClosedBanner } from '@/components/DeliveryClosedBanner';
+import { AdminAnnouncement } from '@/components/AdminAnnouncement';
 import { DeliveryHoursCard } from '@/components/DeliveryHoursCard';
 import { closedCopy, openUntilLine, useDeliveryStatus } from '@/lib/delivery-hours';
 import { DownloadCountsCard } from '@/components/DownloadCountsCard';
@@ -2552,7 +2553,7 @@ function timeAgo(iso: string) {
 type AdminTabKey = 'orders' | 'drivers' | 'money' | 'stores';
 type AdminBadgeKey = AdminTabKey | 'account';
 type AdminBadgeSetter = (key: AdminBadgeKey, count: number) => void;
-type AdminPage = 'account' | 'accountEdit' | 'feedback' | 'reports' | 'loyalty';
+type AdminPage = 'account' | 'accountEdit' | 'feedback' | 'reports' | 'loyalty' | 'announce';
 // What every admin screen needs from the workspace: whether the bottom bar covers the bottom of the screen.
 type AdminChrome = { tabBar: boolean };
 const AdminChromeContext = createContext<AdminChrome | null>(null);
@@ -3656,6 +3657,7 @@ function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnre
       <AdminListRow title="سجل البلاغات" hint="المحلولة · المفتوحة بتطلع بـ«بدها قرارك» بالطلبات" symbol={{ ios: 'flag', android: 'flag', web: 'flag' }} onPress={() => onOpen('reports')} />
     </AdminGroup>
     <AdminGroup title="إعدادات العمل">
+      <AdminListRow title="إشعار للزباين" hint="اكتب عنوان ونص وابعتو لكل الزباين" symbol={{ ios: 'megaphone', android: 'campaign', web: 'campaign' }} onPress={() => onOpen('announce')} />
       <AdminListRow title="عروض لَبّيك" hint="خصم النقاط: 3 = 20% · 4 = 30% · 5 = 40%" symbol={{ ios: 'gift', android: 'redeem', web: 'redeem' }} onPress={() => onOpen('loyalty')} trailing={loyalty === null ? undefined : <AdminPill label={loyalty ? 'شغّال' : 'موقوف'} tone={loyalty ? 'ok' : 'mute'} />} />
     </AdminGroup>
     <AdminGroup title="التطبيق">
@@ -3762,6 +3764,7 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
     {page === 'feedback' ? <AdminFeedbackPage onBack={toAccount} onSeen={clearFeedbackBadge} /> : null}
     {page === 'reports' ? <AdminReportsPage userId={userId} onBack={toAccount} /> : null}
     {page === 'loyalty' ? <AdminLoyaltyPage onBack={toAccount} /> : null}
+    {page === 'announce' ? <AdminTabShell title="إشعار للزباين" subtitle="" onBack={toAccount}><AdminAnnouncement palette={color} light={theme === 'light'} /></AdminTabShell> : null}
     {tabBar ? <AdminTabBar current={page === 'account' ? 'account' : tab} badges={badges} theme={theme} onOpen={openBar} /> : null}
   </View></AdminChromeContext.Provider>;
 }
