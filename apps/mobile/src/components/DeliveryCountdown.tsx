@@ -5,7 +5,7 @@ import { SvgXml } from 'react-native-svg';
 import { AppText as Text } from '@/components/AppText';
 import { supabase } from '@/lib/supabase';
 import { arrivalSecondsLeft, computeCountdown, estimateServerOffset, formatClock, formatEta, hasCountdown, journeyLine, parseAcceptedAt, toArabicDigits, type Countdown } from '@/lib/delivery-countdown';
-import { BAG_XML, JASMINE_XML, PALETTES, RAIN_XML, SCOOTER_VIEWBOX, SCOOTER_WHEELS, SKY_HEIGHT, SPOKES_XML, TILE, cloudsXml, farXml, houseXml, midXml, nearXml, scooterXml, skyXml, streetXml, timeOfDay, type TimeOfDay } from '@/lib/delivery-scene';
+import { BAG_XML, JASMINE_XML, PALETTES, RAIN_XML, SCOOTER_VIEWBOX, SCOOTER_WHEELS, SKY_HEIGHT, SPOKES_XML, TILE, cloudsXml, farXml, houseXml, midXml, nearXml, scooterXml, skyXml, streetXml, timeOfDay, type ScenePalette, type TimeOfDay } from '@/lib/delivery-scene';
 
 // Database clock minus phone clock. Shared by every card so the request is made once, and kept
 // when the connection drops so the countdown keeps running from the last known good value.
@@ -53,7 +53,7 @@ const PHASE_COLOR = { ok: '#B7FF30', warn: '#FFB547', late: '#FF8A7A' } as const
 const CARD_HEIGHT = 132;
 
 // Loops run on the native thread. When the person asked for reduced motion they stay still.
-function useReduceMotion() {
+export function useReduceMotion() {
   const [reduce, setReduce] = useState(false);
   useEffect(() => {
     let active = true;
@@ -64,7 +64,7 @@ function useReduceMotion() {
   return reduce;
 }
 
-function useLoop(duration: number, enabled: boolean, yoyo = false) {
+export function useLoop(duration: number, enabled: boolean, yoyo = false) {
   const [value] = useState(() => new Animated.Value(0));
   useEffect(() => {
     value.setValue(0);
@@ -86,17 +86,19 @@ function useTimeOfDay() {
   return tod;
 }
 
-function ScrollingLayer({ xml, height, bottom, duration, moving, z = 1 }: { xml: string; height: number; bottom: number; duration: number; moving: boolean; z?: number }) {
+function ScrollingLayer({ xml, height, bottom, duration, moving, z = 1, reverse = false }: { xml: string; height: number; bottom: number; duration: number; moving: boolean; z?: number; reverse?: boolean }) {
   const loop = useLoop(duration, moving);
-  const translateX = loop.interpolate({ inputRange: [0, 1], outputRange: [-TILE, 0] });
+  const translateX = loop.interpolate({ inputRange: [0, 1], outputRange: reverse ? [0, -TILE] : [-TILE, 0] });
   return <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, bottom, width: TILE * 2, height, zIndex: z, transform: [{ translateX }] }}>
     <SvgXml xml={xml} width={TILE * 2} height={height} />
   </Animated.View>;
 }
 
 // The sky, sun or moon, stars, clouds, the four street layers and the road. Shared by the journey and arrival cards.
-function StreetScene({ tod, moving, dim = false }: { tod: TimeOfDay; moving: boolean; dim?: boolean }) {
-  const palette = PALETTES[tod];
+// `reverse` scrolls the street the other way (for a rider facing right) and `colors` swaps the palette;
+// the home page's living banner uses both, the order cards use neither.
+export function StreetScene({ tod, moving, dim = false, reverse = false, colors }: { tod: TimeOfDay; moving: boolean; dim?: boolean; reverse?: boolean; colors?: ScenePalette }) {
+  const palette = colors ?? PALETTES[tod];
   const layers = useMemo(() => ({ sky: skyXml(palette), far: farXml(palette), mid: midXml(palette), near: nearXml(palette), street: streetXml(palette), clouds: cloudsXml() }), [palette]);
   const lane = useLoop(500, moving);
   const laneX = lane.interpolate({ inputRange: [0, 1], outputRange: [0, -40] });
@@ -107,14 +109,14 @@ function StreetScene({ tod, moving, dim = false }: { tod: TimeOfDay; moving: boo
     <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}><SvgXml xml={layers.sky} width="100%" height="100%" /></View>
     {tod !== 'day' ? [[14, 22], [38, 12], [58, 30], [72, 10], [86, 26], [26, 40]].map(([x, y], index) => <View key={index} pointerEvents="none" style={{ position: 'absolute', left: `${x}%`, top: `${y}%`, width: 2, height: 2, borderRadius: 1, backgroundColor: '#FFFFFF', opacity: tod === 'night' ? 0.9 : 0.35 }} />) : null}
     <View pointerEvents="none" style={{ position: 'absolute', top: orb.top, left: orb.left, width: orb.size, height: orb.size, borderRadius: orb.size / 2, backgroundColor: orb.color, shadowColor: orb.color, shadowOpacity: 0.8, shadowRadius: 16, shadowOffset: { width: 0, height: 0 } }} />
-    {tod !== 'night' ? <View pointerEvents="none" style={{ position: 'absolute', top: 8, left: 0, opacity: tod === 'day' ? 0.9 : 0.35 }}><ScrollingLayer xml={layers.clouds} height={SKY_HEIGHT.clouds} bottom={0} duration={120000} moving={moving} /></View> : null}
-    <ScrollingLayer xml={layers.far} height={SKY_HEIGHT.far} bottom={30} duration={110000} moving={moving} />
-    <ScrollingLayer xml={layers.mid} height={SKY_HEIGHT.mid} bottom={30} duration={54000} moving={moving} />
-    <ScrollingLayer xml={layers.near} height={SKY_HEIGHT.near} bottom={24} duration={26000} moving={moving} />
+    {tod !== 'night' ? <View pointerEvents="none" style={{ position: 'absolute', top: 8, left: 0, opacity: tod === 'day' ? 0.9 : 0.35 }}><ScrollingLayer xml={layers.clouds} height={SKY_HEIGHT.clouds} bottom={0} duration={120000} moving={moving} reverse={reverse} /></View> : null}
+    <ScrollingLayer xml={layers.far} height={SKY_HEIGHT.far} bottom={30} duration={110000} moving={moving} reverse={reverse} />
+    <ScrollingLayer xml={layers.mid} height={SKY_HEIGHT.mid} bottom={30} duration={54000} moving={moving} reverse={reverse} />
+    <ScrollingLayer xml={layers.near} height={SKY_HEIGHT.near} bottom={24} duration={26000} moving={moving} reverse={reverse} />
     <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 26, zIndex: 2, backgroundColor: palette.street, borderTopWidth: 3, borderTopColor: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
       <Animated.View style={{ flexDirection: 'row', gap: 22, marginTop: 9, width: 1200, transform: [{ translateX: laneX }] }}>{Array.from({ length: 30 }, (_, i) => <View key={i} style={{ width: 18, height: 2.5, backgroundColor: 'rgba(255,255,255,0.75)' }} />)}</Animated.View>
     </View>
-    <ScrollingLayer xml={layers.street} height={SKY_HEIGHT.street} bottom={14} duration={10000} moving={moving} z={3} />
+    <ScrollingLayer xml={layers.street} height={SKY_HEIGHT.street} bottom={14} duration={10000} moving={moving} reverse={reverse} z={3} />
     {dim ? <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 4, backgroundColor: '#000000', opacity: 0.34 }} /> : null}
   </>;
 }

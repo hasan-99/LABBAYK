@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from 'react';
-import { AccessibilityInfo, Animated, Easing, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, TextInput, View, type LayoutChangeEvent } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, TextInput, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 import { Pressable } from '@/components/PressableFeedback';
 import { useItemSearch } from '@/lib/stores-data';
 import { Image } from 'expo-image';
@@ -7,6 +7,8 @@ import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { AppText as Text } from '@/components/AppText';
 import { useOnScrollEnd, useScrollPosition } from '@/lib/scroll-end';
 import { useStickySlot } from '@/lib/sticky-slot';
+import { useLivingLook } from '@/lib/app-look';
+import { flyToBasket, onBasketLanding, PopIn, Rise, setBasketAnchor, Springy } from '@/components/Motion';
 import {
   AMOUNT_PRESETS, MAX_AMOUNT, MAX_LINE_QTY, MAX_WEIGHT_GRAMS, PRICE_BY_SHOP, STORE_KINDS, WEIGHT_PRESETS, activeOffers, amountLabel, earnedOffers, isFixedMenuStore, linesCount, lineValueLabel, parseWhole, qtyByItem, requestedAmount, weightLabel, filterStores, groupItems, normalizeArabic, acceptsOrders, hoursLabel, isOpenNow, isPaused, isSoldOut, pauseEndLabel, itemOf, kindLabel, offerProgress, opensLabel, perkText, untilLabel,
   type Cart, type Store, type StoreIcon, type StoreKind, type StoreLine, type StoreMode, type StoreOffer, type StoreTone,
@@ -95,10 +97,15 @@ function useClock() {
 }
 const offersNoun = (n: number) => (n === 1 ? 'عرض' : 'عروض');
 
+/** Where the customer last tapped a store (screen coordinates): the store page grows in from there in the new look. */
+const lastStoreTap = { x: 200, y: 300 };
+const rememberStoreTap = (event: GestureResponderEvent) => { lastStoreTap.x = event.nativeEvent.pageX; lastStoreTap.y = event.nativeEvent.pageY; };
+
 // ---------------------------------------------------------------- circles on the home page
 export function StoreCirclesRow({ stores, loading, theme, onOpenStore, onSeeAll }: { stores: Store[] | null; loading: boolean; theme: Theme; onOpenStore: (id: string) => void; onSeeAll: () => void }) {
   const p = palettes[theme];
   const now = useClock();
+  const living = useLivingLook();
   if (!stores && !loading) return null; // never loaded and offline: say nothing rather than something wrong
   if (stores && stores.length === 0) return null; // no stores yet: the home page shows nothing about them
   return <View style={{ direction: 'rtl', marginBottom: 20 }}>
@@ -111,14 +118,14 @@ export function StoreCirclesRow({ stores, loading, theme, onOpenStore, onSeeAll 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ direction: 'rtl', marginHorizontal: -22 }} contentContainerStyle={{ flexDirection: 'row', gap: 14, paddingHorizontal: 22, paddingVertical: 4 }}>
           {stores.map((store) => {
             const n = activeOffers(store, now).length; const paused = isPaused(store, now);
-            return <Pressable key={store.id} onPress={() => onOpenStore(store.id)} accessibilityRole="button" accessibilityLabel={`${store.name}${paused ? '، معلّق مؤقتاً' : n ? `، ${n} ${offersNoun(n)}` : ''}`} style={{ width: 76, alignItems: 'center', gap: 6, opacity: paused ? 0.6 : 1 }}>
+            return <Springy on={living} key={store.id} onPressIn={rememberStoreTap} onPress={() => onOpenStore(store.id)} accessibilityRole="button" accessibilityLabel={`${store.name}${paused ? '، معلّق مؤقتاً' : n ? `، ${n} ${offersNoun(n)}` : ''}`} style={{ width: 76, alignItems: 'center', gap: 6, opacity: paused ? 0.6 : 1 }}>
               <View style={{ width: 72, height: 72, borderRadius: 36, padding: 3, backgroundColor: n && !paused ? LIME : p.border }}>
                 <View style={{ flex: 1, borderRadius: 33, borderWidth: 3, borderColor: p.bg, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}><Mark store={store} size={28} color={theme === 'dark' ? LIME : p.accent} /></View>
                 {paused ? <View style={{ position: 'absolute', top: -3, right: -3, width: 26, height: 26, borderRadius: 13, backgroundColor: p.raised, borderWidth: 3, borderColor: p.bg, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 11 }}>⏸️</Text></View> : n ? <View style={{ position: 'absolute', top: -3, right: -3, width: 26, height: 26, borderRadius: 13, backgroundColor: LIME, borderWidth: 3, borderColor: p.bg, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 11 }}>🎁</Text></View> : null}
               </View>
               <Text numberOfLines={1} style={{ color: p.text, fontSize: 12, fontWeight: '800', maxWidth: 76 }}>{store.name}</Text>
               <Text style={{ color: n && !paused ? (theme === 'dark' ? LIME : p.accent) : p.muted, fontSize: 10.5, fontWeight: '800', marginTop: -4 }}>{paused ? 'معلّق' : n ? `${n} ${offersNoun(n)}` : kindLabel(store.kind)}</Text>
-            </Pressable>;
+            </Springy>;
           })}
           <Pressable onPress={onSeeAll} accessibilityRole="button" accessibilityLabel="كل المتاجر" style={{ width: 76, alignItems: 'center', gap: 6 }}>
             <View style={{ width: 72, height: 72, borderRadius: 36, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Sym ios="arrow.left" android="arrow_back" size={26} color={p.muted} /></View>
@@ -223,10 +230,10 @@ function StoresList({ stores, loading, failed, online, theme, onOpenStore, onRef
   </View>;
 }
 
-function Cover({ store, height, now, children }: { store: Store; height: number; now: Date; children?: React.ReactNode }) {
+function Cover({ store, height, now, shift, children }: { store: Store; height: number; now: Date; shift?: Animated.AnimatedInterpolation<number>; children?: React.ReactNode }) {
   const tone = TONE[store.tone]; const art = ART[store.kind]; const open = acceptsOrders(store, now);
   return <View style={{ height, overflow: 'hidden', backgroundColor: tone.bg, filter: open ? undefined : [{ saturate: 0.45 }, { brightness: 0.85 }] }}>
-    {store.coverUri ? <>
+    <CoverArt shift={shift}>{store.coverUri ? <>
       <Image source={{ uri: store.coverUri }} cachePolicy="memory-disk" contentFit="cover" transition={150} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} accessibilityLabel={`صورة ${store.name}`} />
       <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 56, backgroundColor: 'rgba(0,0,0,0.18)' }} />
     </> : <>
@@ -234,9 +241,29 @@ function Cover({ store, height, now, children }: { store: Store; height: number;
     <Text style={{ position: 'absolute', left: 22, bottom: -4, fontSize: height > 130 ? 100 : 74, transform: [{ rotate: '-10deg' }] }}>{art[0]}</Text>
     <Text style={{ position: 'absolute', left: height > 130 ? 140 : 104, top: height > 130 ? 38 : 14, fontSize: height > 130 ? 50 : 38, opacity: 0.85, transform: [{ rotate: '12deg' }] }}>{art[1]}</Text>
     <Text style={{ position: 'absolute', left: height > 130 ? 210 : 150, bottom: height > 130 ? 26 : 10, fontSize: height > 130 ? 36 : 28, opacity: 0.6, transform: [{ rotate: '-6deg' }] }}>{art[2]}</Text>
-    </>}
+    </>}</CoverArt>
     {children}
   </View>;
+}
+/** The cover's picture. With `shift` (the new look) it slides down slower than the page scrolls. */
+function CoverArt({ shift, children }: { shift?: Animated.AnimatedInterpolation<number>; children: React.ReactNode }) {
+  if (!shift) return <>{children}</>;
+  return <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, transform: [{ translateY: shift }] }}>{children}</Animated.View>;
+}
+/** The store's name with a back button, shown at the top of the screen once its cover has scrolled away (new look). */
+const NAME_BAR = 46;
+function StickyStoreName({ store, p, theme, onBack }: { store: Store; p: Palette; theme: Theme; onBack: () => void }) {
+  const [t] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    const animation = Animated.timing(t, { toValue: 1, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [t]);
+  return <Animated.View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, height: 38, paddingHorizontal: 22, opacity: t, transform: [{ translateY: t.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }) }] }}>
+    <Pressable onPress={onBack} hitSlop={8} accessibilityRole="button" accessibilityLabel="رجوع إلى المتاجر" style={{ width: 36, height: 36, borderRadius: 12, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Sym ios="arrow.right" android="arrow_forward" size={19} color={p.text} /></Pressable>
+    <Logo store={store} size={32} p={p} theme={theme} border={0} />
+    <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: p.text, fontSize: 15.5, fontWeight: '900', textAlign: 'right' }}>{store.name}</Text>
+  </Animated.View>;
 }
 function StatusPill({ store, now, left = 10, top = 10 }: { store: Store; now: Date; left?: number; top?: number }) {
   const open = isOpenNow(store, now); const paused = isPaused(store, now);
@@ -259,7 +286,8 @@ export function StoreLogoBadge({ store, theme, size = 40 }: { store: Store; them
 
 function StoreCard({ store, p, theme, now, onPress }: { store: Store; p: Palette; theme: Theme; now: Date; onPress: () => void }) {
   const n = activeOffers(store, now).length;
-  return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${store.name}، ${kindLabel(store.kind)}`} style={{ marginTop: 12, borderRadius: 22, overflow: 'hidden', backgroundColor: p.surface, borderWidth: 1, borderColor: p.border }}>
+  const living = useLivingLook();
+  return <Springy on={living} onPressIn={rememberStoreTap} onPress={onPress} accessibilityRole="button" accessibilityLabel={`${store.name}، ${kindLabel(store.kind)}`} style={{ marginTop: 12, borderRadius: 22, overflow: 'hidden', backgroundColor: p.surface, borderWidth: 1, borderColor: p.border }}>
     <Cover store={store} height={118} now={now}>
       {n ? <View style={{ position: 'absolute', right: 10, top: 10, paddingHorizontal: 10, height: 26, borderRadius: 13, backgroundColor: INK, justifyContent: 'center' }}><Text style={{ color: LIME, fontSize: 11.5, fontWeight: '900' }}>🎁 {n} {offersNoun(n)}</Text></View> : null}
       <StatusPill store={store} now={now} />
@@ -272,7 +300,7 @@ function StoreCard({ store, p, theme, now, onPress }: { store: Store; p: Palette
       </View>
     </View>
     {store.tags.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 14 }}>{store.tags.slice(0, 4).map((tag) => <View key={tag} style={{ paddingHorizontal: 9, paddingVertical: 3, borderRadius: 11, backgroundColor: p.raised }}><Text style={{ color: p.muted, fontSize: 11, fontWeight: '700' }}>{tag}</Text></View>)}</View> : <View style={{ height: 14 }} />}
-  </Pressable>;
+  </Springy>;
 }
 
 // ---------------------------------------------------------------- one store
@@ -308,14 +336,16 @@ function Ribbon({ store, count, onPress }: { store: Store; count: number; onPres
 
 type StoreItem = Store['items'][number];
 /** One menu row. Memoized so tapping «+» on a row redraws only that row instead of the whole menu. */
-const StoreItemRow = memo(function StoreItemRow({ item, store, open, now, offers, cart, lines, picked, flashing, flash, registerRow, setPickId, onAddLine, p, theme }: { item: StoreItem; store: Store; open: boolean; now: Date; offers: StoreOffer[]; cart: Cart; lines: StoreLine[]; picked: boolean; flashing: boolean; flash: Animated.Value; registerRow: (id: string, node: View | null) => void; setPickId: (id: string | null) => void; onAddLine: FlowProps['onAddLine']; p: Palette; theme: Theme }) {
+const StoreItemRow = memo(function StoreItemRow({ item, store, open, now, offers, cart, lines, picked, flashing, flash, registerRow, setPickId, onAddLine, p, theme, living = false }: { living?: boolean; item: StoreItem; store: Store; open: boolean; now: Date; offers: StoreOffer[]; cart: Cart; lines: StoreLine[]; picked: boolean; flashing: boolean; flash: Animated.Value; registerRow: (id: string, node: View | null) => void; setPickId: (id: string | null) => void; onAddLine: FlowProps['onAddLine']; p: Palette; theme: Theme }) {
   const out = isSoldOut(item, now); const can = open && !out;
   const q = cart[item.id] ?? 0; const perks = offers.filter((offer) => offer.itemId === item.id);
   const picking = picked && can;
   const mine = lines.filter((line) => line.itemId === item.id);
+  const tile = useRef<ComponentRef<typeof View> | null>(null);
+  const fly = () => { if (living) flyToBasket(tile.current, item.emoji, item.imageUri ?? null); };
   return <Animated.View key={item.id} ref={(node) => registerRow(item.id, node as unknown as View | null)} collapsable={false} style={{ borderBottomWidth: 1, borderBottomColor: p.divider, paddingVertical: 12, opacity: out ? 0.5 : 1, backgroundColor: flashing ? flash.interpolate({ inputRange: [0, 1], outputRange: ['rgba(183,255,48,0)', 'rgba(183,255,48,0.18)'] }) : 'transparent' }}>
     <Pressable disabled={!can} onPress={() => setPickId(picking ? null : item.id)} accessible={false} android_ripple={{ color: 'rgba(183,255,48,0.12)' }} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      <View style={{ width: 64, height: 64, borderRadius: 18, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+      <View ref={tile} collapsable={false} style={{ width: 64, height: 64, borderRadius: 18, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
         <Text style={{ fontSize: 33 }}>{item.emoji}</Text>
         {item.imageUri ? <StoreItemPhoto key={item.imageUri} uri={item.imageUri} /> : null}
       </View>
@@ -323,7 +353,7 @@ const StoreItemRow = memo(function StoreItemRow({ item, store, open, now, offers
       <Pressable disabled={!can} onPress={() => setPickId(picking ? null : item.id)} android_ripple={{ color: 'rgba(11,20,17,0.35)', radius: 26 }} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityRole="button" accessibilityState={{ expanded: picking }} accessibilityLabel={picking ? `إغلاق خيارات ${item.name}` : `إضافة ${item.name}`} style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center', opacity: can ? 1 : 0.35 }}><Text style={{ color: INK, fontSize: 20, fontWeight: '900', lineHeight: 22, transform: [{ rotate: picking ? '45deg' : '0deg' }] }}>+</Text></Pressable>
     </Pressable>
     {mine.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>{mine.map((line) => <View key={line.id} style={{ alignSelf: 'flex-start', paddingHorizontal: 11, paddingVertical: 4, borderRadius: 11, backgroundColor: p.tint }}><Text style={{ color: theme === 'dark' ? LIME : '#405D1B', fontSize: 11.5, fontWeight: '800' }}>{line.mode === 'request' ? 'طلب خاص' : line.mode === 'fixed' ? `${line.qty} ×` : line.mode === 'amount' ? 'بمبلغ' : 'بالوزن'} {line.mode === 'request' ? '' : lineValueLabel(line)}</Text></View>)}</View> : null}
-    {picking ? item.fixedPriceMinor ? <FixedPricePicker item={item} price={item.fixedPriceMinor} p={p} theme={theme} onAdd={(qty) => { onAddLine(store, item.id, 'fixed', item.fixedPriceMinor!, qty); setPickId(null); }} /> : <ItemPicker item={item} p={p} theme={theme} onAdd={(mode, value, qty) => { onAddLine(store, item.id, mode, value, qty); setPickId(null); }} /> : null}
+    {picking ? item.fixedPriceMinor ? <FixedPricePicker item={item} price={item.fixedPriceMinor} p={p} theme={theme} onAdd={(qty) => { onAddLine(store, item.id, 'fixed', item.fixedPriceMinor!, qty); fly(); setPickId(null); }} /> : <ItemPicker item={item} p={p} theme={theme} onAdd={(mode, value, qty) => { onAddLine(store, item.id, mode, value, qty); fly(); setPickId(null); }} /> : null}
     {perks.map((offer) => { const line = perkText(item, offer, cart); return <PerkLine key={offer.id} offer={offer} text={line.text} earned={line.earned} have={Math.min(q, offer.need)} p={p} theme={theme} />; })}
   </Animated.View>;
 }, (prev, next) => {
@@ -407,6 +437,27 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   useOnScrollEnd(showMoreItems, itemsHidden > 0 && tab !== 'info');
   const reduce = useReduceMotion();
 
+  // The new look («الشكل الحيّ»): the page grows in from where the store was tapped, its cover slides
+  // slower than the page, the store's name stays at the top, and the first rows arrive one after the other.
+  const living = useLivingLook();
+  const [enter] = useState(() => new Animated.Value(living ? 0 : 1));
+  const [origin] = useState(() => `${Math.round(Math.max(20, lastStoreTap.x - 22))}px ${Math.round(Math.min(420, Math.max(40, lastStoreTap.y - 110)))}px`);
+  useEffect(() => {
+    if (!living) { enter.setValue(1); return; }
+    const animation = Animated.timing(enter, { toValue: 1, duration: reduce ? 1 : 340, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [enter, living, reduce]);
+  const [scrollY] = useState(() => new Animated.Value(0));
+  const [coverShift] = useState(() => scrollY.interpolate({ inputRange: [0, 240], outputRange: [0, 108], extrapolate: 'clamp' }));
+  const [pastCover, setPastCover] = useState(false);
+  const nameBar = living ? NAME_BAR : 0;
+  const backRef = useRef(onOpenStore);
+  useEffect(() => { backRef.current = onOpenStore; }, [onOpenStore]);
+  const backToStores = useCallback(() => backRef.current(null), []);
+  const [riseIds, setRiseIds] = useState<string[] | null>(null);
+  if (living && riseIds === null && !menuPending && groups.length > 0) setRiseIds(groups.flatMap((group) => group.items).slice(0, 8).map((item) => item.id));
+
   // The category bar: a row of the menu's sections under the search. Once the customer scrolls past it,
   // the same row stays at the top of the screen and marks the section on screen; a tap scrolls to a section.
   // Positions are kept in page coordinates: the menu's top in the page's ScrollView plus each part's y in the menu.
@@ -429,11 +480,11 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
     const top = menuTop.current;
     if (top == null || !showSections) { setSpy((current) => current.stuck || current.active ? { stuck: false, active: null } : current); return; }
     const { y, height, content } = viewport.current;
-    const stuck = y > top + chipsRow.current.y;
+    const stuck = y > top + chipsRow.current.y - nameBar;
     setSpy((current) => {
       let active = current.active;
       if (Date.now() >= pickedUntil.current) {
-        const line = y + chipsRow.current.height + 17 + 8;
+        const line = y + chipsRow.current.height + 17 + 8 + nameBar;
         const drawn = shownGroups.filter((group) => sectionTops.current[group.category] != null);
         active = drawn[0]?.category ?? null;
         for (const group of drawn) if (top + sectionTops.current[group.category] <= line) active = group.category;
@@ -441,11 +492,17 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
       }
       return current.stuck === stuck && current.active === active ? current : { stuck, active };
     });
-  }, [itemsHidden, showSections, shownGroups]);
+  }, [itemsHidden, nameBar, showSections, shownGroups]);
   useScrollPosition((event) => {
     viewport.current = { y: event.contentOffset.y, height: event.layoutMeasurement.height, content: event.contentSize.height };
+    if (living) {
+      const y = Math.max(0, event.contentOffset.y);
+      if (y <= 260) scrollY.setValue(y);
+      const past = y > 150;
+      setPastCover((current) => current === past ? current : past);
+    }
     updateSpy();
-  }, showSections);
+  }, showSections || living);
   const onSectionLayout = useCallback((category: string, event: LayoutChangeEvent) => { sectionTops.current[category] = event.nativeEvent.layout.y; }, []);
   const goToSection = (category: string) => {
     const start = groups.findIndex((group) => group.category === category);
@@ -459,7 +516,7 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
       const top = menuTop.current; const sectionTop = sectionTops.current[category];
       if (top == null || sectionTop == null) return;
       pickedUntil.current = Date.now() + 700;
-      scrollRef?.current?.scrollTo({ y: Math.max(0, top + sectionTop - (chipsRow.current.height + 17) + 1), animated: !reduce });
+      scrollRef?.current?.scrollTo({ y: Math.max(0, top + sectionTop - (chipsRow.current.height + 17 + nameBar) + 1), animated: !reduce });
     }, 120);
   };
   const goToSectionRef = useRef(goToSection);
@@ -468,11 +525,14 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   const sectionChips = useMemo(() => groups.map((group) => ({ category: group.category, count: group.items.length })), [groups]);
   useEffect(() => {
     if (!stickySlot) return;
-    if (!showSections || !spy.stuck) { stickySlot.set(null); return; }
-    stickySlot.set(<View style={{ backgroundColor: p.bg, borderBottomWidth: 1, borderBottomColor: p.border, paddingVertical: 8, shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 8, shadowOffset: { width: 0, height: 4 }, elevation: 6 }}>
-      <View style={{ width: '100%', maxWidth: 520, alignSelf: 'center' }}><SectionChips chips={sectionChips} active={spy.active} onPick={pickSection} p={p} /></View>
+    const chipsOn = showSections && spy.stuck;
+    const nameOn = living && pastCover;
+    if (!chipsOn && !nameOn) { stickySlot.set(null); return; }
+    stickySlot.set(<View style={{ backgroundColor: p.bg, borderBottomWidth: 1, borderBottomColor: p.border, paddingVertical: 8, gap: 8, shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 8, shadowOffset: { width: 0, height: 4 }, elevation: 6 }}>
+      {nameOn ? <View style={{ width: '100%', maxWidth: 520, alignSelf: 'center' }}><StickyStoreName store={store} p={p} theme={theme} onBack={backToStores} /></View> : null}
+      {chipsOn ? <View style={{ width: '100%', maxWidth: 520, alignSelf: 'center' }}><SectionChips chips={sectionChips} active={spy.active} onPick={pickSection} p={p} /></View> : null}
     </View>);
-  }, [p, pickSection, sectionChips, showSections, spy.active, spy.stuck, stickySlot]);
+  }, [backToStores, living, p, pastCover, pickSection, sectionChips, showSections, spy.active, spy.stuck, stickySlot, store, theme]);
   useEffect(() => () => stickySlot?.set(null), [stickySlot]);
 
   useEffect(() => {
@@ -508,8 +568,8 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
   };
   useEffect(() => { if (focusItemId) goToItem(focusItemId); }, [focusItemId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return <View
-    style={{ direction: 'rtl' }}
+  return <Animated.View
+    style={living ? { direction: 'rtl', transformOrigin: origin, opacity: enter.interpolate({ inputRange: [0, 0.6, 1], outputRange: [0, 1, 1] }), transform: [{ scale: enter.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1] }) }] } : { direction: 'rtl' }}
     onTouchStart={(event) => {
       const touch = event.nativeEvent.touches[0];
       touchStart.current = touch ? { x: touch.pageX, y: touch.pageY } : null;
@@ -521,7 +581,7 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
     onResponderTerminate={() => { touchStart.current = null; }}
   >
     <View style={{ marginHorizontal: -22, marginTop: -12 }}>
-      <Cover store={store} height={176} now={now}>
+      <Cover store={store} height={176} now={now} shift={living && !reduce ? coverShift : undefined}>
         <Pressable onPress={() => onOpenStore(null)} accessibilityRole="button" accessibilityLabel="رجوع إلى المتاجر" style={{ position: 'absolute', right: 16, top: 12, zIndex: 5, width: 40, height: 40, borderRadius: 13, backgroundColor: 'rgba(11,20,17,0.78)', alignItems: 'center', justifyContent: 'center' }}><Sym ios="arrow.right" android="arrow_forward" size={21} color="#FFFFFF" /></Pressable>
         <StatusPill store={store} now={now} left={offers.length ? 96 : 10} top={12} />
       </Cover>
@@ -567,7 +627,9 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
         : shownGroups.map((group) => <View key={group.category} onLayout={(event) => onSectionLayout(group.category, event)}>
           <Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900', marginTop: 18, marginBottom: 2 }}>{group.category}</Text>
           {group.items.map((item) => {
-            return <StoreItemRow key={item.id} item={item} store={store} open={open} now={now} offers={offers} cart={cart} lines={lines} picked={pickId === item.id} flashing={flashId === item.id} flash={flash} registerRow={registerRow} setPickId={setPickId} onAddLine={addLine} p={p} theme={theme} />;
+            const row = <StoreItemRow key={item.id} item={item} store={store} open={open} now={now} offers={offers} cart={cart} lines={lines} picked={pickId === item.id} flashing={flashId === item.id} flash={flash} registerRow={registerRow} setPickId={setPickId} onAddLine={addLine} p={p} theme={theme} living={living} />;
+            const order = living && riseIds ? riseIds.indexOf(item.id) : -1;
+            return order >= 0 ? <Rise key={item.id} index={order}>{row}</Rise> : row;
           })}
         </View>)}
       {!menuPending && itemsHidden > 0 ? <Pressable onPress={showMoreItems} accessibilityRole="button" style={{ marginTop: 12, minHeight: 46, borderRadius: 15, borderWidth: 1, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 13.5, fontWeight: '800' }}>عرض باقي الأصناف ({itemsHidden})</Text></Pressable> : null}
@@ -585,7 +647,7 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
     </View>
     <View style={{ height: 16 }} />
     <OffersSheet visible={sheet} store={store} cart={cart} offers={offers} p={p} now={now} onClose={() => setSheet(false)} onPick={goToItem} />
-  </View>;
+  </Animated.View>;
 }
 
 /** The menu's sections as a row of chips: section name and its item count; the active one is lime and kept in view. */
@@ -744,15 +806,22 @@ export function StoreBasket({ store, lines, theme, onContinue, onCancel, onChang
     Animated.sequence([Animated.timing(bump, { toValue: 1, duration: 180, useNativeDriver: true }), Animated.spring(bump, { toValue: 0, useNativeDriver: true, friction: 4 })]).start();
   }, [gifts.length, bump]);
   useEffect(() => { if (n === 0) setSheet(false); }, [n]);
+  // new look: the bar pops in with the first item, and its counter bumps when a flying item lands
+  const living = useLivingLook();
+  const [land] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    if (!living) return;
+    return onBasketLanding(() => { land.setValue(0); Animated.sequence([Animated.timing(land, { toValue: 1, duration: 110, useNativeDriver: true }), Animated.spring(land, { toValue: 0, friction: 4, tension: 160, useNativeDriver: true })]).start(); });
+  }, [land, living]);
   if (n === 0) return null;
   return <>
-    <Animated.View style={{ direction: 'rtl', marginHorizontal: 12, marginBottom: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, transform: [{ scale: bump.interpolate({ inputRange: [0, 1], outputRange: [1, 1.05] }) }] }}>
+    <PopIn on={living}><Animated.View style={{ direction: 'rtl', marginHorizontal: 12, marginBottom: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, transform: [{ scale: bump.interpolate({ inputRange: [0, 1], outputRange: [1, 1.05] }) }] }}>
       <Pressable onPress={() => setSheet(true)} accessibilityRole="button" accessibilityLabel={`عرض السلة، ${n} ${n === 1 ? 'صنف' : 'أصناف'}${gifts.length ? ' مع هدية' : ''}`} style={{ height: 50, paddingHorizontal: 20, borderRadius: 25, backgroundColor: LIME, flexDirection: 'row', alignItems: 'center', gap: 10, shadowColor: LIME, shadowOpacity: theme === 'dark' ? 0.3 : 0.2, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: 6 }}>
-        <View style={{ minWidth: 26, height: 26, paddingHorizontal: 6, borderRadius: 13, backgroundColor: INK, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: LIME, fontSize: 13, fontWeight: '900' }}>{n}</Text></View>
+        <Animated.View ref={(node) => { setBasketAnchor(node); return () => setBasketAnchor(null); }} collapsable={false} style={{ minWidth: 26, height: 26, paddingHorizontal: 6, borderRadius: 13, backgroundColor: INK, alignItems: 'center', justifyContent: 'center', transform: [{ scale: land.interpolate({ inputRange: [0, 1], outputRange: [1, 1.4] }) }] }}><Text style={{ color: LIME, fontSize: 13, fontWeight: '900' }}>{n}</Text></Animated.View>
         <Text style={{ color: INK, fontSize: 15, fontWeight: '900' }}>عرض السلة{gifts.length ? ' 🎁' : ' 🧺'}</Text>
       </Pressable>
       <Pressable onPress={onCancel} accessibilityRole="button" accessibilityLabel="إلغاء كل الأصناف في السلة" style={{ width: 50, height: 50, borderRadius: 25, backgroundColor: p.surface, borderWidth: 1.5, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 16, fontWeight: '900' }}>✕</Text></Pressable>
-    </Animated.View>
+    </Animated.View></PopIn>
     <BasketSheet visible={sheet} store={store} lines={lines} gifts={gifts} p={p} theme={theme} onClose={() => setSheet(false)} onContinue={() => { setSheet(false); onContinue(); }} onChangeLine={onChangeLine} onRemoveLine={onRemoveLine} onSetLineNote={onSetLineNote} />
   </>;
 }

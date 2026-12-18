@@ -1525,6 +1525,8 @@ export type Database = {
       }
       admin_announcement_overview: { Args: never; Returns: Json }
       admin_send_announcement: { Args: { p_title: string; p_body: string; p_audience: string }; Returns: Json }
+      get_app_look: { Args: never; Returns: Json }
+      set_app_look: { Args: { p_living: boolean }; Returns: Json }
       get_delivery_status: { Args: never; Returns: Json }
       set_delivery_hours: { Args: { p_open_minute: number; p_close_minute: number }; Returns: Json }
       set_delivery_open: { Args: { p_open: boolean }; Returns: Json }

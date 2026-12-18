@@ -4,6 +4,7 @@ import { SymbolView } from 'expo-symbols';
 import { AppText as Text } from '@/components/AppText';
 import { Pressable } from '@/components/PressableFeedback';
 import { parseOrderText } from '@/lib/stores';
+import { ConfettiBurst } from '@/components/Motion';
 
 type Palette = { text: string; muted: string; surface: string; raised: string; border: string; primary: string; background: string; accent: string };
 type Row = { main: string; sub: string };
@@ -26,8 +27,8 @@ const photosLabel = (count: number) => count === 1 ? 'مع صورة' : count ===
  * Shown when the customer presses «إرسال الطلب»: the delivery address and the order, to check before it
  * is sent. After a successful send the same window turns into the «وصلنا طلبك» confirmation.
  */
-export function OrderConfirmDialog({ palette: c, light, phase, address, request, storeName, photos, busy, busyLabel, onConfirm, onBack, onChangeAddress, onFollow, onDone }: {
-  palette: Palette; light: boolean; phase: 'ask' | 'done' | null; address: string; request: string; storeName: string | null; photos: number;
+export function OrderConfirmDialog({ palette: c, light, celebrate = false, phase, address, request, storeName, photos, busy, busyLabel, onConfirm, onBack, onChangeAddress, onFollow, onDone }: {
+  palette: Palette; light: boolean; celebrate?: boolean; phase: 'ask' | 'done' | null; address: string; request: string; storeName: string | null; photos: number;
   busy: boolean; busyLabel: string; onConfirm: () => void; onBack: () => void; onChangeAddress: () => void; onFollow: () => void; onDone: () => void;
 }) {
   const [pop] = useState(() => new Animated.Value(0));
@@ -103,6 +104,7 @@ export function OrderConfirmDialog({ palette: c, light, phase, address, request,
             </Pressable>
           </>}
         </Pressable>
+        {celebrate && phase === 'done' ? <ConfettiBurst /> : null}
       </Pressable>
     </Modal>
   );
