@@ -34,15 +34,11 @@ function reasonLine(status: DeliveryStatus): string {
 }
 
 /**
- * Administrator's «أوقات التوصيل» card: open / close delivery now, and the daily hours.
- * Shows nothing when the database does not have the feature yet.
+ * What the «أوقات التوصيل» row of the admin's settings shows: open or closed now, and the hours in a few words.
+ * Null while it loads and when the database does not have the feature yet (the row is then left out).
  */
-export function DeliveryHoursCard({ palette: c, light, round }: { palette: Palette; light: boolean; round: number }) {
+export function useDeliveryHoursSummary(round: number): { open: boolean; hint: string } | null {
   const [status, setStatus] = useState<DeliveryStatus | null>(null);
-  const [busy, setBusy] = useState<'switch' | 'hours' | null>(null);
-  const [askClose, setAskClose] = useState(false);
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [message, setMessage] = useState('');
   useEffect(() => {
     if (!supabase) return;
     let live = true;
@@ -53,6 +49,34 @@ export function DeliveryHoursCard({ palette: c, light, round }: { palette: Palet
     return () => { live = false; };
   }, [round]);
   if (!status) return null;
+  const hint = !status.open && status.reason === 'manual' ? 'مسكّر بإيدك لحتى ترجع تفتحو'
+    : status.openMinute !== null && status.closeMinute !== null ? `من ${clockLabel(status.openMinute)} لـ ${clockLabel(status.closeMinute)}`
+    : 'بدون ساعات · مفتوح 24 ساعة';
+  return { open: status.open, hint };
+}
+
+/**
+ * Administrator's «أوقات التوصيل» card: open / close delivery now, and the daily hours.
+ * Shows nothing when the database does not have the feature yet (a spinner while loading, with `showLoading`).
+ */
+export function DeliveryHoursCard({ palette: c, light, round, showLoading }: { palette: Palette; light: boolean; round: number; showLoading?: boolean }) {
+  const [status, setStatus] = useState<DeliveryStatus | null>(null);
+  const [busy, setBusy] = useState<'switch' | 'hours' | null>(null);
+  const [askClose, setAskClose] = useState(false);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [message, setMessage] = useState('');
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    if (!supabase) return;
+    let live = true;
+    void supabase.rpc('get_delivery_status').then(({ data, error }) => {
+      const next = error ? null : readDeliveryStatus(data);
+      if (live && next) setStatus(next);
+      if (live) setLoaded(true);
+    }, () => { if (live) setLoaded(true); });
+    return () => { live = false; };
+  }, [round]);
+  if (!status) return showLoading && !loaded ? <ActivityIndicator color={c.primary} style={{ margin: 24 }} /> : null;
 
   const stop = light ? { bg: '#FBE5E3', fg: '#B3261E' } : { bg: '#40201E', fg: '#FF8A80' };
   const good = light ? { bg: '#E4F3D2', fg: '#2F5A12' } : { bg: '#2A4420', fg: '#B7FF30' };

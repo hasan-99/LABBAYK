@@ -24,7 +24,7 @@ import { AdminAccountCard } from '@/components/AdminAccountCard';
 import { OrderConfirmDialog } from '@/components/OrderConfirmDialog';
 import { DeliveryClosedBanner } from '@/components/DeliveryClosedBanner';
 import { AdminAnnouncement } from '@/components/AdminAnnouncement';
-import { DeliveryHoursCard } from '@/components/DeliveryHoursCard';
+import { DeliveryHoursCard, useDeliveryHoursSummary } from '@/components/DeliveryHoursCard';
 import { closedCopy, openUntilLine, useDeliveryStatus } from '@/lib/delivery-hours';
 import { DownloadCountsCard } from '@/components/DownloadCountsCard';
 import { LoginPhoneCard } from '@/components/LoginPhoneCard';
@@ -2559,7 +2559,7 @@ function timeAgo(iso: string) {
 type AdminTabKey = 'orders' | 'drivers' | 'money' | 'stores';
 type AdminBadgeKey = AdminTabKey | 'account';
 type AdminBadgeSetter = (key: AdminBadgeKey, count: number) => void;
-type AdminPage = 'account' | 'accountEdit' | 'feedback' | 'reports' | 'offers' | 'announce';
+type AdminPage = 'account' | 'accountEdit' | 'feedback' | 'reports' | 'offers' | 'announce' | 'hours';
 // What every admin screen needs from the workspace: whether the bottom bar covers the bottom of the screen.
 type AdminChrome = { tabBar: boolean };
 const AdminChromeContext = createContext<AdminChrome | null>(null);
@@ -3590,6 +3590,7 @@ function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnre
   const [welcomeOn, setWelcomeOn] = useState<boolean | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [countsRound, setCountsRound] = useState(0);
+  const hours = useDeliveryHoursSummary(countsRound);
   const loadWelcome = useCallback(async () => {
     if (!supabase) return;
     const { data, error } = await supabase.from('app_offers').select('welcome_enabled').eq('id', 1).maybeSingle();
@@ -3612,13 +3613,13 @@ function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnre
   const toggle = <View style={{ width: 46, height: 27, borderRadius: 14, backgroundColor: theme === 'dark' ? color.primary : color.border, justifyContent: 'center', paddingHorizontal: 3 }}><View style={{ alignSelf: theme === 'dark' ? 'flex-start' : 'flex-end', width: 21, height: 21, borderRadius: 11, backgroundColor: '#F5F5F5' }} /></View>;
   return <AdminTabShell title="حسابي والإعدادات" subtitle="" onRefresh={() => void refresh()} refreshing={refreshing}>
     <AdminAccountCard palette={color} email={email} onEdit={() => onOpen('accountEdit')} />
-    <DeliveryHoursCard palette={color} light={theme === 'light'} round={countsRound} />
     <DownloadCountsCard palette={color} round={countsRound} />
     <AdminGroup title="متابعة">
       <AdminListRow title="ملاحظات المستخدمين" hint="اقتراحات ومشاكل من التطبيق" symbol={{ ios: 'bubble.left', android: 'chat_bubble_outline', web: 'chat_bubble_outline' }} onPress={() => onOpen('feedback')} trailing={feedbackUnread ? <AdminPill label={`${feedbackUnread} جديدة`} tone="warn" /> : undefined} />
       <AdminListRow title="سجل البلاغات" hint="المحلولة · المفتوحة بتطلع بـ«بدها قرارك» بالطلبات" symbol={{ ios: 'flag', android: 'flag', web: 'flag' }} onPress={() => onOpen('reports')} />
     </AdminGroup>
     <AdminGroup title="إعدادات العمل">
+      {hours ? <AdminListRow title="أوقات التوصيل" hint={hours.hint} symbol={{ ios: 'clock', android: 'schedule', web: 'schedule' }} onPress={() => onOpen('hours')} trailing={<AdminPill label={hours.open ? 'مفتوح هلق' : 'مسكّر هلق'} tone={hours.open ? 'ok' : 'bad'} />} /> : null}
       <AdminListRow title="إشعار للزباين" hint="اكتب عنوان ونص وابعتو لكل الزباين" symbol={{ ios: 'megaphone', android: 'campaign', web: 'campaign' }} onPress={() => onOpen('announce')} />
       <AdminLookRow palette={color} />
       <AdminListRow title="عروض لَبّيك" hint="هدية الترحيب: أول الطلبات توصيلها ببلاش" symbol={{ ios: 'gift', android: 'redeem', web: 'redeem' }} onPress={() => onOpen('offers')} trailing={welcomeOn === null ? undefined : <AdminPill label={welcomeOn ? 'شغّال' : 'موقوف'} tone={welcomeOn ? 'ok' : 'mute'} />} />
@@ -3727,6 +3728,7 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
     {page === 'feedback' ? <AdminFeedbackPage onBack={toAccount} onSeen={clearFeedbackBadge} /> : null}
     {page === 'reports' ? <AdminReportsPage userId={userId} onBack={toAccount} /> : null}
     {page === 'offers' ? <AdminOffersPage onBack={toAccount} /> : null}
+    {page === 'hours' ? <AdminTabShell title="أوقات التوصيل" subtitle="" onBack={toAccount}><DeliveryHoursCard palette={color} light={theme === 'light'} round={0} showLoading /></AdminTabShell> : null}
     {page === 'announce' ? <AdminTabShell title="إشعار للزباين" subtitle="" onBack={toAccount}><AdminAnnouncement palette={color} light={theme === 'light'} /></AdminTabShell> : null}
     {tabBar ? <AdminTabBar current={page === 'account' ? 'account' : tab} badges={badges} theme={theme} onOpen={openBar} /> : null}
   </View></AdminChromeContext.Provider>;
