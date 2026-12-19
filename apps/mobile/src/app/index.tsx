@@ -3847,6 +3847,8 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const [deliveryConfirmOpen, setDeliveryConfirmOpen] = useState(false);
   const [deliveryCashAmount, setDeliveryCashAmount] = useState('');
   const [deliveryVerificationNote, setDeliveryVerificationNote] = useState('');
+  const [settleOpen, setSettleOpen] = useState(false);
+  const [settleNote, setSettleNote] = useState('');
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [timeline, setTimeline] = useState<{ id: number; event_type: string; actor_id: string | null; created_at: string; details: Record<string, unknown> | null }[] | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -4198,6 +4200,17 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     setSheet(null);
     setMessage('بقي البلاغ مفتوحاً، ولم تتغير حالة الطلب أو مبالغه.');
   };
+  const settleDispute = async () => {
+    if (!supabase || !dispute || !sheet) return;
+    const note = settleNote.trim();
+    if (note.length < 5) { setMessage('اكتب شو صار وكيف انحلّ الموضوع (٥ أحرف على الأقل).'); return; }
+    setResolving(true);
+    const { error } = await supabase.rpc('resolve_order_dispute', { p_dispute_id: dispute.id, p_resolution: note });
+    setResolving(false);
+    if (error) { setMessage(error.message.includes('Open dispute') ? 'البلاغ لم يعد مفتوحاً. حدّث الطلب وحاول مرة ثانية.' : 'ما قدرنا نسكّر البلاغ. تأكد من النت وحاول مرة ثانية.'); return; }
+    setSettleOpen(false); setSettleNote(''); setSheet(null); await refreshNow();
+    setMessage('تمت التسوية وتسكّر البلاغ. الملاحظة انحفظت بسجل الطلب.');
+  };
   const confirmDisputedDelivery = async () => {
     if (!supabase || !dispute || !sheet) return;
     const amount = Number(deliveryCashAmount.replace(/[,٬\s]/g, ''));
@@ -4301,7 +4314,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     const footer: ReactNode[] = actionable
       ? [mainButton(sheet.status === 'searching' ? 'أعد الإرسال أو أسند سائق' : sheet.delivery_quote_set_at ? 'أرسل للسائقين' : 'سعّر وأرسل', () => setPricingOpen(true))]
       : disputedNow && dispute
-        ? [mainButton('ألغِ', () => setCancelOpen(true), { outline: true, tint: alertTone.bad.fg, disabled: cancelling || !online }), ...(canConfirmDisputedDelivery ? [mainButton('أكّد التسليم', openDeliveryConfirmation, { disabled: resolving || !online })] : [])]
+        ? [...(delivered || cancelled ? [] : [mainButton('ألغِ', () => setCancelOpen(true), { outline: true, tint: alertTone.bad.fg, disabled: cancelling || !online })]), ...(canConfirmDisputedDelivery ? [mainButton('أكّد التسليم', openDeliveryConfirmation, { disabled: resolving || !online })] : [])]
         : [];
     return <SafeAreaView style={[style.safe, { flex: 1 }]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
@@ -4317,7 +4330,8 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
             {dispute ? <>
               <Text style={{ color: color.text, fontSize: 15, fontWeight: '900', ...rtlText }}>{dispute.reason}</Text>
               {dispute.details ? <Text selectable style={{ color: color.muted, fontSize: 13.5, lineHeight: 22, ...rtlText }}>{dispute.details}</Text> : null}
-              <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 19, ...rtlText }}>{canConfirmDisputedDelivery ? 'اتصل بالزبون أول. إذا أكّد الاستلام اضغط «أكّد التسليم»، وإذا لا ألغِ مع السبب.' : 'تأكيد التسليم متاح بعد بدء التوصيل والتأكد من الزبون أنه استلم الطلب.'}</Text>
+              <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 19, ...rtlText }}>{delivered || cancelled ? 'إذا انحلّ الموضوع مع الزبون اضغط «تمت التسوية» واكتب شو صار. البلاغ بيتسكّر والطلب ومبالغو ما بيتغيروا.' : canConfirmDisputedDelivery ? 'اتصل بالزبون أول. إذا أكّد الاستلام اضغط «أكّد التسليم»، وإذا لا ألغِ مع السبب. وإذا انحلّ الموضوع والطلب مكمّل عادي اضغط «تمت التسوية».' : 'إذا انحلّ الموضوع اضغط «تمت التسوية» واكتب شو صار. تأكيد التسليم متاح بعد بدء التوصيل والتأكد من الزبون أنه استلم الطلب.'}</Text>
+              <Pressable disabled={resolving || !online} onPress={() => { setSettleNote(''); setSettleOpen(true); }} accessibilityRole="button" accessibilityLabel="تمت التسوية" style={{ minHeight: 46, marginTop: 4, borderRadius: 13, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', opacity: resolving || !online ? 0.55 : 1 }}><Text style={{ color: color.background, fontSize: 14.5, fontWeight: '900' }}>تمت التسوية</Text></Pressable>
               <Pressable disabled={resolving} onPress={keepDisputeOpen} accessibilityRole="button" style={{ minHeight: 42, marginTop: 4, borderRadius: 13, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center', opacity: resolving ? 0.55 : 1 }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>إبقاء البلاغ مفتوحاً بدون تغيير</Text></Pressable>
             </> : <Text style={{ color: color.muted, fontSize: 13, ...rtlText }}>عم نحمّل تفاصيل البلاغ…</Text>}
           </View> : null}
@@ -4386,6 +4400,21 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
                   <Text style={{ color: color.text, fontSize: 13, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>كيف تأكدت من استلام العميل؟</Text>
                   <TextInput value={deliveryVerificationNote} onChangeText={setDeliveryVerificationNote} multiline maxLength={2000} textAlign="right" textAlignVertical="top" placeholder="مثال: اتصلت بالعميل وأكد استلام كامل الطلب" placeholderTextColor={color.muted} style={{ minHeight: 76, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, padding: 10, fontSize: 14, lineHeight: 22, writingDirection: 'rtl' }} accessibilityLabel="ملاحظة التحقق من التسليم" />
                   <Pressable disabled={resolving || !online} onPress={() => void confirmDisputedDelivery()} accessibilityRole="button" style={{ minHeight: 50, borderRadius: 12, backgroundColor: '#B7FF30', alignItems: 'center', justifyContent: 'center', opacity: resolving || !online ? 0.55 : 1 }}><Text style={{ color: '#0B1411', fontSize: 14, fontWeight: '900' }}>{resolving ? 'عم نسجل التسليم والتسوية…' : 'تأكيد التسليم وإقفال البلاغ'}</Text></Pressable>
+                </ScrollView>
+              </View>
+            </KeyboardAvoidingView>
+          </Modal>
+          <Modal visible={settleOpen && !!sheet && !!dispute} transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => { if (!resolving) setSettleOpen(false); }}>
+            <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end' }} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
+              <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' }} onPress={() => { if (!resolving) setSettleOpen(false); }} accessibilityRole="button" accessibilityLabel="إغلاق" />
+              <View style={{ backgroundColor: color.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderTopWidth: 1, borderColor: color.border, maxHeight: '86%', paddingBottom: 18 + insets.bottom }}>
+                <View style={{ alignSelf: 'center', width: 42, height: 4, borderRadius: 2, backgroundColor: color.border, marginTop: 10 }} />
+                <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 10 }}>
+                  <Text style={{ color: color.text, fontSize: 18, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>تمت التسوية</Text>
+                  <Text style={{ color: color.muted, fontSize: 13, lineHeight: 21, textAlign: 'right', writingDirection: 'rtl' }}>البلاغ بيتسكّر وملاحظتك بتنحفظ بسجل الطلب. حالة الطلب ومبالغو ما بيتغيروا.</Text>
+                  <Text style={{ color: color.text, fontSize: 13, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>شو صار وكيف انحلّ الموضوع؟</Text>
+                  <TextInput value={settleNote} onChangeText={setSettleNote} multiline maxLength={2000} textAlign="right" textAlignVertical="top" placeholder="مثال: حكينا مع الزبون واعتذرنا منو وانحلّ الموضوع" placeholderTextColor={color.muted} style={{ minHeight: 90, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, padding: 10, fontSize: 14, lineHeight: 22, writingDirection: 'rtl' }} accessibilityLabel="ملاحظة التسوية" />
+                  <Pressable disabled={resolving || !online} onPress={() => void settleDispute()} accessibilityRole="button" accessibilityLabel="تأكيد التسوية وإقفال البلاغ" style={{ minHeight: 50, borderRadius: 12, backgroundColor: '#B7FF30', alignItems: 'center', justifyContent: 'center', opacity: resolving || !online ? 0.55 : 1 }}><Text style={{ color: '#0B1411', fontSize: 14, fontWeight: '900' }}>{resolving ? 'عم نسكّر البلاغ…' : 'تأكيد التسوية وإقفال البلاغ'}</Text></Pressable>
                 </ScrollView>
               </View>
             </KeyboardAvoidingView>
