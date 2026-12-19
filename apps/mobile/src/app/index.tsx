@@ -27,6 +27,7 @@ import { TownSheet } from '@/components/TownSheet';
 import { keyboardPad, keyboardReveal, revealFocusedField, revealMove } from '@/lib/keyboard-reveal';
 import { DeliveryClosedBanner } from '@/components/DeliveryClosedBanner';
 import { AdminAnnouncement } from '@/components/AdminAnnouncement';
+import { AdminOrderBlocks } from '@/components/AdminOrderBlocks';
 import { DeliveryHoursCard, useDeliveryHoursSummary } from '@/components/DeliveryHoursCard';
 import { closedCopy, openUntilLine, useDeliveryStatus } from '@/lib/delivery-hours';
 import { DownloadCountsCard } from '@/components/DownloadCountsCard';
@@ -2653,7 +2654,7 @@ function timeAgo(iso: string) {
 type AdminTabKey = 'orders' | 'drivers' | 'money' | 'stores';
 type AdminBadgeKey = AdminTabKey | 'account';
 type AdminBadgeSetter = (key: AdminBadgeKey, count: number) => void;
-type AdminPage = 'account' | 'accountEdit' | 'feedback' | 'reports' | 'offers' | 'announce' | 'hours';
+type AdminPage = 'account' | 'accountEdit' | 'feedback' | 'reports' | 'offers' | 'announce' | 'blocks' | 'hours';
 // What every admin screen needs from the workspace: whether the bottom bar covers the bottom of the screen.
 type AdminChrome = { tabBar: boolean };
 const AdminChromeContext = createContext<AdminChrome | null>(null);
@@ -3716,6 +3717,7 @@ function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnre
     <AdminGroup title="إعدادات العمل">
       {hours ? <AdminListRow title="أوقات التوصيل" hint={hours.hint} symbol={{ ios: 'clock', android: 'schedule', web: 'schedule' }} onPress={() => onOpen('hours')} trailing={<AdminPill label={hours.open ? 'مفتوح هلق' : 'مسكّر هلق'} tone={hours.open ? 'ok' : 'bad'} />} /> : null}
       <AdminListRow title="إشعار للزباين" hint="اكتب عنوان ونص وابعتو لكل الزباين" symbol={{ ios: 'megaphone', android: 'campaign', web: 'campaign' }} onPress={() => onOpen('announce')} />
+      <AdminListRow title="حظر زبون من الطلب" hint="ابحث بالرقم أو الإيميل وامنعو يبعت طلبات" symbol={{ ios: 'person.crop.circle.badge.xmark', android: 'person_off', web: 'person_off' }} onPress={() => onOpen('blocks')} />
       <AdminLookRow palette={color} />
       <AdminListRow title="عروض لَبّيك" hint="هدية الترحيب: أول الطلبات توصيلها ببلاش" symbol={{ ios: 'gift', android: 'redeem', web: 'redeem' }} onPress={() => onOpen('offers')} trailing={welcomeOn === null ? undefined : <AdminPill label={welcomeOn ? 'شغّال' : 'موقوف'} tone={welcomeOn ? 'ok' : 'mute'} />} />
     </AdminGroup>
@@ -3825,6 +3827,7 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
     {page === 'offers' ? <AdminOffersPage onBack={toAccount} /> : null}
     {page === 'hours' ? <AdminTabShell title="أوقات التوصيل" subtitle="" onBack={toAccount}><DeliveryHoursCard palette={color} light={theme === 'light'} round={0} showLoading /></AdminTabShell> : null}
     {page === 'announce' ? <AdminTabShell title="إشعار للزباين" subtitle="" onBack={toAccount} keyboard><AdminAnnouncement palette={color} light={theme === 'light'} onSearchFocus={() => revealFocusedField(230)} onSearchBlur={() => { keyboardReveal.extra = 0; }} /></AdminTabShell> : null}
+    {page === 'blocks' ? <AdminTabShell title="حظر زبون من الطلب" subtitle="" onBack={toAccount} keyboard><AdminOrderBlocks palette={color} light={theme === 'light'} onSearchFocus={() => revealFocusedField(230)} onSearchBlur={() => { keyboardReveal.extra = 0; }} /></AdminTabShell> : null}
     {tabBar ? <AdminTabBar current={page === 'account' ? 'account' : tab} badges={badges} theme={theme} onOpen={openBar} /> : null}
   </View></AdminChromeContext.Provider>;
 }
@@ -5194,7 +5197,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         // Delivery closed in the meantime: nothing was saved, the request stays, and the home shows why.
         const closedRejected = reason.includes('Delivery is closed');
         if (closedRejected) { delivery.refresh(); }
-        setRequestMessage(limitRejected ? 'عندك 3 طلبات جارية هلأ. بس يوصل واحد منهن فيك ترسل طلب جديد.'
+        setRequestMessage(reason.includes('blocked from ordering') ? 'حسابك موقوف عن الطلب حالياً. تواصل مع الإدارة.'
+          : limitRejected ? 'عندك 3 طلبات جارية هلأ. بس يوصل واحد منهن فيك ترسل طلب جديد.'
           : closedRejected ? 'التوصيل مسكّر هلق. طلبك بعدو مكتوب عندك، ابعتو بس نفتح.'
           : reason.includes('Store is not accepting orders') ? 'المحل وقّف استقبال الطلبات مؤقتاً. جرّب بعد شوي أو اطلب من محل غيره.'
           : reason.includes('Store is closed') ? 'المحل مسكّر هلأ. الطلب بيفتح وقت الدوام.'

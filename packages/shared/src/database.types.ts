@@ -1281,6 +1281,22 @@ export type Database = {
           all_count: number; all_fees: number; all_cash: number; all_cash_count: number
         }[]
       }
+      admin_order_blocks_overview: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      admin_find_accounts_to_block: {
+        Args: { p_query: string }
+        Returns: Json
+      }
+      admin_block_customer_orders: {
+        Args: { p_user_id: string; p_reason?: string }
+        Returns: Json
+      }
+      admin_unblock_customer_orders: {
+        Args: { p_block_id: number }
+        Returns: Json
+      }
       admin_transfer_order_to_driver: {
         Args: { p_order_id: string; p_driver_id: string }
         Returns: string
