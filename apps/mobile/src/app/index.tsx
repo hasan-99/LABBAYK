@@ -1803,7 +1803,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
           <Text style={{color:c.text,fontSize:20,fontWeight:'900'}}>تأكيد تسليم الطلب</Text>
           <Pressable disabled={busy} onPress={closeDeliveryDraft} accessibilityRole="button" accessibilityLabel="إغلاق" style={{width:40,height:40,borderRadius:20,borderWidth:1,borderColor:c.border,alignItems:'center',justifyContent:'center'}}><SymbolView name={{ios:'xmark',android:'close',web:'close'}} tintColor={c.muted} size={16}/></Pressable>
         </View>
-        <ScrollView style={{flex:1}} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{paddingHorizontal:22,paddingTop:24,paddingBottom:28,gap:24}}>
+        <ScrollView style={{flex:1}} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{paddingHorizontal:22,paddingTop:24,paddingBottom:deliveryFooterRoom+14,gap:24}}>
           {deliveryDraft?.uri?<Image source={{uri:deliveryDraft.uri}} contentFit="cover" style={{width:'100%',height:230,borderRadius:18,backgroundColor:c.raised}} accessibilityLabel="صورة التسليم"/>:null}
           {deliveryDraft?.uri&&deliveryUpload&&deliveryUpload.uri===deliveryDraft.uri&&<View style={{gap:6}} accessibilityRole="progressbar" accessibilityLabel="رفع صورة الإثبات">
             <View style={{flexDirection:'row-reverse',justifyContent:'space-between',alignItems:'center'}}>
@@ -1818,11 +1818,11 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
             <Text style={{color:c.muted,fontSize:12.5,textAlign:'right',lineHeight:21,paddingHorizontal:4}}>معبّأ بالمبلغ المطلوب: المشتريات + أجرة التوصيل بعد أي خصم أو هدية ترحيب. عدّله إذا أعطاك الزبون زيادة أو أقل.</Text></View>
           <View style={{gap:10}}><Text style={{color:c.text,fontSize:14.5,fontWeight:'800',textAlign:'right',paddingHorizontal:4}}>ملاحظة <Text style={{color:c.muted,fontWeight:'500'}}>(اختياري)</Text></Text>
             <TextInput value={deliveryNote} onChangeText={(value)=>setDeliveryNote(value.slice(0,300))} multiline maxLength={300} textAlign="right" textAlignVertical="top" placeholder="مثال: الزبون أعطاني إكرامية، أو سلّمته للجار" placeholderTextColor="#839188" style={[s.field,{minHeight:116,borderRadius:16,paddingHorizontal:18,paddingTop:16,paddingBottom:16,fontSize:15,lineHeight:23,marginBottom:0}]} accessibilityLabel="ملاحظة التسليم"/></View>
+          <View style={{gap:10,marginTop:6}}>
+            {deliveryProblem?<Text accessibilityLiveRegion="polite" style={{color:c.danger,fontSize:13,fontWeight:'800',lineHeight:20,textAlign:'right'}}>{deliveryProblem}</Text>:null}
+            <Pressable disabled={busy||!online} onPress={()=>void submitDelivery()} accessibilityRole="button" style={{minHeight:56,borderRadius:18,backgroundColor:'#B7FF30',alignItems:'center',justifyContent:'center',opacity:busy||!online?0.55:1}}><Text style={{color:'#0B1411',fontSize:17,fontWeight:'900'}}>{pendingAction==='delivery-upload'?`عم نرفع صورة الإثبات…${deliveryUpload&&deliveryUpload.status==='uploading'?' '+Math.round(deliveryUpload.progress*100)+'%':''}`:pendingAction==='delivery-confirm'?'عم نأكد التسليم…':busy?'عم نحفظ…':'✅ تم تسليم الطلب'}</Text></Pressable>
+          </View>
         </ScrollView>
-        <View style={{paddingHorizontal:22,paddingTop:14,paddingBottom:deliveryFooterRoom,borderTopWidth:1,borderTopColor:c.border,gap:10}}>
-          {deliveryProblem?<Text accessibilityLiveRegion="polite" style={{color:c.danger,fontSize:13,fontWeight:'800',lineHeight:20,textAlign:'right'}}>{deliveryProblem}</Text>:null}
-          <Pressable disabled={busy||!online} onPress={()=>void submitDelivery()} accessibilityRole="button" style={{minHeight:56,borderRadius:18,backgroundColor:'#B7FF30',alignItems:'center',justifyContent:'center',opacity:busy||!online?0.55:1}}><Text style={{color:'#0B1411',fontSize:17,fontWeight:'900'}}>{pendingAction==='delivery-upload'?`عم نرفع صورة الإثبات…${deliveryUpload&&deliveryUpload.status==='uploading'?' '+Math.round(deliveryUpload.progress*100)+'%':''}`:pendingAction==='delivery-confirm'?'عم نأكد التسليم…':busy?'عم نحفظ…':'✅ تم تسليم الطلب'}</Text></Pressable>
-        </View>
       </KeyboardAvoidingView></SafeAreaView>
     </Modal>}
   </View>;
