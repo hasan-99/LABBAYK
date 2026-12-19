@@ -62,6 +62,7 @@ import { OnboardingFlow } from '@/components/Onboarding';
 import { StoreBasket, StoreCelebration, StoreCirclesRow, StoreLogoBadge, StoresFlow, type Celebration } from '@/components/Stores';
 import { useStores } from '@/lib/stores-data';
 import { AdminStoresPage } from '@/components/AdminStores';
+import { MyStoreCard, MyStorePage } from '@/components/MyStore';
 import { onRoleRefresh } from '@/lib/role-refresh';
 import { addCustomLine, addLine, buildOrderBlock, changeLineQty, earnedOffers, isSoldOut, lineDetailLabel, orderTextTotal, parseOrderText, qtyByItem, setLineNote, stripOrderBlock, type Store, type StoreLine, type StoreMode } from '@/lib/stores';
 import { AppExtrasSection } from '@/components/AppExtrasSection';
@@ -4509,6 +4510,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   useEffect(() => { const timer = setTimeout(() => setHomeTimedOut(true), 2500); return () => clearTimeout(timer); }, []);
   // ----- partner stores: the stores tab, one open store, its basket, and the order the basket filled in -----
   const storesData = useStores(userId);
+  // «محلّي»: the page of the shop this account was linked to by the administrators (covers the customer screens).
+  const [myStoreOpen, setMyStoreOpen] = useState(false);
   const [openStoreId, setOpenStoreId] = useState<string | null>(null);
   const [storeCart, setStoreCart] = useState<{ storeId: string | null; lines: StoreLine[] }>({ storeId: null, lines: [] });
   const [celebration, setCelebration] = useState<Celebration | null>(null);
@@ -4690,6 +4693,10 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   };
   useEffect(() => {
     onRegisterBackAction(() => {
+      if (myStoreOpen) {
+        setMyStoreOpen(false);
+        return true;
+      }
       if (tab === 'stores' && openStoreId) {
         setOpenStoreId(null);
         return true;
@@ -4701,7 +4708,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       return false;
     });
     return () => onRegisterBackAction(null);
-  }, [goBack, onRegisterBackAction, openStoreId, tab, tabHistory]);
+  }, [goBack, myStoreOpen, onRegisterBackAction, openStoreId, tab, tabHistory]);
   const draftDirty = useRef(false);
   useEffect(() => {
     if (!supabase) return;
@@ -5452,7 +5459,9 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           <Pressable disabled={profileBusy} onPress={() => void saveProfile()} style={[s.saveAddress, profileBusy && s.disabled]} accessibilityRole="button"><Text style={s.saveAddressText}>{profileBusy ? 'عم نحفظ…' : 'حفظ التعديلات'}</Text></Pressable>
         </View>
       </StaggeredSections></View> : <View style={s.profilePage}><StaggeredSections transitionKey={`${tab}-profile`}>
-        <View style={s.accountIntro}><Text style={s.accountPageTitle}>حسابي</Text></View>
+        <View style={s.accountIntro}><Text style={s.accountPageTitle}>حسابي</Text>
+          <MyStoreCard userId={userId} cardStyle={[s.profileSectionCard, { marginTop: 14 }]} buttonStyle={s.saveAddress} buttonTextStyle={s.saveAddressText} textColor={c.text} mutedColor={c.muted} raisedColor={c.raised} onOpen={() => setMyStoreOpen(true)} />
+        </View>
         <View style={s.profileSectionCard}>
           <View style={s.profileSectionHeading}><Text style={s.profileSectionTitle}>الملف الشخصي</Text></View>
           <View style={s.profileIdentityRow}>
@@ -5484,6 +5493,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       <CustomerFooter tab={tab} previousTab={tabHistory[tabHistory.length - 1]} notificationCount={notificationCount} activeOrders={activeCustomerOrders.length} theme={theme} navigate={navigate} />
       <StoreCelebration event={celebration} />
       {living ? <FlyLayer /> : null}
+      {myStoreOpen ? <MyStorePage userId={userId} theme={theme} onClose={() => setMyStoreOpen(false)} onChanged={(storeId) => { void storesData.refresh(true); void storesData.loadItems(storeId, true); }} /> : null}
     </View>
   </SafeAreaView>;
 }

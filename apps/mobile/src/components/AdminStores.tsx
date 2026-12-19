@@ -21,14 +21,14 @@ import { HOUR_OPTIONS, MAX_FIXED_PRICE, STORE_ICONS, STORE_KINDS, STORE_TONES, S
 // each part of the store's details opens in its own sheet. Everything writes straight to Supabase (RLS: admins only).
 // A store has no owner account: the administrators run it (details, items and their photos, «خلص», pausing orders).
 
-type Palette = { bg: string; surface: string; raised: string; border: string; text: string; muted: string; accent: string; onAccent: string; danger: string; dangerBg: string; goldBg: string; goldFg: string; okBg: string; okFg: string; scrim: string; sheet: string };
-const palettes: Record<'dark' | 'light', Palette> = {
+export type Palette = { bg: string; surface: string; raised: string; border: string; text: string; muted: string; accent: string; onAccent: string; danger: string; dangerBg: string; goldBg: string; goldFg: string; okBg: string; okFg: string; scrim: string; sheet: string };
+export const palettes: Record<'dark' | 'light', Palette> = {
   dark: { bg: '#0B1411', surface: '#142119', raised: '#1B2C21', border: '#2C4034', text: '#F3F7F3', muted: '#A9B9B0', accent: '#B7FF30', onAccent: '#0B1411', danger: '#FF8A8A', dangerBg: '#2A1C1D', goldBg: '#3A2D18', goldFg: '#F0CC83', okBg: 'rgba(82,213,160,0.16)', okFg: '#52D5A0', scrim: 'rgba(5,12,8,0.66)', sheet: '#18241F' },
   light: { bg: '#F4F8F1', surface: '#FFFFFF', raised: '#EFF5E8', border: '#DCE4D8', text: '#20241F', muted: '#5D645B', accent: '#287A55', onAccent: '#FFFFFF', danger: '#B42318', dangerBg: '#FBE9E7', goldBg: '#FFF1D6', goldFg: '#8A5A00', okBg: '#E0F4EA', okFg: '#1B6B47', scrim: 'rgba(20,30,24,0.45)', sheet: '#FFFFFF' },
 };
 
 type AStore = { id: string; name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logo_path: string | null; cover_path?: string | null; paused_until?: string | null; visible: boolean; sort_order: number };
-type AItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; fixed_price_minor: number | null; offer_price_minor?: number | null; image_path?: string | null; sold_out_until?: string | null };
+export type AItem = { id: string; store_id: string; category: string; name: string; unit: string; description: string | null; emoji: string; sort_order: number; fixed_price_minor: number | null; offer_price_minor?: number | null; image_path?: string | null; sold_out_until?: string | null };
 type AOffer = { id: string; store_id: string; item_id: string; need: number; reward: string; emoji: string; ends_at: string | null; active: boolean };
 type Write = PromiseLike<{ error: { message: string } | null }>;
 // switches being saved right now (a second tap on the same one waits for the first)
@@ -43,11 +43,11 @@ const endsIn = (days: number | null) => (days ? new Date(Date.now() + days * 864
 const isEnded = (endsAt: string | null) => !!endsAt && Date.parse(endsAt) <= Date.parse(new Date().toISOString());
 const ICON_SYMBOL: Record<StoreIcon, MappedSymbol> = { storefront: 'storefront', restaurant: 'restaurant', bakery_dining: 'bakery_dining', shopping_cart: 'shopping_cart', local_cafe: 'local_cafe', icecream: 'icecream' };
 
-function Sym({ name, size = 18, color }: { name: MappedSymbol; size?: number; color: string }) {
+export function Sym({ name, size = 18, color }: { name: MappedSymbol; size?: number; color: string }) {
   return <SymbolView name={{ ios: sfName(name), android: name, web: name }} tintColor={color} size={size} />;
 }
 const ask = (title: string, message: string, label: string) => confirmDialog(title, message, label, { danger: true });
-const rtl = { direction: 'rtl' } as const;
+export const rtl = { direction: 'rtl' } as const;
 const logoUrl = (path: string | null) => (path && supabase ? supabase.storage.from('store-logos').getPublicUrl(path).data.publicUrl : null);
 const coverUrl = (path: string | null | undefined) => (path && supabase ? supabase.storage.from('store-covers').getPublicUrl(path).data.publicUrl : null);
 type LogoChange = { draft: { uri: string; mimeType: string; extension: string } | null; remove: boolean };
@@ -351,6 +351,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
           {infoRow('hours', contactsSupported ? 'الدوام ورقم المحل' : 'الدوام', `${hoursLabel({ openHour: store.open_hour, closeHour: store.close_hour })}${contacts[store.id] ? ` · ${contacts[store.id]}` : ''}`, false)}
           {infoRow('look', coversSupported ? 'الغلاف والشعار والأيقونة' : 'الشعار والأيقونة وكلمات البحث', store.tags.length ? `${store.tags.length} كلمات` : 'بدون كلمات بحث', false)}
         </View>
+        <StoreOwnerCard key={store.id} p={p} storeId={store.id} />
         <Pressable onPress={() => void deleteStore()} accessibilityRole="button" accessibilityLabel="حذف المحل" style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg, marginTop: 8 }}><Sym name="delete" size={19} color={p.danger} /><Text style={{ color: p.danger, fontSize: 15, fontWeight: '900' }}>حذف المحل</Text></Pressable>
         {infoPart ? <Sheet_ p={p} title={infoPart === 'basic' ? 'الاسم والنوع والمنطقة' : infoPart === 'hours' ? (contactsSupported ? 'الدوام ورقم المحل' : 'الدوام') : coversSupported ? 'الغلاف والشعار والأيقونة' : 'الشعار والأيقونة وكلمات البحث'} onClose={() => setInfoPart(null)}>
           <StoreForm key={`${store.id}-${infoPart}`} p={p} part={infoPart} busy={busy} initial={store} phoneInitial={contacts[store.id] ?? ''} phoneSupported={contactsSupported} coversSupported={coversSupported} onSave={(v, logo, phone, cover) => saveStore(v, logo, phone, cover, () => setInfoPart(null))} />
@@ -406,8 +407,8 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
 }
 
 // ---------------------------------------------------------------------------------------------
-function Label({ p, children }: { p: Palette; children: ReactNode }) { return <Text style={{ color: p.text, fontSize: 13.5, fontWeight: '900', textAlign: 'right' }}>{children}</Text>; }
-function Field({ p, label, value, onChange, max, placeholder }: { p: Palette; label: string; value: string; onChange: (v: string) => void; max: number; placeholder?: string }) {
+export function Label({ p, children }: { p: Palette; children: ReactNode }) { return <Text style={{ color: p.text, fontSize: 13.5, fontWeight: '900', textAlign: 'right' }}>{children}</Text>; }
+export function Field({ p, label, value, onChange, max, placeholder }: { p: Palette; label: string; value: string; onChange: (v: string) => void; max: number; placeholder?: string }) {
   return <View style={{ gap: 7 }}><Label p={p}>{label}</Label>
     <TextInput value={value} onChangeText={(v) => onChange(v.slice(0, max))} maxLength={max} placeholder={placeholder} placeholderTextColor={p.muted} accessibilityLabel={label} style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'right', writingDirection: 'rtl' }} /></View>;
 }
@@ -415,8 +416,8 @@ function Chips<T extends string | number>({ p, label, options, value, onChange, 
   const list = options.map((o) => { const on = o.key === value; return <Pressable key={String(o.key)} onPress={() => onChange(o.key)} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ paddingHorizontal: 15, minHeight: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? p.accent : p.bg, borderWidth: 1, borderColor: on ? p.accent : p.border }}><Text style={{ color: on ? p.onAccent : p.text, fontSize: 13.5, fontWeight: '800' }}>{o.label}</Text></Pressable>; });
   return <View style={{ gap: 7 }}><Label p={p}>{label}</Label>{scroll ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, flexDirection: 'row' }}>{list}</ScrollView> : <View style={{ ...rtl, flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{list}</View>}</View>;
 }
-const SheetError = createContext('');
-function Sheet_({ p, title, onClose, children }: { p: Palette; title: string; onClose: () => void; children: ReactNode }) {
+export const SheetError = createContext('');
+export function Sheet_({ p, title, onClose, children }: { p: Palette; title: string; onClose: () => void; children: ReactNode }) {
   const insets = useSafeAreaInsets();
   const error = useContext(SheetError);
   return <Modal transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={onClose}>
@@ -454,14 +455,83 @@ function OfferNoticeSheet({ p, store, customers, onClose, onSent }: { p: Palette
     <Pressable disabled={busy} onPress={onClose} accessibilityRole="button" style={{ minHeight: 46, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : 1 }}><Text style={{ color: p.muted, fontSize: 14.5, fontWeight: '800' }}>مو هلق</Text></Pressable>
   </Sheet_>;
 }
+type OwnerLink = { user_id: string; name: string | null; phone: string | null };
+const ownerPhoneLabel = (phone: string | null) => { const national = (phone ?? '').replace(/\D/g, '').replace(/^(00963|963|0)/, ''); return /^9\d{8}$/.test(national) ? `\u2066+963 ${national.slice(0, 3)} ${national.slice(3, 6)} ${national.slice(6)}\u2069` : phone ?? ''; };
+const ownerLinkProblem = (message: string) => /No account with this phone/i.test(message) ? 'ما في حساب بهالرقم. خليه يسجّل بالتطبيق برقمو أول، وبعدين اربطو.'
+  : /already manages another store/i.test(message) ? 'هالحساب مربوط بمحل تاني. فك ربطو من هداك المحل أول.'
+  : /not a customer account/i.test(message) ? 'هالحساب إدارة أو سائق، ما بينربط كصاحب محل.'
+  : /more than one account/i.test(message) ? 'في أكتر من حساب بهالرقم. ما قدرنا نحدد أي واحد.'
+  : /Invalid phone number/i.test(message) ? 'الرقم لازم يكون 9 أرقام وببلّش بـ 9.'
+  : 'ما انربط. تأكد من الاتصال وجرّب مرة ثانية.';
+/** «صاحب المحل» on the shop's page: the admin links the account registered with a mobile number. That account
+ *  may then edit this shop's items, hours, address and phone from «محلّي» in its own account page. */
+function StoreOwnerCard({ p, storeId }: { p: Palette; storeId: string }) {
+  const toast = useAppToast();
+  const [state, setState] = useState<{ kind: 'loading' } | { kind: 'off' } | { kind: 'failed' } | { kind: 'ready'; owner: OwnerLink | null }>({ kind: 'loading' });
+  const [phone, setPhone] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const load = useCallback(async () => {
+    if (!supabase) return;
+    const { data, error } = await Promise.resolve(supabase.rpc('admin_store_manager', { p_store_id: storeId })).then((result) => result, () => ({ data: null, error: { message: 'network' } }));
+    // a database without the shop-owner migration: the card is not shown
+    if (error) setState(isSchemaError(error) ? { kind: 'off' } : { kind: 'failed' });
+    else setState({ kind: 'ready', owner: (data as OwnerLink | null) ?? null });
+  }, [storeId]);
+  useEffect(() => { void Promise.resolve().then(load); }, [load]);
+  if (state.kind === 'off' || state.kind === 'loading') return null;
+  const national = normalizePhone(phone).replace(/^\+?963/, '').replace(/^0/, '');
+  const link = async () => {
+    if (busy || !supabase) return;
+    if (!/^9\d{8}$/.test(national)) { setProblem('الرقم لازم يكون 9 أرقام وببلّش بـ 9.'); return; }
+    setBusy(true); setProblem('');
+    const { data, error } = await Promise.resolve(supabase.rpc('admin_set_store_manager', { p_store_id: storeId, p_phone: `+963${national}` })).then((result) => result, () => ({ data: null, error: { message: 'network' } }));
+    setBusy(false);
+    if (error) { setProblem(ownerLinkProblem(error.message ?? '')); return; }
+    setPhone(''); setState({ kind: 'ready', owner: (data as OwnerLink | null) ?? null }); toast('انربط صاحب المحل.');
+  };
+  const unlink = async () => {
+    if (busy || !supabase) return;
+    if (!await ask('فك ربط صاحب المحل؟', 'بيرجع حساب عادي، وما عاد يقدر يعدّل أصناف ومعلومات هالمحل.', 'فك الربط')) return;
+    setBusy(true); setProblem('');
+    const { error } = await Promise.resolve(supabase.rpc('admin_clear_store_manager', { p_store_id: storeId })).then((result) => result, () => ({ error: { message: 'network' } }));
+    setBusy(false);
+    if (error) { setProblem('ما انفك الربط. تأكد من الاتصال وجرّب مرة ثانية.'); return; }
+    setState({ kind: 'ready', owner: null }); toast('انفك الربط. رجع حساب عادي.');
+  };
+  const cardStyle = { ...rtl, gap: 10, padding: 14, borderRadius: 19, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface } as const;
+  const title = <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>صاحب المحل</Text>;
+  const note = problem ? <View accessibilityLiveRegion="polite" style={{ padding: 11, borderRadius: 14, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg }}><Text style={{ color: p.danger, fontSize: 13.5, fontWeight: '800', lineHeight: 21, textAlign: 'right' }}>{problem}</Text></View> : null;
+  if (state.kind === 'failed') return <View style={cardStyle}>{title}<Pressable onPress={() => void load()} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 13.5, fontWeight: '800' }}>ما قدرنا نحمّل صاحب المحل. اضغط لإعادة المحاولة</Text></Pressable></View>;
+  if (state.owner) return <View style={cardStyle}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>{title}<View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: p.okBg }}><Text style={{ color: p.okFg, fontSize: 11.5, fontWeight: '800' }}>مربوط</Text></View></View>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Sym name="person" size={22} color={p.muted} /></View>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}><Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{state.owner.name || 'بدون اسم'}</Text><Text style={{ color: p.muted, fontSize: 13, textAlign: 'right', writingDirection: 'ltr' }}>{ownerPhoneLabel(state.owner.phone)}</Text></View>
+    </View>
+    <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>صار يشوف كرت «محلّي» بحسابو، وبيقدر يعدّل أصناف ومعلومات هالمحل بس.</Text>
+    {note}
+    <Pressable disabled={busy} onPress={() => void unlink()} accessibilityRole="button" style={{ minHeight: 46, borderRadius: 14, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : 1 }}>{busy ? <ActivityIndicator color={p.danger} /> : <Text style={{ color: p.danger, fontSize: 14.5, fontWeight: '900' }}>فك الربط</Text>}</Pressable>
+  </View>;
+  return <View style={cardStyle}>
+    {title}
+    <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>اكتب رقم موبايلو. لازم يكون مسجّل بالتطبيق بنفس الرقم.</Text>
+    <View style={{ direction: 'ltr', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <View style={{ minHeight: 52, paddingHorizontal: 13, borderRadius: 15, borderWidth: 1, borderColor: p.border, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 15, fontWeight: '800' }}>+963</Text></View>
+      <TextInput value={phone} onChangeText={(value) => { setPhone(normalizePhone(value).replace(/[^0-9+]/g, '').slice(0, 14)); setProblem(''); }} keyboardType="phone-pad" maxLength={14} placeholder="944000222" placeholderTextColor={p.muted} accessibilityLabel="رقم موبايل صاحب المحل" style={{ flex: 1, color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'left', writingDirection: 'ltr' }} />
+    </View>
+    {note}
+    <SaveBtn p={p} label="اربط صاحب المحل" disabled={!phone.trim()} busy={busy} onPress={() => void link()} />
+  </View>;
+}
 function DeleteBtn({ p, label, onPress, disabled }: { p: Palette; label: string; onPress: () => void; disabled: boolean }) {
   return <Pressable disabled={disabled} onPress={onPress} accessibilityRole="button" style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 48, borderRadius: 16, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg, opacity: disabled ? 0.5 : 1 }}><Sym name="delete" size={18} color={p.danger} /><Text style={{ color: p.danger, fontSize: 14.5, fontWeight: '900' }}>{label}</Text></Pressable>;
 }
-function SaveBtn({ p, label, onPress, disabled, busy }: { p: Palette; label: string; onPress: () => void; disabled: boolean; busy: boolean }) {
+export function SaveBtn({ p, label, onPress, disabled, busy }: { p: Palette; label: string; onPress: () => void; disabled: boolean; busy: boolean }) {
   return <Pressable disabled={disabled || busy} onPress={onPress} accessibilityRole="button" style={{ minHeight: 54, borderRadius: 18, backgroundColor: p.accent, alignItems: 'center', justifyContent: 'center', opacity: disabled || busy ? 0.45 : 1 }}>{busy ? <ActivityIndicator color={p.onAccent} /> : <Text style={{ color: p.onAccent, fontSize: 16, fontWeight: '900' }}>{label}</Text>}</Pressable>;
 }
 
-function HourSelect({ p, label, value, onChange }: { p: Palette; label: string; value: number; onChange: (h: number) => void }) {
+export function HourSelect({ p, label, value, onChange }: { p: Palette; label: string; value: number; onChange: (h: number) => void }) {
   const [open, setOpen] = useState(false);
   return <View style={{ flex: 1, gap: 7 }}><Label p={p}>{label}</Label>
     <Pressable onPress={() => setOpen(true)} accessibilityRole="button" accessibilityLabel={`${label}: ${formatHour(value)}`} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 52, paddingHorizontal: 14, borderRadius: 15, borderWidth: 1, borderColor: p.border, backgroundColor: p.bg }}>
@@ -473,7 +543,7 @@ function HourSelect({ p, label, value, onChange }: { p: Palette; label: string; 
 
 type StorePart = 'basic' | 'hours' | 'look';
 type StoreValues = { name: string; kind: StoreKind; area: string; open_hour: number; close_hour: number; tags: string[]; icon: StoreIcon; tone: StoreTone };
-const normalizePhone = (text: string) => text.replace(/[٠-٩۰-۹]/g, (d) => String('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹'.indexOf(d) % 10)).replace(/[\s\-()]/g, '').replace(/^00/, '+');
+export const normalizePhone = (text: string) => text.replace(/[٠-٩۰-۹]/g, (d) => String('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹'.indexOf(d) % 10)).replace(/[\s\-()]/g, '').replace(/^00/, '+');
 // The whole form for a new store; an existing store edits one part at a time (part) in a sheet.
 function StoreForm({ p, busy, initial, phoneInitial, phoneSupported, coversSupported, onSave, part }: { p: Palette; busy: boolean; initial: AStore | null; phoneInitial: string; phoneSupported: boolean; coversSupported: boolean; onSave: (v: StoreValues, logo: LogoChange, phone: string, cover: LogoChange) => void; part?: StorePart }) {
   const show = (key: StorePart) => !part || part === key;
@@ -567,8 +637,8 @@ function StoreForm({ p, busy, initial, phoneInitial, phoneSupported, coversSuppo
   </View>;
 }
 
-type ItemValues = { category: string; name: string; unit: string; description: string | null; emoji: string; fixed_price_minor: number | null; offer_price_minor?: number | null };
-type ItemPhotoChange = { draft: ShrunkPhoto | null; remove: boolean };
+export type ItemValues = { category: string; name: string; unit: string; description: string | null; emoji: string; fixed_price_minor: number | null; offer_price_minor?: number | null };
+export type ItemPhotoChange = { draft: ShrunkPhoto | null; remove: boolean };
 const ITEM_UNITS = ['كيلو', 'غرام', 'حبة', 'عبوة', 'كيس', 'ربطة', 'صحن', 'وجبة', 'سندويشة', 'لتر', 'قطعة', 'علبة', 'باكيت', 'قارورة', 'صندوق', 'زوج', 'دستة', 'كوب', 'نفر', 'فروج'];
 const UNIT_GROUPS: { title: string; units: string[] }[] = [
   { title: 'الوزن والسوائل', units: ['كيلو', 'غرام', 'لتر', 'كوب', 'قارورة'] },
@@ -582,7 +652,8 @@ const CATEGORY_GROUPS: { title: string; match: RegExp }[] = [
   { title: 'مشروبات', match: /قهوة|بن|شاي|متة|مشروبات/i },
   { title: 'مونة ومستلزمات', match: /مونة|مرطبانات|عسل|دبس|طحينة|حلويات|خبز|ناشفة|زيوت|خلّ|خل |صلصات/i },
 ];
-function ItemSheet({ p, busy, fixedPriceRequired, photoSupported, offerSupported, initial, categories, onSave, onClose, onDelete }: { p: Palette; busy: boolean; fixedPriceRequired: boolean; photoSupported: boolean; offerSupported: boolean; initial: AItem | null; categories: string[]; onSave: (v: ItemValues, photo: ItemPhotoChange) => void; onClose: () => void; onDelete?: () => void }) {
+/** owner: the shop owner's form (name, category, unit, price, photo); the description and the emoji stay as the administrators set them. */
+export function ItemSheet({ p, busy, fixedPriceRequired, photoSupported, offerSupported, initial, categories, onSave, onClose, onDelete, owner }: { owner?: boolean; p: Palette; busy: boolean; fixedPriceRequired: boolean; photoSupported: boolean; offerSupported: boolean; initial: AItem | null; categories: string[]; onSave: (v: ItemValues, photo: ItemPhotoChange) => void; onClose: () => void; onDelete?: () => void }) {
   const toast = useAppToast();
   // The item photo: picked square, made smaller, uploaded on save.
   const [photoDraft, setPhotoDraft] = useState<ShrunkPhoto | null>(null);
@@ -652,8 +723,8 @@ function ItemSheet({ p, busy, fixedPriceRequired, photoSupported, offerSupported
     </View>
     <View style={{ gap: 7 }}><Label p={p}>{fixedPriceRequired ? 'السعر الثابت (مطلوب)' : 'السعر الثابت (اختياري)'}</Label><TextInput value={fixedPriceText} onChangeText={(value) => setFixedPriceText(value.replace(/[^0-9٠-٩]/g, '').slice(0, 10))} keyboardType="number-pad" placeholder={fixedPriceRequired ? 'سعر الوجبة بالليرة السورية' : 'اتركه فارغاً للأصناف بالوزن أو المبلغ'} placeholderTextColor={p.muted} accessibilityLabel="السعر الثابت للصنف بالليرة السورية" style={{ color: p.text, backgroundColor: p.bg, borderColor: fixedPriceInvalid ? p.danger : p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'right', writingDirection: 'rtl' }} />{fixedPriceInvalid ? <Text style={{ color: p.danger, fontSize: 12, textAlign: 'right' }}>أدخل سعراً صحيحاً بين 1 و {MAX_FIXED_PRICE.toLocaleString('en-US')} ل.س.</Text> : fixedPrice !== null ? <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{amountLabel(fixedPrice)} / {unit || 'الوحدة'}</Text> : fixedPriceRequired ? <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>لا يمكن حفظ هالصنف بلا سعر ثابت.</Text> : null}</View>
     {offerSupported && fixedPrice !== null ? <View style={{ gap: 7 }}><Label p={p}>سعر العرض (اختياري)</Label><TextInput value={offerPriceText} onChangeText={(value) => setOfferPriceText(value.replace(/[^0-9٠-٩]/g, '').slice(0, 10))} keyboardType="number-pad" placeholder="اتركه فارغاً إذا ما في عرض" placeholderTextColor={p.muted} accessibilityLabel="سعر العرض للصنف بالليرة السورية" style={{ color: p.text, backgroundColor: p.bg, borderColor: offerPriceInvalid ? p.danger : p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'right', writingDirection: 'rtl' }} />{offerPriceInvalid ? <Text style={{ color: p.danger, fontSize: 12, textAlign: 'right' }}>سعر العرض لازم يكون أقل من السعر الثابت ({amountLabel(fixedPrice)}).</Text> : offerPrice !== null ? <Text style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>الزبون بيدفع {amountLabel(offerPrice)} وبيشوف {amountLabel(fixedPrice)} مشطوبة. فضّي الحقل ليرجع السعر العادي.</Text> : null}</View> : null}
-    <Field p={p} label="وصف قصير (اختياري)" value={description} onChange={setDescription} max={80} />
-    <Field p={p} label="إيموجي" value={emoji} onChange={setEmoji} max={8} />
+    {owner ? null : <Field p={p} label="وصف قصير (اختياري)" value={description} onChange={setDescription} max={80} />}
+    {owner ? null : <Field p={p} label="إيموجي" value={emoji} onChange={setEmoji} max={8} />}
     <SaveBtn p={p} label="حفظ" disabled={!valid} busy={busy} onPress={() => onSave({ category: category.trim(), name: name.trim(), unit: unit.trim(), description: description.trim() || null, emoji: emoji.trim(), fixed_price_minor: fixedPrice, ...(offerSupported ? { offer_price_minor: fixedPrice !== null ? offerPrice : null } : {}) }, { draft: photoDraft, remove: photoRemoved })} />
     {onDelete ? <DeleteBtn p={p} label="حذف الصنف" onPress={onDelete} disabled={busy} /> : null}
   </Sheet_>;

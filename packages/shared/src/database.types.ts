@@ -1535,6 +1535,13 @@ export type Database = {
       }
       admin_announcement_overview: { Args: never; Returns: Json }
       admin_send_announcement: { Args: { p_title: string; p_body: string; p_audience: string }; Returns: Json }
+      admin_store_manager: { Args: { p_store_id: string }; Returns: Json }
+      admin_set_store_manager: { Args: { p_store_id: string; p_phone: string }; Returns: Json }
+      admin_clear_store_manager: { Args: { p_store_id: string }; Returns: undefined }
+      my_store: { Args: never; Returns: Json }
+      my_store_save_item: { Args: { p_item_id: string | null; p_name: string; p_category: string; p_unit: string; p_price_minor: number | null; p_image_path?: string | null; p_set_image?: boolean }; Returns: string }
+      my_store_set_item_hidden: { Args: { p_item_id: string; p_hidden: boolean }; Returns: undefined }
+      my_store_update_info: { Args: { p_open_hour: number; p_close_hour: number; p_area: string; p_phone: string }; Returns: undefined }
       get_app_look: { Args: never; Returns: Json }
       set_app_look: { Args: { p_living: boolean }; Returns: Json }
       get_delivery_status: { Args: never; Returns: Json }
