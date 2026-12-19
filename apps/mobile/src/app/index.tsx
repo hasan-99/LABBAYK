@@ -2907,7 +2907,8 @@ async function loadAdminStoreMeta(): Promise<AdminStoreMeta> {
 
 // Admin screen frame. A back button (onBack, or the older headerActionLeft + headerAction pair) makes it a
 // sub page: no room kept for the bottom bar, which is hidden there.
-function AdminTabShell({ title, subtitle, onRefresh, refreshing, headerAction, headerActionLeft = false, onBack, actions, children }: { title: string; subtitle: string; onRefresh?: () => void; refreshing?: boolean; headerAction?: ReactNode; headerActionLeft?: boolean; onBack?: () => void; actions?: ReactNode; children: ReactNode }) {
+function AdminTabShell({ title, subtitle, onRefresh, refreshing, headerAction, headerActionLeft = false, onBack, actions, keyboard = false, children }: { title: string; subtitle: string; onRefresh?: () => void; refreshing?: boolean; headerAction?: ReactNode; headerActionLeft?: boolean; onBack?: () => void; actions?: ReactNode; /** the page has fields low on the screen: lift the focused one above the keyboard */ keyboard?: boolean; children: ReactNode }) {
+  const PageScroll = keyboard ? KeyboardScroll : ScrollView;
   const { colors: color, styles: style } = useMobileTheme();
   const chrome = useContext(AdminChromeContext);
   const hub = useScrollEndHub();
@@ -2915,9 +2916,9 @@ function AdminTabShell({ title, subtitle, onRefresh, refreshing, headerAction, h
   const extra = <>{actions}{headerActionLeft ? null : headerAction}</>;
   return <SafeAreaView edges={['top']} style={[style.safe, { flex: 1 }]}>
     <AdminHeader title={title} subtitle={subtitle} back={back} actions={extra} />
-    <ScrollView onScroll={hub.onScroll} scrollEventThrottle={100} contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 2, paddingBottom: chrome?.tabBar && !back ? 112 : 40, gap: 12 }} keyboardShouldPersistTaps="handled" refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={color.primary} colors={[color.primary]} progressBackgroundColor={color.surface} /> : undefined}>
+    <PageScroll onScroll={hub.onScroll} scrollEventThrottle={100} contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 2, paddingBottom: chrome?.tabBar && !back ? 112 : 40, gap: 12 }} keyboardShouldPersistTaps="handled" refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={color.primary} colors={[color.primary]} progressBackgroundColor={color.surface} /> : undefined}>
       <ScrollEndProvider hub={hub}>{children}</ScrollEndProvider>
-    </ScrollView>
+    </PageScroll>
   </SafeAreaView>;
 }
 
@@ -3827,7 +3828,7 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
     {page === 'reports' ? <AdminReportsPage userId={userId} onBack={toAccount} /> : null}
     {page === 'offers' ? <AdminOffersPage onBack={toAccount} /> : null}
     {page === 'hours' ? <AdminTabShell title="أوقات التوصيل" subtitle="" onBack={toAccount}><DeliveryHoursCard palette={color} light={theme === 'light'} round={0} showLoading /></AdminTabShell> : null}
-    {page === 'announce' ? <AdminTabShell title="إشعار للزباين" subtitle="" onBack={toAccount}><AdminAnnouncement palette={color} light={theme === 'light'} /></AdminTabShell> : null}
+    {page === 'announce' ? <AdminTabShell title="إشعار للزباين" subtitle="" onBack={toAccount} keyboard><AdminAnnouncement palette={color} light={theme === 'light'} onSearchFocus={() => revealFocusedField(230)} onSearchBlur={() => { keyboardReveal.extra = 0; }} /></AdminTabShell> : null}
     {tabBar ? <AdminTabBar current={page === 'account' ? 'account' : tab} badges={badges} theme={theme} onOpen={openBar} /> : null}
   </View></AdminChromeContext.Provider>;
 }

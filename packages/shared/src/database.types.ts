@@ -1536,6 +1536,8 @@ export type Database = {
       }
       admin_announcement_overview: { Args: never; Returns: Json }
       admin_send_announcement: { Args: { p_title: string; p_body: string; p_audience: string }; Returns: Json }
+      admin_find_announcement_customers: { Args: { p_query: string }; Returns: Json }
+      admin_send_announcement_to_customer: { Args: { p_title: string; p_body: string; p_user_id: string }; Returns: Json }
       admin_store_manager: { Args: { p_store_id: string }; Returns: Json }
       admin_set_store_manager: { Args: { p_store_id: string; p_phone: string }; Returns: Json }
       admin_clear_store_manager: { Args: { p_store_id: string }; Returns: undefined }

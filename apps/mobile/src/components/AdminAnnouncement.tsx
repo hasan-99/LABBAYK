@@ -7,9 +7,15 @@ import { agoLabel } from '@/lib/stores';
 import { supabase } from '@/lib/supabase';
 
 type Palette = { text: string; muted: string; surface: string; raised: string; border: string; primary: string; background: string; accent: string };
-type Audience = 'customers' | 'everyone';
-type Sent = { id: number; title: string; body: string; audience: Audience; recipients: number; sentAt: string };
-type Overview = { customers: number; everyone: number; recent: Sent[] };
+type Audience = 'customers' | 'everyone' | 'one';
+type Sent = { id: number; title: string; body: string; audience: Audience; recipients: number; recipient: string | null; sentAt: string };
+type Overview = { customers: number; everyone: number; single: boolean; recent: Sent[] };
+type Person = { id: string; name: string; contact: string };
+type FoundIdle = { kind: 'idle' };
+type FoundLoading = { kind: 'loading' };
+type FoundFailed = { kind: 'failed' };
+type FoundReady = { kind: 'ready'; people: Person[]; more: boolean };
+type Found = FoundIdle | FoundLoading | FoundFailed | FoundReady;
 type Loaded = { kind: 'ready'; overview: Overview } | { kind: 'missing' } | { kind: 'failed' };
 type Outcome = { kind: 'sent'; recipients: number } | { kind: 'refused'; reason: string } | { kind: 'lost' };
 
@@ -32,9 +38,39 @@ function readOverview(value: unknown): Overview | null {
     if (!entry || typeof entry !== 'object') return [];
     const row = entry as Record<string, unknown>;
     if (typeof row.title !== 'string' || typeof row.body !== 'string' || typeof row.sent_at !== 'string') return [];
-    return [{ id: whole(row.id), title: row.title, body: row.body, audience: row.audience === 'everyone' ? 'everyone' : 'customers', recipients: whole(row.recipients), sentAt: row.sent_at }];
+    const audience: Audience = row.audience === 'everyone' ? 'everyone' : row.audience === 'one' ? 'one' : 'customers';
+    return [{ id: whole(row.id), title: row.title, body: row.body, audience, recipients: whole(row.recipients), recipient: typeof row.recipient === 'string' && row.recipient.trim() ? row.recipient.trim() : null, sentAt: row.sent_at }];
   });
-  return { customers: whole(source.customers), everyone: whole(source.everyone), recent };
+  return { customers: whole(source.customers), everyone: whole(source.everyone), single: source.single === true, recent };
+}
+
+// A Syrian number is shown the way people dial it (09…), kept left-to-right inside Arabic text.
+function contactLabel(phone: unknown, email: unknown): string {
+  const digits = typeof phone === 'string' ? phone.replace(/\D/g, '') : '';
+  if (digits) return `\u2066${digits.length === 12 && digits.startsWith('963') ? `0${digits.slice(3)}` : `+${digits}`}\u2069`;
+  return typeof email === 'string' && email.trim() ? `\u2066${email.trim()}\u2069` : '';
+}
+
+function readPeople(value: unknown): FoundReady | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const source = value as Record<string, unknown>;
+  if (!Array.isArray(source.people)) return null;
+  const people = source.people.flatMap((entry): Person[] => {
+    if (!entry || typeof entry !== 'object') return [];
+    const row = entry as Record<string, unknown>;
+    if (typeof row.user_id !== 'string' || !row.user_id) return [];
+    return [{ id: row.user_id, name: typeof row.name === 'string' && row.name.trim() ? row.name.trim() : 'بدون اسم', contact: contactLabel(row.phone, row.email) }];
+  });
+  return { kind: 'ready', people, more: source.more === true };
+}
+
+export async function findCustomers(query: string): Promise<Found> {
+  if (!supabase) return { kind: 'failed' };
+  try {
+    const { data, error } = await supabase.rpc('admin_find_announcement_customers', { p_query: query });
+    if (error) return { kind: 'failed' };
+    return readPeople(data) ?? { kind: 'failed' };
+  } catch { return { kind: 'failed' }; }
 }
 
 // The try/catch blocks live out here so the component itself stays simple.
@@ -48,10 +84,14 @@ export async function loadOverview(): Promise<Loaded> {
   } catch { return { kind: 'failed' }; }
 }
 
-export async function send(title: string, body: string, audience: Audience): Promise<Outcome> {
+// `person` is given only for «زبون واحد»; then the notification is written for that account alone.
+export async function send(title: string, body: string, audience: Audience, person: Person | null = null): Promise<Outcome> {
   if (!supabase) return { kind: 'lost' };
+  if (audience === 'one' && !person) return { kind: 'refused', reason: 'Announcement recipient not found' };
   try {
-    const { data, error } = await supabase.rpc('admin_send_announcement', { p_title: title, p_body: body, p_audience: audience });
+    const { data, error } = audience === 'one' && person
+      ? await supabase.rpc('admin_send_announcement_to_customer', { p_title: title, p_body: body, p_user_id: person.id })
+      : await supabase.rpc('admin_send_announcement', { p_title: title, p_body: body, p_audience: audience });
     // An answer from the database means nothing was sent; no answer at all leaves it unknown.
     if (error) return error.code ? { kind: 'refused', reason: error.message ?? '' } : { kind: 'lost' };
     const recipients = data && typeof data === 'object' && !Array.isArray(data) ? whole((data as Record<string, unknown>).recipients) : 0;
@@ -61,6 +101,8 @@ export async function send(title: string, body: string, audience: Audience): Pro
 
 export function refusalText(reason: string): string {
   if (reason.includes('Announcement already sent')) return 'نفس الإشعار انبعت من شوي (بآخر 10 دقايق)، فما بعتناه مرة تانية.';
+  if (reason.includes('recipient not found')) return 'هالحساب ما عاد موجود. ما انبعت شي، اختار زبون تاني.';
+  if (reason.includes('not a customer account')) return 'هالحساب مو حساب زبون. ما انبعت شي.';
   if (reason.includes('Administrator access required')) return 'هالحساب مو حساب إدارة. ما انبعت شي.';
   if (reason.includes('title must be')) return `العنوان لازم يكون بين حرفين و${ANNOUNCEMENT_TITLE_MAX} حرف. ما انبعت شي.`;
   if (reason.includes('text must be')) return `النص لازم يكون بين حرفين و${ANNOUNCEMENT_BODY_MAX} حرف. ما انبعت شي.`;
@@ -71,12 +113,15 @@ export function refusalText(reason: string): string {
  * Administrator's «إشعار للزباين» form: a title and a text, sent as a notification to every
  * customer (or to everyone), with a confirmation step and the list of what was sent lately.
  */
-export function AdminAnnouncement({ palette: c, light }: { palette: Palette; light: boolean }) {
+export function AdminAnnouncement({ palette: c, light, onSearchFocus, onSearchBlur }: { palette: Palette; light: boolean; /** the search field got the keyboard: the page leaves room for the results under it */ onSearchFocus?: () => void; onSearchBlur?: () => void }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [round, setRound] = useState(0);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [audience, setAudience] = useState<Audience>('customers');
+  const [query, setQuery] = useState('');
+  const [found, setFound] = useState<Found>({ kind: 'idle' });
+  const [picked, setPicked] = useState<Person | null>(null);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ good: boolean; text: string } | null>(null);
@@ -85,6 +130,15 @@ export function AdminAnnouncement({ palette: c, light }: { palette: Palette; lig
     void loadOverview().then((next) => { if (live) setLoaded((before) => next.kind === 'ready' || before?.kind !== 'ready' ? next : before); });
     return () => { live = false; };
   }, [round]);
+  // The search waits a moment after the last letter, and an older answer never replaces a newer one.
+  const term = query.trim();
+  const searching = audience === 'one' && !picked && term.length >= 2;
+  useEffect(() => {
+    if (!searching) return;
+    let live = true;
+    const timer = setTimeout(() => { void findCustomers(term).then((next) => { if (live) setFound(next); }); }, 350);
+    return () => { live = false; clearTimeout(timer); };
+  }, [searching, term]);
 
   const stop = light ? { bg: '#FBE5E3', fg: '#B3261E' } : { bg: '#40201E', fg: '#FF8A80' };
   const good = light ? { bg: '#E4F3D2', fg: '#2F5A12' } : { bg: '#2A4420', fg: '#B7FF30' };
@@ -104,18 +158,24 @@ export function AdminAnnouncement({ palette: c, light }: { palette: Palette; lig
   const { overview } = loaded;
   const cleanTitle = title.trim();
   const cleanBody = body.trim();
-  const ready = cleanTitle.length >= 2 && cleanBody.length >= 2;
+  const one = audience === 'one';
+  const ready = cleanTitle.length >= 2 && cleanBody.length >= 2 && (!one || picked !== null);
   const count = audience === 'customers' ? overview.customers : overview.everyone;
-  const whoLabel = (who: Audience) => who === 'customers' ? 'الزباين' : 'الكل';
+  const whoLabel = (who: Audience) => who === 'customers' ? 'الزباين' : who === 'one' ? 'زبون واحد' : 'الكل';
+  const type = (text: string) => { setQuery(text.slice(0, 80)); setFound(text.trim().length >= 2 ? { kind: 'loading' } : { kind: 'idle' }); setNote(null); };
   const locked = asking || busy;
   const confirm = async () => {
     if (busy || !ready) return;
     setBusy(true); setNote(null);
-    const outcome = await send(cleanTitle, cleanBody, audience);
+    const target = one ? picked : null;
+    const outcome = await send(cleanTitle, cleanBody, audience, target);
     setBusy(false); setAsking(false);
     if (outcome.kind === 'sent') {
-      setTitle(''); setBody(''); setAudience('customers');
-      setNote({ good: true, text: `انبعت الإشعار لـ ${grouped(outcome.recipients)} حساب.` });
+      // After a send to one customer the choice stays on «زبون واحد» with nobody picked, so the
+      // next text cannot go to everybody by mistake.
+      setTitle(''); setBody(''); setQuery(''); setFound({ kind: 'idle' }); setPicked(null);
+      if (!target) setAudience('customers');
+      setNote({ good: true, text: target ? `انبعت الإشعار لـ ${target.name} بس. ما حدا غيرو بيشوفو.` : `انبعت الإشعار لـ ${grouped(outcome.recipients)} حساب.` });
     } else if (outcome.kind === 'refused') {
       setNote({ good: false, text: refusalText(outcome.reason) });
     } else {
@@ -155,7 +215,39 @@ export function AdminAnnouncement({ palette: c, light }: { palette: Palette; lig
         <View accessibilityRole="radiogroup" style={styles.choices}>
           {choice('customers', `الزباين (${grouped(overview.customers)})`, 'كل حسابات الزباين، بدون السائقين والإدارة')}
           {choice('everyone', `الكل (${grouped(overview.everyone)})`, 'الزباين والسائقين والإدارة')}
+          {overview.single ? choice('one', 'زبون واحد', 'بتختار زبون، والإشعار بيوصل لإلو بس') : null}
         </View>
+
+        {one && picked ? (
+          <View style={[styles.picked, { borderColor: light ? c.accent : c.primary, backgroundColor: c.raised }]}>
+            <View style={styles.choiceText}>
+              <Text style={[styles.pickedHint, { color: c.muted }]}>رح ينبعت لهالزبون بس</Text>
+              <Text style={[styles.choiceLabel, { color: c.text }]}>{picked.name}</Text>
+              {picked.contact ? <Text style={[styles.choiceDetail, { color: c.muted }]}>{picked.contact}</Text> : null}
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="تغيير الزبون" disabled={locked} onPress={() => { setPicked(null); setNote(null); }} style={[styles.change, { borderColor: c.border }]}><Text style={[styles.changeText, { color: c.text }]}>تغيير</Text></Pressable>
+          </View>
+        ) : null}
+
+        {one && !picked ? (
+          <View style={styles.search}>
+            <TextInput value={query} onChangeText={type} editable={!locked} maxLength={80} autoCorrect={false} autoCapitalize="none" placeholder="ابحث بالاسم أو رقم الموبايل" placeholderTextColor={c.muted} accessibilityLabel="ابحث عن زبون" returnKeyType="search" onFocus={onSearchFocus} onBlur={onSearchBlur} style={[styles.input, field]} />
+            {found.kind === 'idle' ? <Text style={[styles.hint, { color: c.muted }]}>اكتب حرفين أو أكتر من اسم الزبون أو رقمو، واختارو من النتائج.</Text> : null}
+            {found.kind === 'loading' ? <View style={styles.searchWait}><ActivityIndicator color={c.primary} /></View> : null}
+            {found.kind === 'failed' ? <Text accessibilityRole="alert" style={[styles.hint, { color: stop.fg }]}>ما قدرنا نبحث. تأكد من الاتصال واكتب مرة ثانية.</Text> : null}
+            {found.kind === 'ready' && !found.people.length ? <Text style={[styles.hint, { color: c.muted }]}>ما في زبون بهالاسم أو الرقم.</Text> : null}
+            {found.kind === 'ready' ? found.people.map((person) => (
+              <Pressable key={person.id} accessibilityRole="button" accessibilityLabel={`اختيار ${person.name}`} disabled={locked} onPress={() => { onSearchBlur?.(); setPicked(person); setNote(null); }} style={[styles.person, { borderColor: c.border, backgroundColor: c.background }]}>
+                <View style={styles.choiceText}>
+                  <Text numberOfLines={1} style={[styles.choiceLabel, { color: c.text }]}>{person.name}</Text>
+                  {person.contact ? <Text numberOfLines={1} style={[styles.choiceDetail, { color: c.muted }]}>{person.contact}</Text> : null}
+                </View>
+                <Text style={[styles.pick, { color: light ? c.accent : c.primary }]}>اختيار</Text>
+              </Pressable>
+            )) : null}
+            {found.kind === 'ready' && found.more ? <Text style={[styles.hint, { color: c.muted }]}>في نتائج أكتر. اكتب أكتر من الاسم أو الرقم لتلاقيه.</Text> : null}
+          </View>
+        ) : null}
       </View>
 
       {ready ? (
@@ -176,7 +268,7 @@ export function AdminAnnouncement({ palette: c, light }: { palette: Palette; lig
 
       {asking ? (
         <View style={[styles.ask, { backgroundColor: warn.bg }]}>
-          <Text style={[styles.askText, { color: warn.fg }]}>رح ينبعت هلق لـ {grouped(count)} حساب ({whoLabel(audience)}). بعد الإرسال ما في تراجع.</Text>
+          <Text style={[styles.askText, { color: warn.fg }]}>{one && picked ? `رح ينبعت هلق لـ ${picked.name}${picked.contact ? ` (${picked.contact})` : ''} بس، وما حدا غيرو بيشوفو. بعد الإرسال ما في تراجع.` : `رح ينبعت هلق لـ ${grouped(count)} حساب (${whoLabel(audience)}). بعد الإرسال ما في تراجع.`}</Text>
           <View style={styles.askButtons}>
             <Pressable accessibilityRole="button" disabled={busy} onPress={() => void confirm()} style={[styles.askButton, { backgroundColor: warn.fg }]}>
               {busy ? <ActivityIndicator color={warn.bg} /> : <Text style={[styles.askButtonText, { color: warn.bg }]}>إي، ابعت</Text>}
@@ -197,7 +289,7 @@ export function AdminAnnouncement({ palette: c, light }: { palette: Palette; lig
           <View key={sent.id} style={[styles.sent, index > 0 && { borderTopWidth: 1, borderTopColor: c.border }]}>
             <Text style={[styles.sentTitle, { color: c.text }]}>{sent.title}</Text>
             <Text style={[styles.sentBody, { color: c.muted }]}>{sent.body}</Text>
-            <Text style={[styles.sentMeta, { color: c.muted }]}>{whenLabel(sent.sentAt)} · {whoLabel(sent.audience)} · {grouped(sent.recipients)} حساب</Text>
+            <Text style={[styles.sentMeta, { color: c.muted }]}>{whenLabel(sent.sentAt)} · {sent.audience === 'one' ? `زبون واحد${sent.recipient ? `: ${sent.recipient}` : ''}` : `${whoLabel(sent.audience)} · ${grouped(sent.recipients)} حساب`}</Text>
           </View>
         )) : <Text style={[styles.hint, { color: c.muted }]}>ما انبعت ولا إشعار من هون لسا.</Text>}
       </View>
@@ -224,6 +316,14 @@ const styles = StyleSheet.create({
   choiceText: { flex: 1, minWidth: 0, gap: 2 },
   choiceLabel: { fontSize: 15, fontWeight: '900', ...rtl },
   choiceDetail: { fontSize: 12.5, fontWeight: '700', ...rtl },
+  picked: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1.5, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10 },
+  pickedHint: { fontSize: 12, fontWeight: '800', ...rtl },
+  change: { minHeight: 40, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  changeText: { fontSize: 14, fontWeight: '900' },
+  search: { gap: 8 },
+  searchWait: { minHeight: 52, alignItems: 'center', justifyContent: 'center' },
+  person: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 10, minHeight: 56 },
+  pick: { fontSize: 13.5, fontWeight: '900' },
   preview: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, borderWidth: 1, borderRadius: 16, padding: 12 },
   previewIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   previewApp: { fontSize: 12, fontWeight: '700', ...rtl },
