@@ -1281,6 +1281,10 @@ export type Database = {
           all_count: number; all_fees: number; all_cash: number; all_cash_count: number
         }[]
       }
+      admin_transfer_order_to_driver: {
+        Args: { p_order_id: string; p_driver_id: string }
+        Returns: string
+      }
       admin_user_names: {
         Args: { p_ids: string[] }
         Returns: { user_id: string; name: string; display_name: string; email: string }[]

@@ -1311,13 +1311,15 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       // (the customer or the administration cancelling it) reaches him only as his own notification.
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `recipient_id=eq.${userId}` }, (payload) => {
         // A cancelled order is about to disappear from his list: say so on screen.
-        const row = (payload.new ?? {}) as { event_type?: string; order_id?: string | null };
+        const row = (payload.new ?? {}) as { event_type?: string; order_id?: string | null; body?: string | null };
         const lost = row.event_type === 'customer_cancelled' || row.event_type === 'admin_cancelled' ? activeOrdersRef.current.find((order) => order.id === row.order_id) : undefined;
         if (lost) {
           const where = lost.address?.neighborhood || lost.address?.city || '';
           const bought = lost.purchase_amount_minor != null || lost.status === 'purchased' || lost.status === 'delivering';
           showOfferToast(`${row.event_type === 'admin_cancelled' ? 'الإدارة ألغت' : 'الزبون ألغى'} الطلب يلي بإيدك${where ? ` (${where})` : ''}. انشال من طلباتك.${bought ? ' إذا دفعت حق الأغراض، تواصل مع الإدارة.' : ''}`, 'warning');
         }
+        // The administration moved an order between drivers: both read the same words as their notification.
+        if ((row.event_type === 'order_transferred_away' || row.event_type === 'order_transferred_to_you') && typeof row.body === 'string' && row.body) showOfferToast(row.body, 'warning');
         scheduleRefresh();
       })
       .subscribe((status) => {
@@ -2620,7 +2622,7 @@ function dayLabel(iso: string) {
   return diff <= 0 ? 'اليوم' : diff === 1 ? 'أمس' : notificationDateFormatter.format(date);
 }
 
-const eventLabels: Record<string, string> = { order_requested: 'أُرسل الطلب', delivery_quote_set: 'حُددت الأجرة', offers_dispatched: 'أُرسل للسائقين', driver_assigned: 'عُيّن سائق', order_accepted: 'قبل السائق الطلب', driver_accepted: 'قبل السائق الطلب', no_driver_response: 'ما رد أي سائق', order_waiting_price: 'تذكير: الطلب ناطر تسعير', store_accepted: 'قبل المحل الطلب', store_rejected: 'رفض المحل الطلب', store_unanswered: 'المحل ما رد', store_ready: 'الطلب جاهز بالمحل', store_picked: 'استلم السائق من المحل', delivery_quote_approved: 'وافق الزبون على الأجرة', delivery_quote_rejected: 'رفض الزبون الأجرة', delivery_code_issued: 'انبعت رمز التسليم', delivery_code_rejected: 'رمز التسليم غلط', customer_wait_notice: 'انبعت تنبيه انتظار للزبون', driver_declined_offer: 'اعتذر سائق', shopping_started: 'بدأ التسوق', purchase_amount_proposed_within_budget: 'سُجل مبلغ المشتريات', purchase_completed: 'تأكد الشراء', delivery_started: 'بدأ التوصيل', delivery_confirmed: 'تم تأكيد التسليم', order_disputed: 'وصل بلاغ', dispute_resolved: 'حُل البلاغ', order_paused_by_admin: 'أوقفه الأدمن مؤقتاً', admin_cancelled: 'ألغاه الأدمن', customer_cancelled: 'ألغاه العميل', cash_settled: 'تمت التسوية' };
+const eventLabels: Record<string, string> = { order_requested: 'أُرسل الطلب', delivery_quote_set: 'حُددت الأجرة', offers_dispatched: 'أُرسل للسائقين', driver_assigned: 'عُيّن سائق', order_accepted: 'قبل السائق الطلب', driver_accepted: 'قبل السائق الطلب', no_driver_response: 'ما رد أي سائق', order_waiting_price: 'تذكير: الطلب ناطر تسعير', store_accepted: 'قبل المحل الطلب', store_rejected: 'رفض المحل الطلب', store_unanswered: 'المحل ما رد', store_ready: 'الطلب جاهز بالمحل', store_picked: 'استلم السائق من المحل', delivery_quote_approved: 'وافق الزبون على الأجرة', delivery_quote_rejected: 'رفض الزبون الأجرة', delivery_code_issued: 'انبعت رمز التسليم', delivery_code_rejected: 'رمز التسليم غلط', customer_wait_notice: 'انبعت تنبيه انتظار للزبون', driver_declined_offer: 'اعتذر سائق', shopping_started: 'بدأ التسوق', purchase_amount_proposed_within_budget: 'سُجل مبلغ المشتريات', purchase_completed: 'تأكد الشراء', delivery_started: 'بدأ التوصيل', delivery_confirmed: 'تم تأكيد التسليم', order_disputed: 'وصل بلاغ', dispute_resolved: 'حُل البلاغ', order_driver_transferred: 'تحوّل لسائق تاني', order_paused_by_admin: 'أوقفه الأدمن مؤقتاً', admin_cancelled: 'ألغاه الأدمن', customer_cancelled: 'ألغاه العميل', cash_settled: 'تمت التسوية' };
 
 const ADMIN_ORDER_LIST_COLUMNS = 'id,is_urgent,customer_id,address_id,accepted_at,delivered_at,delivery_proof_path,purchase_amount_minor,request_text,status,delivery_fee_minor,delivery_quote_set_at,driver_id,created_at,cash_collected_minor,delivery_note,loyalty_discount_minor,shopping_admin_alerted_at,delivery_admin_alerted_at,store_id';
 const ADMIN_OPEN_STATUSES = ['requested', 'quoted', 'searching', 'accepted', 'assigned', 'shopping', 'awaiting_approval', 'purchased', 'delivering', 'disputed'] as const;
@@ -3848,6 +3850,9 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const [deliveryCashAmount, setDeliveryCashAmount] = useState('');
   const [deliveryVerificationNote, setDeliveryVerificationNote] = useState('');
   const [settleOpen, setSettleOpen] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transferTo, setTransferTo] = useState('');
+  const [transferring, setTransferring] = useState(false);
   const [settleNote, setSettleNote] = useState('');
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [timeline, setTimeline] = useState<{ id: number; event_type: string; actor_id: string | null; created_at: string; details: Record<string, unknown> | null }[] | null>(null);
@@ -4190,7 +4195,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     let active = true;
     void supabase.from('order_events').select('id,event_type,actor_id,created_at,details').eq('order_id', sheet.id).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(30).then(async ({ data }) => {
       const events = (data ?? []) as { id: number; event_type: string; actor_id: string | null; created_at: string; details: Record<string, unknown> | null }[];
-      const unknown = events.flatMap((event) => event.actor_id && !(event.actor_id in namesRef.current) ? [event.actor_id] : []);
+      const unknown = events.flatMap((event) => [event.actor_id, ...(event.event_type === 'order_driver_transferred' ? [event.details?.from_driver, event.details?.to_driver] : [])].filter((id): id is string => typeof id === 'string' && !(id in namesRef.current)));
       if (unknown.length) { const known = await loadAdminNames(unknown); if (active) { namesRef.current = known; setNames(known); } }
       if (active) setTimeline(events.filter((event) => !event.event_type.startsWith('loyalty_')));
     });
@@ -4199,6 +4204,27 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const keepDisputeOpen = () => {
     setSheet(null);
     setMessage('بقي البلاغ مفتوحاً، ولم تتغير حالة الطلب أو مبالغه.');
+  };
+  const transferOrder = async () => {
+    if (!supabase || !sheet || !sheet.driver_id || !transferTo) return;
+    const paid = sheet.purchase_amount_minor;
+    const toName = nameOf(transferTo);
+    if (!(await confirmPositive(`تحويل الطلب لـ${toName}؟`, `الطلب بينتقل فوراً من ${nameOf(sheet.driver_id)} لـ${toName} بنفس المرحلة، وبينحسب للسائق يلي بيوصّلو.${paid !== null ? ` ${nameOf(sheet.driver_id)} دفع ${numberFormatter.format(paid)} ل.س حق الأغراض، و${toName} لازم يعطيه ياهن باليد.` : ''}`, 'إي، حوّلو'))) return;
+    setTransferring(true);
+    const { error } = await supabase.rpc('admin_transfer_order_to_driver', { p_order_id: sheet.id, p_driver_id: transferTo });
+    setTransferring(false);
+    if (error) {
+      const text = error.message ?? '';
+      setMessage(error.code === 'PGRST202' || text.includes('Could not find the function') ? 'تحويل الطلب بدو تحديث لقاعدة البيانات لسا ما انطبق.'
+        : text.includes('cannot be transferred') ? 'الطلب ما عاد بإيد سائق أو خلص. حدّث الطلبات وشوف حالتو.'
+        : text.includes('already with this driver') ? 'الطلب صار مع هالسائق أصلاً.'
+        : text.includes('Approved driver required') ? 'هالحساب مو سائق معتمد. اختار سائق تاني.'
+        : 'ما قدرنا نحوّل الطلب. تأكد من النت وحاول مرة ثانية.');
+      if (text.includes('cannot be transferred') || text.includes('already with this driver')) { setTransferOpen(false); setSheet(null); await refreshNow(); }
+      return;
+    }
+    setTransferOpen(false); setTransferTo(''); setSheet(null); await refreshNow();
+    setMessage(`تحوّل الطلب لـ${toName} ورنّ جوالو. ${paid !== null ? 'ذكّر السائقين بتسليم الأغراض وحقها باليد.' : 'بيكمّلو من نفس المرحلة.'}`);
   };
   const settleDispute = async () => {
     if (!supabase || !dispute || !sheet) return;
@@ -4299,7 +4325,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     const syp = (amount: number) => `${numberFormatter.format(amount)} ل.س`;
     const eventLine = (event: NonNullable<typeof timeline>[number], first: boolean) => { const detail = event.details ?? {}; const from = typeof detail.previous_status === 'string' ? detail.previous_status : typeof detail.previous_order_status === 'string' ? detail.previous_order_status : ''; const why = ['admin_cancelled', 'customer_cancelled'].includes(event.event_type) && typeof detail.reason === 'string' ? detail.reason.trim() : ''; return <View key={event.id} style={{ direction: 'rtl', flexDirection: 'row', gap: 10, paddingVertical: 9, borderTopWidth: first ? 0 : 1, borderTopColor: color.border }}>
       <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color.primary, marginTop: 7 }} />
-      <View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800', ...rtlText }}>{event.event_type === 'no_driver_response' && detail.reason === 'no_driver_online' ? 'ما في ولا سائق متصل' : event.event_type === 'no_driver_response' && detail.reason === 'driver_online' ? 'صار في سائق متصل' : eventLabels[event.event_type] ?? event.event_type}{from ? ` (من: ${orderStatus[from] ?? from})` : ''}</Text>{why ? <Text style={{ color: color.muted, fontSize: 12, lineHeight: 18, ...rtlText }}>السبب: {why}</Text> : null}</View>
+      <View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800', ...rtlText }}>{event.event_type === 'no_driver_response' && detail.reason === 'no_driver_online' ? 'ما في ولا سائق متصل' : event.event_type === 'no_driver_response' && detail.reason === 'driver_online' ? 'صار في سائق متصل' : eventLabels[event.event_type] ?? event.event_type}{from ? ` (من: ${orderStatus[from] ?? from})` : ''}</Text>{why ? <Text style={{ color: color.muted, fontSize: 12, lineHeight: 18, ...rtlText }}>السبب: {why}</Text> : null}{event.event_type === 'dispute_resolved' && typeof detail.resolution === 'string' && detail.resolution.trim() ? <Text selectable style={{ color: color.muted, fontSize: 12, lineHeight: 18, ...rtlText }}>الملاحظة: {detail.resolution.trim()}</Text> : null}{event.event_type === 'order_driver_transferred' && typeof detail.from_driver === 'string' && typeof detail.to_driver === 'string' ? <Text style={{ color: color.muted, fontSize: 12, lineHeight: 18, ...rtlText }}>من {nameOf(detail.from_driver)} إلى {nameOf(detail.to_driver)}</Text> : null}</View>
       <View style={{ alignItems: 'flex-end' }}><Text style={{ color: color.muted, fontSize: 11.5, ...rtlText }}>{event.actor_id ? nameOf(event.actor_id) : 'النظام'}</Text><Text style={{ color: color.muted, fontSize: 11, writingDirection: 'ltr' }}>{shortDateTimeFormatter.format(new Date(event.created_at))}</Text></View>
     </View>; };
     const otherRow = (title: string, sub: string, tint: string, symbol: { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol }, onPress: () => void, disabled: boolean, first: boolean) => <Pressable disabled={disabled} onPress={onPress} accessibilityRole="button" accessibilityState={{ disabled }} style={({ pressed }) => ({ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 14, paddingVertical: 12, borderTopWidth: first ? 0 : 1, borderTopColor: color.border, opacity: disabled ? 0.55 : pressed ? 0.7 : 1 })}>
@@ -4359,6 +4385,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
               {storeStatusText ? subLine(storeStatusText, false, storeInfo?.status === 'rejected' ? alertTone.bad.fg : undefined) : null}
             </> : subLine('طلب عادي، السائق بيختار المحل'), sheetStoreId && storePhone ? callButton('اتصل بالمحل', () => callStore(sheet)) : null)}
             {party({ ios: 'scooter', android: 'two_wheeler', web: 'two_wheeler' }, 'السائق', sheet.driver_id ? nameOf(sheet.driver_id) : 'لسا ما في سائق', sheet.driver_id ? subLine(driverPhone ? ltrPhone(driverPhone) : 'ما في رقم مسجّل', !!driverPhone) : null, driverPhone ? callButton('اتصال بالسائق', () => dial(driverPhone)) : null)}
+            {sheet.driver_id && ['accepted', 'assigned', 'shopping', 'awaiting_approval', 'purchased', 'delivering'].includes(sheet.status) ? <View style={{ paddingHorizontal: 14, paddingBottom: 12 }}><Pressable disabled={!online} onPress={() => { setTransferTo(''); setTransferOpen(true); }} accessibilityRole="button" accessibilityLabel="تحويل الطلب لسائق تاني" style={{ minHeight: 44, borderRadius: 13, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center', opacity: online ? 1 : 0.55 }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>تحويل الطلب لسائق تاني</Text></Pressable></View> : null}
           </View>
           {sec('الطلب')}
           <View style={[card, { paddingHorizontal: 14, paddingVertical: 12, gap: 10 }]}>
@@ -4403,6 +4430,22 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
                 </ScrollView>
               </View>
             </KeyboardAvoidingView>
+          </Modal>
+          <Modal visible={transferOpen && !!sheet.driver_id} transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => { if (!transferring) setTransferOpen(false); }}>
+            <View style={{ flex: 1, justifyContent: 'flex-end' }}>
+              <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' }} onPress={() => { if (!transferring) setTransferOpen(false); }} accessibilityRole="button" accessibilityLabel="إغلاق" />
+              <View style={{ backgroundColor: color.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderTopWidth: 1, borderColor: color.border, maxHeight: '86%', paddingBottom: 18 + insets.bottom }}>
+                <View style={{ alignSelf: 'center', width: 42, height: 4, borderRadius: 2, backgroundColor: color.border, marginTop: 10 }} />
+                <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }}>
+                  <Text style={{ color: color.text, fontSize: 18, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>تحويل الطلب لسائق تاني</Text>
+                  <Text style={{ color: color.muted, fontSize: 13, lineHeight: 21, textAlign: 'right', writingDirection: 'rtl' }}>الطلب هلق مع {sheet.driver_id ? nameOf(sheet.driver_id) : ''} ({adminShortStatus[sheet.status] ?? statusLabel(sheet)}). بينتقل فوراً للسائق يلي بتختارو بنفس المرحلة، وبينحسب للي بيوصّلو.</Text>
+                  {sheet.purchase_amount_minor !== null ? <View style={{ borderRadius: 12, borderWidth: 1, borderColor: alertTone.warn.line, backgroundColor: alertTone.warn.bg, padding: 10 }}><Text style={{ color: alertTone.warn.fg, fontSize: 13, fontWeight: '800', lineHeight: 21, textAlign: 'right', writingDirection: 'rtl' }}>{sheet.driver_id ? nameOf(sheet.driver_id) : 'السائق'} دفع {numberFormatter.format(sheet.purchase_amount_minor)} ل.س حق الأغراض. السائق الجديد لازم يعطيه ياهن باليد وقت يستلم الأغراض منو. التطبيق ما بينقل مصاري بيناتهن.</Text></View> : null}
+                  <Text style={{ color: color.text, fontSize: 13, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>لمين نحوّلو؟</Text>
+                  {drivers.some((driver) => driver.user_id !== sheet.driver_id) ? <View style={{ gap: 6 }}>{drivers.filter((driver) => driver.user_id !== sheet.driver_id).map((driver) => { const on = transferTo === driver.user_id; return <Pressable key={driver.user_id} onPress={() => setTransferTo(driver.user_id)} accessibilityRole="radio" accessibilityState={{ selected: on }} accessibilityLabel={nameOf(driver.user_id)} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 46, paddingHorizontal: 11, borderRadius: 12, borderWidth: 1, borderColor: on ? color.primary : color.border, backgroundColor: on ? color.raised : color.surface }}><View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: on ? color.primary : color.border, alignItems: 'center', justifyContent: 'center' }}>{on ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: color.primary }} /> : null}</View><View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 14, fontWeight: '900' }}>{nameOf(driver.user_id)}</Text><Text style={{ color: color.muted, fontSize: 12 }}>{driver.vehicle_description || 'بدون وصف'} · متصل</Text></View></Pressable>; })}</View> : <Text style={{ color: alertTone.warn.fg, fontSize: 13, lineHeight: 21, textAlign: 'right', writingDirection: 'rtl' }}>ما في سائق تاني متصل هلق. خلّي السائق يلي بدك ياه يشغّل «متصل» وارجع جرّب.</Text>}
+                  <Pressable disabled={!transferTo || transferring || !online} onPress={() => void transferOrder()} accessibilityRole="button" accessibilityLabel="تأكيد تحويل الطلب" style={{ minHeight: 50, borderRadius: 12, backgroundColor: '#B7FF30', alignItems: 'center', justifyContent: 'center', opacity: !transferTo || transferring || !online ? 0.55 : 1 }}><Text style={{ color: '#0B1411', fontSize: 14, fontWeight: '900' }}>{transferring ? 'عم نحوّل الطلب…' : transferTo ? `حوّل لـ${nameOf(transferTo)}` : 'اختار سائق'}</Text></Pressable>
+                </ScrollView>
+              </View>
+            </View>
           </Modal>
           <Modal visible={settleOpen && !!sheet && !!dispute} transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => { if (!resolving) setSettleOpen(false); }}>
             <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end' }} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
