@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ComponentType, type ReactNode } from 'react';
+import { keyboardReveal, revealFocusedField } from '@/lib/keyboard-reveal';
 import { confirmDialog } from '@/components/ConfirmDialog';
 import { Image } from 'expo-image';
 import { shrinkPhoto, type ShrunkPhoto } from '@/lib/image-compress';
@@ -130,7 +131,7 @@ export function AdminStoresCard({ theme, onOpen, refreshKey = 0 }: { theme: 'dar
 }
 
 // ---------------------------------------------------------------------------------------------
-type ShellProps = { title: string; subtitle: string; headerActionLeft?: boolean; headerAction?: ReactNode; onBack?: () => void; actions?: ReactNode; onRefresh?: () => void; refreshing?: boolean; children: ReactNode };
+type ShellProps = { title: string; subtitle: string; /** lift the focused field above the keyboard */ keyboard?: boolean; headerActionLeft?: boolean; headerAction?: ReactNode; onBack?: () => void; actions?: ReactNode; onRefresh?: () => void; refreshing?: boolean; children: ReactNode };
 type PageView = { kind: 'list' } | { kind: 'store'; id: string | null; tab: 'info' | 'items' | 'offers' };
 type Sheet = { kind: 'item'; id: string | null } | { kind: 'offer'; id: string | null } | null;
 
@@ -329,7 +330,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
       <Sym name="chevron_left" size={18} color={p.muted} />
     </Pressable>;
     const groupTitle = (title: string) => <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right', marginTop: 4, paddingHorizontal: 2 }}>{title}</Text>;
-    content = <Shell title={store?.name ?? 'محل جديد'} subtitle={store ? `${kindLabel(store.kind)} · ${store.area}` : 'اكتب معلومات المحل وبعدين أضف أصنافه'} onBack={toList} actions={store ? chip(store.visible ? 'ظاهر' : 'مخفي', store.visible ? 'ok' : 'mute') : undefined} onRefresh={() => void refresh()} refreshing={refreshing}>
+    content = <Shell keyboard title={store?.name ?? 'محل جديد'} subtitle={store ? `${kindLabel(store.kind)} · ${store.area}` : 'اكتب معلومات المحل وبعدين أضف أصنافه'} onBack={toList} actions={store ? chip(store.visible ? 'ظاهر' : 'مخفي', store.visible ? 'ok' : 'mute') : undefined} onRefresh={() => void refresh()} refreshing={refreshing}>
       <View style={{ ...rtl, flexDirection: 'row', padding: 4, borderRadius: 18, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, opacity: store ? 1 : 0.5 }}>
         {tabs.map((t) => { const on = tab === t.key; return <Pressable key={t.key} disabled={!store} onPress={() => store && setView({ kind: 'store', id: store.id, tab: t.key })} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ flex: 1, minHeight: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? p.accent : 'transparent' }}><Text style={{ color: on ? p.onAccent : p.muted, fontSize: 14, fontWeight: '900' }}>{t.label}</Text></Pressable>; })}
       </View>
@@ -540,7 +541,7 @@ function StoreOwnerCard({ p, storeId }: { p: Palette; storeId: string }) {
       <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{owners.length ? 'لتضيف صاحب محل تاني، اكتب رقم موبايلو. لازم يكون مسجّل بالتطبيق بنفس الرقم.' : 'اكتب رقم موبايلو. لازم يكون مسجّل بالتطبيق بنفس الرقم.'}</Text>
       <View style={{ direction: 'ltr', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <View style={{ minHeight: 52, paddingHorizontal: 13, borderRadius: 15, borderWidth: 1, borderColor: p.border, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 15, fontWeight: '800' }}>+963</Text></View>
-        <TextInput value={phone} onChangeText={(value) => { setPhone(normalizePhone(value).replace(/[^0-9+]/g, '').slice(0, 14)); setProblem(''); }} editable={busy === null} keyboardType="phone-pad" maxLength={14} placeholder="944000222" placeholderTextColor={p.muted} accessibilityLabel="رقم موبايل صاحب المحل" style={{ flex: 1, color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'left', writingDirection: 'ltr' }} />
+        <TextInput value={phone} onChangeText={(value) => { setPhone(normalizePhone(value).replace(/[^0-9+]/g, '').slice(0, 14)); setProblem(''); }} editable={busy === null} keyboardType="phone-pad" maxLength={14} placeholder="944000222" placeholderTextColor={p.muted} accessibilityLabel="رقم موبايل صاحب المحل" onFocus={() => revealFocusedField(96)} onBlur={() => { keyboardReveal.extra = 0; }} style={{ flex: 1, color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'left', writingDirection: 'ltr' }} />
       </View>
     </> : null}
     {note}

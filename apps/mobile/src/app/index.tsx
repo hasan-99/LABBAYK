@@ -24,7 +24,7 @@ import { AdminAccountCard } from '@/components/AdminAccountCard';
 import { OrderConfirmDialog } from '@/components/OrderConfirmDialog';
 import { AddressSheet, MAX_ADDRESSES } from '@/components/AddressSheet';
 import { TownSheet } from '@/components/TownSheet';
-import { keyboardPad, revealMove } from '@/lib/keyboard-reveal';
+import { keyboardPad, keyboardReveal, revealFocusedField, revealMove } from '@/lib/keyboard-reveal';
 import { DeliveryClosedBanner } from '@/components/DeliveryClosedBanner';
 import { AdminAnnouncement } from '@/components/AdminAnnouncement';
 import { DeliveryHoursCard, useDeliveryHoursSummary } from '@/components/DeliveryHoursCard';
@@ -253,12 +253,6 @@ type ScrollHandle = React.ComponentRef<typeof ScrollView>;
 // field you tapped above it: once the keyboard is up, the page scrolls just enough to show the focused field.
 // A field can ask for room under it (its confirm button) and for a fresh check when it takes focus while the
 // keyboard is already up, which fires no keyboard event.
-const keyboardReveal = { extra: 0, top: null as number | null, pages: new Set<(keyboardTop: number) => void>() };
-function revealFocusedField(extra = 0) {
-  keyboardReveal.extra = extra;
-  const top = keyboardReveal.top;
-  if (top !== null) setTimeout(() => keyboardReveal.pages.forEach((reveal) => reveal(top)), 80);
-}
 type Measurable = { measureInWindow?: (done: (x: number, y: number, width: number, height: number) => void) => void };
 function KeyboardScroll({ children, onScroll, ref, ...props }: ScrollViewProps & { ref?: React.Ref<ScrollHandle> }) {
   const ios = Platform.OS === 'ios';

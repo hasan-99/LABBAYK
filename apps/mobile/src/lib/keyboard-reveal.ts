@@ -27,3 +27,19 @@ export function revealMove({ scrollTop, scrollHeight, keyboardTop, fieldTop, fie
   const move = Math.min(bottom - limit, fieldTop - scrollTop - 12);
   return move > 4 ? Math.round(move) : 0;
 }
+
+/**
+ * Shared by every keyboard-aware page: the room the focused field asked for under it, where the
+ * keyboard's top edge is while it is up, and the pages to tell when a field takes focus.
+ */
+export const keyboardReveal = { extra: 0, top: null as number | null, pages: new Set<(keyboardTop: number) => void>() };
+
+/**
+ * Called by a field when it takes focus: `extra` is the room it wants under it (its button, a list
+ * of results). Also asks for a fresh check when the keyboard is already up, which fires no keyboard event.
+ */
+export function revealFocusedField(extra = 0) {
+  keyboardReveal.extra = extra;
+  const top = keyboardReveal.top;
+  if (top !== null) setTimeout(() => keyboardReveal.pages.forEach((reveal) => reveal(top)), 80);
+}
