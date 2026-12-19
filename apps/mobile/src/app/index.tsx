@@ -1,4 +1,4 @@
-import { Children, Component, Fragment, createContext, isValidElement, memo, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Children, Component, Fragment, createContext, isValidElement, memo, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { confirmDialog, setConfirmTheme } from '@/components/ConfirmDialog';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import type { Metadata } from 'expo-router/server';
@@ -425,6 +425,7 @@ const CustomerFooter = memo(function CustomerFooter({ tab, previousTab, notifica
   </>;
 });
 
+const CITY_ROW = 48;
 const DELIVERY_CITIES: { name: string; off?: boolean }[] = [{ name: 'كناكر' }, { name: 'سعسع' }, { name: 'الكسوة', off: true }, { name: 'الهبارية' }, { name: 'الدناجة' }, { name: 'مزرعة النافور' }];
 
 /**
@@ -436,7 +437,19 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress
   const online = useInternetAvailable();
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [manualCity, setManualCity] = useState(initialAddress?.city ?? '');
-  const [cityOpen, setCityOpen] = useState(false);
+  // The town list opens as a floating menu anchored to its field.
+  const cityFieldRef = useRef<ComponentRef<typeof View> | null>(null);
+  const [cityMenu, setCityMenu] = useState<{ x: number; width: number; edge: number; up: boolean } | null>(null);
+  const { height: windowHeight } = useWindowDimensions();
+  const openCityMenu = () => {
+    Keyboard.dismiss();
+    cityFieldRef.current?.measureInWindow((x, y, width, height) => {
+      const menuHeight = DELIVERY_CITIES.length * CITY_ROW + 2;
+      const below = y + height + 6;
+      const up = below + menuHeight > windowHeight - 12 && y - 6 - menuHeight > 12;
+      setCityMenu({ x, width, edge: up ? windowHeight - y + 6 : below, up });
+    });
+  };
   const [manualNeighborhood, setManualNeighborhood] = useState(initialAddress?.neighborhood ?? '');
   const [label, setLabel] = useState(initialAddress?.label ?? '');
   const [landmark, setLandmark] = useState(initialAddress?.landmark ?? '');
@@ -591,17 +604,24 @@ function AddressBook({ userId, onBack, backLabel, onAddressSaved, initialAddress
     <View style={s.profileCard}>
       <Text style={s.label}>المحافظة</Text><View style={s.zoneList}><View style={[s.zoneOption,s.zoneSelected]}><Text style={[s.zoneName,s.zoneNameSelected]}>ريف دمشق</Text></View></View>
       <Text style={s.label}>المدينة أو البلدة</Text>
-      <Pressable onPress={() => setCityOpen((open) => !open)} accessibilityRole="button" accessibilityLabel={manualCity ? `المدينة أو البلدة: ${manualCity}` : 'اختار المدينة أو البلدة'} accessibilityState={{ expanded: cityOpen }} style={[s.cityField, cityOpen && { marginBottom: 6 }]}>
+      <View ref={cityFieldRef} collapsable={false} style={{ marginBottom: 14 }}><Pressable onPress={openCityMenu} accessibilityRole="button" accessibilityLabel={manualCity ? `المدينة أو البلدة: ${manualCity}` : 'اختار المدينة أو البلدة'} accessibilityState={{ expanded: !!cityMenu }} style={[s.cityField, { marginBottom: 0 }, !!cityMenu && { borderColor: c.primary }]}>
         <Text numberOfLines={1} style={{ flex: 1, color: manualCity ? c.text : c.muted, fontSize: 14, textAlign: 'right', writingDirection: 'rtl' }}>{manualCity || 'اختار المدينة أو البلدة'}</Text>
-        <SymbolView name={{ ios: cityOpen ? 'chevron.up' : 'chevron.down', android: cityOpen ? 'keyboard_arrow_up' : 'keyboard_arrow_down', web: cityOpen ? 'keyboard_arrow_up' : 'keyboard_arrow_down' }} tintColor={c.muted} size={20} />
-      </Pressable>
-      {cityOpen ? <View style={[s.zoneList, { marginBottom: 14 }]}>{DELIVERY_CITIES.map((city) => {
-        const selected = city.name === manualCity;
-        return <Pressable key={city.name} disabled={city.off} onPress={() => { setManualCity(city.name); setCityOpen(false); }} accessibilityRole="button" accessibilityLabel={city.off ? `${city.name}، مو متاحة هلق` : city.name} accessibilityState={{ selected, disabled: !!city.off }} style={[s.zoneOption, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, selected && s.zoneSelected, city.off && { opacity: 0.45 }]}>
-          <Text style={[s.zoneName, selected && s.zoneNameSelected]}>{city.name}</Text>
-          {city.off ? <Text style={{ color: c.muted, fontSize: 11, fontWeight: '700' }}>مو متاحة هلق</Text> : null}
-        </Pressable>;
-      })}</View> : null}
+        <View style={{ width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: c.raised }}><SymbolView name={{ ios: cityMenu ? 'chevron.up' : 'chevron.down', android: cityMenu ? 'keyboard_arrow_up' : 'keyboard_arrow_down', web: cityMenu ? 'keyboard_arrow_up' : 'keyboard_arrow_down' }} tintColor={c.text} size={20} /></View>
+      </Pressable></View>
+      {/* The list floats over the form, right under the field (above it when there is no room below). */}
+      {cityMenu ? <Modal transparent statusBarTranslucent animationType="fade" onRequestClose={() => setCityMenu(null)}>
+        <Pressable onPress={() => setCityMenu(null)} accessibilityLabel="إغلاق القائمة" style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.28)' }}>
+          <Pressable onPress={() => {}} accessibilityRole="menu" style={{ position: 'absolute', left: cityMenu.x, width: cityMenu.width, ...(cityMenu.up ? { bottom: cityMenu.edge } : { top: cityMenu.edge }), borderRadius: 14, borderWidth: 1, borderColor: c.primary, backgroundColor: c.surface, overflow: 'hidden', elevation: 12, shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } }}>
+            {DELIVERY_CITIES.map((city, index) => {
+              const selected = city.name === manualCity;
+              return <Pressable key={city.name} disabled={city.off} onPress={() => { setManualCity(city.name); setCityMenu(null); }} accessibilityRole="menuitem" accessibilityLabel={city.off ? `${city.name}، مو متاحة هلق` : city.name} accessibilityState={{ selected, disabled: !!city.off }} style={{ minHeight: CITY_ROW, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderTopWidth: index ? 1 : 0, borderTopColor: c.border, backgroundColor: selected ? c.raised : 'transparent' }}>
+                <Text style={{ color: city.off ? c.muted : c.text, fontSize: 14.5, fontWeight: selected ? '900' : '700', opacity: city.off ? 0.6 : 1 }}>{city.name}</Text>
+                {city.off ? <Text style={{ color: c.muted, fontSize: 11, fontWeight: '700' }}>مو متاحة هلق</Text> : selected ? <SymbolView name={{ ios: 'checkmark', android: 'check', web: 'check' }} tintColor={c.primary} size={18} /> : null}
+              </Pressable>;
+            })}
+          </Pressable>
+        </Pressable>
+      </Modal> : null}
       <Text style={s.label}>الحارة</Text><TextInput value={manualNeighborhood} onChangeText={typed(setManualNeighborhood)} maxLength={100} placeholder="مثلاً: الحارة الغربية" placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="الحارة"/>
       <Text style={s.label}>اسم العنوان</Text><TextInput value={label} onChangeText={typed(setLabel)} maxLength={60} placeholder="بيت أبو مالك الجاهوش، الشغل..." placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="اسم العنوان"/>
       <Text style={s.label}>مكان معروف قريب <Text style={s.optional}>اختياري</Text></Text><TextInput value={landmark} onChangeText={typed(setLandmark)} maxLength={160} placeholder="مقابل الجامع، جنب الصيدلية..." placeholderTextColor="#839188" style={[s.field,{textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="مكان معروف قريب"/>
