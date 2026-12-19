@@ -38,7 +38,7 @@ function readOverview(value: unknown): Overview | null {
 }
 
 // The try/catch blocks live out here so the component itself stays simple.
-async function loadOverview(): Promise<Loaded> {
+export async function loadOverview(): Promise<Loaded> {
   if (!supabase) return { kind: 'failed' };
   try {
     const { data, error } = await supabase.rpc('admin_announcement_overview');
@@ -48,7 +48,7 @@ async function loadOverview(): Promise<Loaded> {
   } catch { return { kind: 'failed' }; }
 }
 
-async function send(title: string, body: string, audience: Audience): Promise<Outcome> {
+export async function send(title: string, body: string, audience: Audience): Promise<Outcome> {
   if (!supabase) return { kind: 'lost' };
   try {
     const { data, error } = await supabase.rpc('admin_send_announcement', { p_title: title, p_body: body, p_audience: audience });
@@ -59,7 +59,7 @@ async function send(title: string, body: string, audience: Audience): Promise<Ou
   } catch { return { kind: 'lost' }; }
 }
 
-function refusalText(reason: string): string {
+export function refusalText(reason: string): string {
   if (reason.includes('Announcement already sent')) return 'نفس الإشعار انبعت من شوي (بآخر 10 دقايق)، فما بعتناه مرة تانية.';
   if (reason.includes('Administrator access required')) return 'هالحساب مو حساب إدارة. ما انبعت شي.';
   if (reason.includes('title must be')) return `العنوان لازم يكون بين حرفين و${ANNOUNCEMENT_TITLE_MAX} حرف. ما انبعت شي.`;

@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { sfName, type MappedSymbol } from '@/lib/sf-symbols';
 import { AppText as Text } from '@/components/AppText';
 import { useAppToast } from '@/components/Toast';
+import { ANNOUNCEMENT_BODY_MAX, ANNOUNCEMENT_TITLE_MAX, loadOverview as loadAnnouncementOverview, refusalText as announcementRefusal, send as sendAnnouncement } from '@/components/AdminAnnouncement';
 import { supabase } from '@/lib/supabase';
 import { isSchemaError } from '@/lib/postgrest-errors';
 import { OnScrollEnd } from '@/lib/scroll-end';
@@ -169,6 +170,12 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
   // A sheet covers the page, and the toast with it: a failed save is also written inside the open sheet.
   const [sheetError, setSheetError] = useState<{ key: string; text: string }>({ key: '', text: '' });
   const sheetKey = sheet ? `${sheet.kind}-${sheet.id ?? 'new'}` : infoPart ? `info-${infoPart}` : '';
+  // After an offer price is saved: «tell the customers?». Only where the announcements feature exists.
+  const [offerNotice, setOfferNotice] = useState<{ store: string; customers: number } | null>(null);
+  const askOfferNotice = async (storeName: string) => {
+    const loaded = await loadAnnouncementOverview();
+    if (loaded.kind === 'ready' && loaded.overview.customers > 0) setOfferNotice({ store: storeName, customers: loaded.overview.customers });
+  };
   const run = async (action: () => Write, ok: string, after?: () => void) => {
     if (busy) return false; setBusy(true); setSheetError({ key: '', text: '' });
     try {
@@ -279,7 +286,12 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
       if (saved.error && uploaded) void supabase!.storage.from('store-item-images').remove([uploaded]);
       if (!saved.error && initial?.image_path && image_path !== undefined) void supabase!.storage.from('store-item-images').remove([initial.image_path]);
       return saved;
-    }, 'انحفظ الصنف.', () => setSheet(null));
+    }, 'انحفظ الصنف.', () => {
+      setSheet(null);
+      // A new or changed offer price on a shop customers can see: the admin may tell them about it.
+      const offerNow = v.offer_price_minor ?? null;
+      if (store && store.visible && offerNow !== null && offerNow !== (initial?.offer_price_minor ?? null)) void askOfferNotice(store.name);
+    });
     const saveStore = (v: StoreValues, logo: LogoChange, phone: string, cover: LogoChange, after?: () => void) => void run(async () => {
       // Uploads a picked image to its bucket; undefined = unchanged, null = removed.
       const upload = async (bucket: 'store-logos' | 'store-covers', change: LogoChange): Promise<string | null | undefined> => {
@@ -381,6 +393,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
         </View>; })}</View> : null}
       </> : null}
 
+      {offerNotice ? <OfferNoticeSheet p={p} store={offerNotice.store} customers={offerNotice.customers} onClose={() => setOfferNotice(null)} onSent={(recipients) => { setOfferNotice(null); toast(`انبعت الإشعار لـ ${recipients.toLocaleString('en-US')} زبون.`); }} /> : null}
       {store && sheet?.kind === 'item' ? <ItemSheet p={p} busy={busy} fixedPriceRequired={isFixedMenuStore(store.kind)} offerSupported={!itemsLoading && offerPriceSupported === true} photoSupported={!itemsLoading && (myItems.length === 0 ? pauseSupported : 'image_path' in myItems[0])} initial={sheet.id ? myItems.find((i) => i.id === sheet.id) ?? null : null} categories={[...new Set(myItems.map((i) => i.category))]} onClose={() => setSheet(null)}
         onDelete={sheet.id ? () => { const item = myItems.find((i) => i.id === sheet.id); if (item) void del(`حذف ${item.name}؟`, 'العروض المربوطة بهذا الصنف رح تنحذف كمان.', async () => { const deleted = await supabase!.from('store_items').delete().eq('id', item.id); if (!deleted.error && item.image_path) void supabase!.storage.from('store-item-images').remove([item.image_path]); return deleted; }, 'انحذف الصنف.', () => setSheet(null)); } : undefined}
         onSave={(v, photo) => saveItem(sheet.id ? myItems.find((i) => i.id === sheet.id) ?? null : null, v, photo)} /> : null}
@@ -415,6 +428,31 @@ function Sheet_({ p, title, onClose, children }: { p: Palette; title: string; on
       </View>
     </KeyboardAvoidingView>
   </Modal>;
+}
+/** Shown after the admin saves an offer price: a ready notification for the customers, sent only on «ابعت». */
+function OfferNoticeSheet({ p, store, customers, onClose, onSent }: { p: Palette; store: string; customers: number; onClose: () => void; onSent: (recipients: number) => void }) {
+  const head = 'خصم جديد عند '; const tail = ' 🔥';
+  const [title, setTitle] = useState(() => head + store.slice(0, ANNOUNCEMENT_TITLE_MAX - head.length - tail.length) + tail);
+  const [body, setBody] = useState('تعال فوت وشوف السعر الجديد 👀');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const ready = title.trim().length >= 2 && body.trim().length >= 2;
+  const submit = async () => {
+    if (busy || !ready) return;
+    setBusy(true); setProblem('');
+    const outcome = await sendAnnouncement(title.trim(), body.trim(), 'customers');
+    setBusy(false);
+    if (outcome.kind === 'sent') onSent(outcome.recipients);
+    else setProblem(outcome.kind === 'refused' ? announcementRefusal(outcome.reason) : 'ما وصلنا جواب من السيرفر. قبل ما تعيد، شوف «آخر الإشعارات» بصفحة الإشعارات: إذا طالع فيها، يعني انبعت.');
+  };
+  return <Sheet_ p={p} title="تخبّر الزباين عن العرض؟" onClose={busy ? () => {} : onClose}>
+    <Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'right' }}>إشعار بيوصل لـ {customers.toLocaleString('en-US')} زبون. فيك تعدّل النص قبل الإرسال.</Text>
+    <Field p={p} label="العنوان" value={title} onChange={setTitle} max={ANNOUNCEMENT_TITLE_MAX} />
+    <Field p={p} label="النص" value={body} onChange={setBody} max={ANNOUNCEMENT_BODY_MAX} />
+    {problem ? <View accessibilityLiveRegion="polite" style={{ padding: 11, borderRadius: 14, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg }}><Text style={{ color: p.danger, fontSize: 13.5, fontWeight: '800', lineHeight: 21, textAlign: 'right' }}>{problem}</Text></View> : null}
+    <SaveBtn p={p} label="ابعت الإشعار" disabled={!ready} busy={busy} onPress={() => void submit()} />
+    <Pressable disabled={busy} onPress={onClose} accessibilityRole="button" style={{ minHeight: 46, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : 1 }}><Text style={{ color: p.muted, fontSize: 14.5, fontWeight: '800' }}>مو هلق</Text></Pressable>
+  </Sheet_>;
 }
 function DeleteBtn({ p, label, onPress, disabled }: { p: Palette; label: string; onPress: () => void; disabled: boolean }) {
   return <Pressable disabled={disabled} onPress={onPress} accessibilityRole="button" style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 48, borderRadius: 16, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg, opacity: disabled ? 0.5 : 1 }}><Sym name="delete" size={18} color={p.danger} /><Text style={{ color: p.danger, fontSize: 14.5, fontWeight: '900' }}>{label}</Text></Pressable>;
