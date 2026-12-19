@@ -1063,7 +1063,10 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   const [dismissedOfferId, setDismissedOfferId] = useState<string | null>(null);
   const support = useSupportContact();
   const [collectDrafts, setCollectDrafts] = useState<Record<string, string>>({});
-  const [deliveryDraft, setDeliveryDraft] = useState<{ orderId: string; uri: string; mimeType: string } | null>(null);
+  const [deliveryDraft, setDeliveryDraft] = useState<{ orderId: string; uri: string | null; mimeType: string } | null>(null);
+  // Delivery needs no photo. Only a database without confirm_order_delivered (migration not applied yet) still asks for one.
+  const [deliveryPhotoRequired, setDeliveryPhotoRequired] = useState(false);
+  const [deliveryProblem, setDeliveryProblem] = useState('');
   // The proof photo starts uploading as soon as it is taken, while the driver types the amount.
   const [deliveryUpload, setDeliveryUpload] = useState<{ uri: string; status: 'uploading' | 'done' | 'error'; progress: number; attempt: number; path?: string } | null>(null);
   const deliveryUploadRun = useRef(0);
@@ -1430,7 +1433,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     const { error } = await supabase.rpc('start_order_delivery', { p_order_id: orderId });
     setBusy(false);
     if (error) { setMessage('ما قدرنا نبدأ التوصيل. تأكد أن المشتريات مسجلة وموافق عليها.'); return; }
-    patchOrder(orderId, { status: 'delivering' }); setMessage('بدأ التوصيل. اطلب من الزبون رمز التأكيد عند التسليم.'); void refreshNow();
+    patchOrder(orderId, { status: 'delivering' }); setMessage('بدأ التوصيل. عند التسليم سجّل المبلغ اللي استلمته من الزبون.'); void refreshNow();
   };
   const beginDeliveryUpload = (orderId: string, uri: string, mimeType: string): Promise<string | null> => {
     const run = ++deliveryUploadRun.current;
@@ -1463,29 +1466,62 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     deliveryUploadPromise.current = task;
     return task;
   };
-  const closeDeliveryDraft = () => { deliveryUploadRun.current += 1; deliveryUploadPromise.current = null; setDeliveryUpload(null); setDeliveryDraft(null); };
+  const closeDeliveryDraft = () => { deliveryUploadRun.current += 1; deliveryUploadPromise.current = null; setDeliveryUpload(null); setDeliveryDraft(null); setDeliveryProblem(''); };
+  const fillDeliveryDraft = (orderId: string) => {
+    const target = activeOrders.find((order) => order.id === orderId);
+    setCollectDrafts((current) => ({ ...current, [orderId]: String((target?.purchase_amount_minor ?? 0) + (target?.delivery_fee_minor ?? 0) - (target?.loyalty_discount_minor ?? 0)) }));
+    setDeliveryNote('');
+  };
+  // «تسليم الطلب»: straight to the amount collected, no photo.
+  const startDeliveryConfirm = (orderId: string) => {
+    if (!supabase || !online || operationsAreStale) { setMessage('هالإجراء يحتاج اتصالاً بالخادم. تأكد من الإنترنت وحدّث الصفحة.'); return; }
+    fillDeliveryDraft(orderId);
+    setDeliveryUpload(null);
+    setDeliveryDraft({ orderId, uri: null, mimeType: '' });
+  };
   const startDeliveryPhoto = async (orderId: string) => {
     if (!supabase || !online || operationsAreStale) { setMessage('هالإجراء يحتاج اتصالاً بالخادم. تأكد من الإنترنت وحدّث الصفحة.'); return; }
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) { setMessage('نحتاج إذن الكاميرا حتى تصوّر تسليم الطلب. فعّله من إعدادات الجهاز.'); return; }
     const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.6, allowsEditing: false });
     if (result.canceled || !result.assets[0]) return;
-    const target = activeOrders.find((order) => order.id === orderId);
-    setCollectDrafts((current) => ({ ...current, [orderId]: String((target?.purchase_amount_minor ?? 0) + (target?.delivery_fee_minor ?? 0) - (target?.loyalty_discount_minor ?? 0)) }));
-    setDeliveryNote('');
+    fillDeliveryDraft(orderId);
     // Proof of delivery does not need a large photo: a smaller one uploads quickly on a weak connection.
     const shrunk = await shrinkPhoto(result.assets[0], 1024, 0.6);
     const draft = { orderId, uri: shrunk?.uri ?? result.assets[0].uri, mimeType: shrunk?.mimeType ?? result.assets[0].mimeType ?? 'image/jpeg' };
     setDeliveryDraft(draft);
     if (online) void beginDeliveryUpload(draft.orderId, draft.uri, draft.mimeType);
   };
+  const failDelivery = (text: string) => { setDeliveryProblem(text); setMessage(text); };
   const submitDelivery = async () => {
     if (!supabase || !deliveryDraft) return;
-    if (!online || operationsAreStale) { setMessage('هالإجراء يحتاج اتصالاً بالخادم. تأكد من الإنترنت وحدّث الصفحة.'); return; }
+    if (!online || operationsAreStale) { failDelivery('هالإجراء يحتاج اتصالاً بالخادم. تأكد من الإنترنت وحدّث الصفحة.'); return; }
     const { orderId, uri, mimeType } = deliveryDraft;
-    const collected = Number((collectDrafts[orderId] ?? '').trim());
-    if (!Number.isSafeInteger(collected) || collected < 0) { setMessage('اكتب المبلغ اللي استلمته من الزبون بالليرة السورية.'); return; }
-    setBusy(true); setMessage('');
+    const typed = (collectDrafts[orderId] ?? '').trim();
+    const collected = Number(typed);
+    // an empty field is not «zero»: the driver writes what he collected (0 for an order that cost the customer nothing)
+    if (!typed || !Number.isSafeInteger(collected) || collected < 0) { failDelivery('اكتب المبلغ اللي استلمته من الزبون بالليرة السورية.'); return; }
+    setBusy(true); setMessage(''); setDeliveryProblem('');
+    const finish = (path: string | null, note: string | null) => {
+      const finished = activeOrders.find((order) => order.id === orderId);
+      if (finished) setDeliveredReceipt({ storeName: storeFacts[finished.id]?.storeId ? storeFacts[finished.id].storeName ?? 'المحل' : undefined, id: finished.id, createdAt: finished.created_at, deliveredAt: new Date().toISOString(), deliveryProofPath: path, request: finished.request_text, address: finished.address ?? null, purchase: finished.purchase_amount_minor, fee: finished.delivery_fee_minor, feeDiscount: finished.loyalty_discount_minor, collected, note });
+      setBusy(false); setPendingAction(''); closeDeliveryDraft(); setActiveOrders((current) => current.filter((order) => order.id !== orderId)); setActiveOrdersCount((count) => Math.max(0, count - 1)); setMessage(path ? 'تم تسليم الطلب وحُفظت صورة الإثبات.' : 'تم تسليم الطلب.'); void refreshNow();
+    };
+    if (!uri) {
+      // No photo: the amount collected (and the note) is all the server needs.
+      const note = deliveryNote.trim() || null;
+      setPendingAction('delivery-confirm');
+      const { error } = await Promise.resolve(supabase.rpc('confirm_order_delivered', { p_order_id: orderId, p_cash_collected_minor: collected, p_note: note })).then((result) => result, () => ({ error: { code: '', message: 'network' } }));
+      if (error && /find the function|PGRST202/i.test(`${error.code ?? ''} ${error.message}`)) {
+        // an older database: it still wants the photo
+        setBusy(false); setPendingAction(''); closeDeliveryDraft(); setDeliveryPhotoRequired(true);
+        setMessage('السيرفر لسا بيطلب صورة للتسليم. اكبس «تصوير التسليم» لتكمّل.');
+        return;
+      }
+      if (error) { setBusy(false); setPendingAction(''); failDelivery('ما قدرنا نأكد التسليم. تأكد من الاتصال وجرّب مرة ثانية.'); return; }
+      finish(null, note);
+      return;
+    }
     try {
       // Reuse the photo uploaded in the background; wait for it if it is still going, retry if it failed.
       let path: string | null = deliveryUpload?.uri === uri && deliveryUpload.status === 'done' ? deliveryUpload.path ?? null : null;
@@ -1494,7 +1530,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
         path = deliveryUpload?.uri === uri && deliveryUpload.status === 'uploading' && deliveryUploadPromise.current ? await deliveryUploadPromise.current : null;
         if (!path) path = await beginDeliveryUpload(orderId, uri, mimeType);
       }
-      if (!path) { setBusy(false); setPendingAction(''); setMessage('ما قدرنا نرفع الصورة. تأكد من الإنترنت وجرّب مرة ثانية.'); return; }
+      if (!path) { setBusy(false); setPendingAction(''); failDelivery('ما قدرنا نرفع الصورة. تأكد من الإنترنت وجرّب مرة ثانية.'); return; }
       const missing = (error: { code?: string; message: string } | null) => !!error && /find the function|PGRST202/i.test(`${error.code ?? ''} ${error.message}`);
       const note = deliveryNote.trim() || null;
       setPendingAction('delivery-confirm');
@@ -1502,11 +1538,9 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       if (missing(error)) ({ error } = await supabase.rpc('confirm_order_delivery_with_photo', { p_order_id: orderId, p_proof_path: path, p_cash_collected_minor: collected }));
       if (missing(error)) ({ error } = await supabase.rpc('confirm_order_delivery_with_photo', { p_order_id: orderId, p_proof_path: path }));
       if (error) throw error;
-      const finished = activeOrders.find((order) => order.id === orderId);
-      if (finished) setDeliveredReceipt({ storeName: storeFacts[finished.id]?.storeId ? storeFacts[finished.id].storeName ?? 'المحل' : undefined, id: finished.id, createdAt: finished.created_at, deliveredAt: new Date().toISOString(), deliveryProofPath: path, request: finished.request_text, address: finished.address ?? null, purchase: finished.purchase_amount_minor, fee: finished.delivery_fee_minor, feeDiscount: finished.loyalty_discount_minor, collected, note });
-      setBusy(false); setPendingAction(''); closeDeliveryDraft(); setActiveOrders((current) => current.filter((order) => order.id !== orderId)); setActiveOrdersCount((count) => Math.max(0, count - 1)); setMessage('تم تسليم الطلب وحُفظت صورة الإثبات.'); void refreshNow();
+      finish(path, note);
     } catch {
-      setBusy(false); setPendingAction(''); setMessage('ما قدرنا نأكد التسليم. تأكد من الاتصال وجرّب مرة ثانية.');
+      setBusy(false); setPendingAction(''); failDelivery('ما قدرنا نأكد التسليم. تأكد من الاتصال وجرّب مرة ثانية.');
     }
   };
   const renderHistory = () => {
@@ -1658,7 +1692,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
         <Pressable disabled={locked || shopPending} onPress={() => void confirmPurchase(order.id)} accessibilityRole="button" style={[bigButton, shopPending && { opacity: 0.55 }]}><Text style={bigText}>{busy ? 'لحظة…' : storeFacts[order.id]?.storeId ? `دفعت واستلمت من ${storeFacts[order.id].storeName ?? 'المحل'} ←` : 'تأكيد الشراء ←'}</Text></Pressable>
       </View>}
       {!operationsAreStale && order.status === 'purchased' && <Pressable disabled={locked} onPress={() => void startDelivery(order.id)} accessibilityRole="button" style={[bigButton, { marginTop: 6 }]}><Text style={bigText}>بدء التوصيل ←</Text></Pressable>}
-      {order.status === 'delivering' && <Pressable disabled={locked} onPress={() => void startDeliveryPhoto(order.id)} accessibilityRole="button" style={[bigButton, { marginTop: 6 }]}><Text style={bigText}>📷 تصوير التسليم</Text></Pressable>}
+      {order.status === 'delivering' && <Pressable disabled={locked} onPress={() => { if (deliveryPhotoRequired) void startDeliveryPhoto(order.id); else startDeliveryConfirm(order.id); }} accessibilityRole="button" style={[bigButton, { marginTop: 6 }]}><Text style={bigText}>{deliveryPhotoRequired ? '📷 تصوير التسليم' : '✅ تسليم الطلب'}</Text></Pressable>}
       <SupportIssueForm orderId={order.id} status={order.status} disabled={operationsAreStale} userId={userId} compactLink />
     </View>;
   };
@@ -1767,22 +1801,23 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
           <Pressable disabled={busy} onPress={closeDeliveryDraft} accessibilityRole="button" accessibilityLabel="إغلاق" style={{width:40,height:40,borderRadius:20,borderWidth:1,borderColor:c.border,alignItems:'center',justifyContent:'center'}}><SymbolView name={{ios:'xmark',android:'close',web:'close'}} tintColor={c.muted} size={16}/></Pressable>
         </View>
         <ScrollView style={{flex:1}} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{padding:16,gap:12,paddingBottom:24}}>
-          {deliveryDraft&&<Image source={{uri:deliveryDraft.uri}} contentFit="cover" style={{width:'100%',height:230,borderRadius:18,backgroundColor:c.raised}} accessibilityLabel="صورة التسليم"/>}
-          {deliveryDraft&&deliveryUpload&&deliveryUpload.uri===deliveryDraft.uri&&<View style={{gap:6}} accessibilityRole="progressbar" accessibilityLabel="رفع صورة الإثبات">
+          {deliveryDraft?.uri?<Image source={{uri:deliveryDraft.uri}} contentFit="cover" style={{width:'100%',height:230,borderRadius:18,backgroundColor:c.raised}} accessibilityLabel="صورة التسليم"/>:null}
+          {deliveryDraft?.uri&&deliveryUpload&&deliveryUpload.uri===deliveryDraft.uri&&<View style={{gap:6}} accessibilityRole="progressbar" accessibilityLabel="رفع صورة الإثبات">
             <View style={{flexDirection:'row-reverse',justifyContent:'space-between',alignItems:'center'}}>
               <Text style={{color:deliveryUpload.status==='error'?c.danger:deliveryUpload.status==='done'?c.accent:c.muted,fontSize:12.5,fontWeight:'800'}}>{deliveryUpload.status==='done'?'✓ انرفعت الصورة':deliveryUpload.status==='error'?'ما انرفعت الصورة، رح نعيد المحاولة عند التأكيد':`عم نرفع الصورة… ${Math.round(deliveryUpload.progress*100)}%${deliveryUpload.attempt>1?` · محاولة ${deliveryUpload.attempt}/3`:''}`}</Text>
-              {deliveryUpload.status==='error'&&online?<Pressable onPress={()=>void beginDeliveryUpload(deliveryDraft.orderId,deliveryDraft.uri,deliveryDraft.mimeType)} accessibilityRole="button" hitSlop={8}><Text style={{color:c.primary,fontSize:12.5,fontWeight:'900'}}>إعادة المحاولة</Text></Pressable>:null}
+              {deliveryUpload.status==='error'&&online?<Pressable onPress={()=>{if(deliveryDraft.uri)void beginDeliveryUpload(deliveryDraft.orderId,deliveryDraft.uri,deliveryDraft.mimeType)}} accessibilityRole="button" hitSlop={8}><Text style={{color:c.primary,fontSize:12.5,fontWeight:'900'}}>إعادة المحاولة</Text></Pressable>:null}
             </View>
             <View style={{height:6,borderRadius:3,backgroundColor:c.raised,overflow:'hidden',flexDirection:'row-reverse'}}><View style={{width:`${Math.round((deliveryUpload.status==='done'?1:deliveryUpload.progress)*100)}%`,backgroundColor:deliveryUpload.status==='error'?c.danger:'#B7FF30',borderRadius:3}}/></View>
           </View>}
-          <Pressable disabled={busy} onPress={()=>{const id=deliveryDraft?.orderId;closeDeliveryDraft();if(id)setTimeout(()=>void startDeliveryPhoto(id),450)}} accessibilityRole="button" style={{minHeight:44,borderRadius:14,borderWidth:1,borderColor:c.border,alignItems:'center',justifyContent:'center'}}><Text style={{color:c.primary,fontSize:13.5,fontWeight:'800'}}>📷 إعادة التصوير</Text></Pressable>
+          {deliveryDraft?.uri?<Pressable disabled={busy} onPress={()=>{const id=deliveryDraft?.orderId;closeDeliveryDraft();if(id)setTimeout(()=>void startDeliveryPhoto(id),450)}} accessibilityRole="button" style={{minHeight:44,borderRadius:14,borderWidth:1,borderColor:c.border,alignItems:'center',justifyContent:'center'}}><Text style={{color:c.primary,fontSize:13.5,fontWeight:'800'}}>📷 إعادة التصوير</Text></Pressable>:null}
           <View style={{gap:6}}><Text style={{color:c.text,fontSize:13.5,fontWeight:'800',textAlign:'right'}}>المبلغ اللي استلمته من الزبون · ل.س</Text>
-            <TextInput value={deliveryDraft?collectDrafts[deliveryDraft.orderId]??'':''} onChangeText={(value)=>{if(deliveryDraft)setCollectDrafts((current)=>({...current,[deliveryDraft.orderId]:normalizeDigits(value).slice(0,9)}))}} keyboardType="number-pad" inputMode="numeric" textAlign="right" placeholder="مثال: 13000" placeholderTextColor="#839188" style={[s.field,{fontSize:22,fontWeight:'900',color:c.primary,textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="المبلغ المستلم من الزبون"/>
+            <TextInput value={deliveryDraft?collectDrafts[deliveryDraft.orderId]??'':''} onChangeText={(value)=>{setDeliveryProblem('');if(deliveryDraft)setCollectDrafts((current)=>({...current,[deliveryDraft.orderId]:normalizeDigits(value).slice(0,9)}))}} keyboardType="number-pad" inputMode="numeric" textAlign="right" placeholder="مثال: 13000" placeholderTextColor="#839188" style={[s.field,{fontSize:22,fontWeight:'900',color:c.primary,textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="المبلغ المستلم من الزبون"/>
             <Text style={{color:c.muted,fontSize:12,textAlign:'right',lineHeight:19}}>معبّأ بالمبلغ المطلوب: المشتريات + أجرة التوصيل بعد أي خصم أو هدية ترحيب. عدّله إذا أعطاك الزبون زيادة أو أقل.</Text></View>
           <View style={{gap:6}}><Text style={{color:c.text,fontSize:13.5,fontWeight:'800',textAlign:'right'}}>ملاحظة <Text style={{color:c.muted,fontWeight:'500'}}>اختياري</Text></Text>
             <TextInput value={deliveryNote} onChangeText={(value)=>setDeliveryNote(value.slice(0,300))} multiline maxLength={300} textAlign="right" textAlignVertical="top" placeholder="مثال: الزبون أعطاني إكرامية، أو سلّمته للجار" placeholderTextColor="#839188" style={[s.field,{minHeight:84}]} accessibilityLabel="ملاحظة التسليم"/></View>
         </ScrollView>
-        <View style={{paddingHorizontal:16,paddingTop:8,paddingBottom:12,borderTopWidth:1,borderTopColor:c.border}}>
+        <View style={{paddingHorizontal:16,paddingTop:8,paddingBottom:12,borderTopWidth:1,borderTopColor:c.border,gap:8}}>
+          {deliveryProblem?<Text accessibilityLiveRegion="polite" style={{color:c.danger,fontSize:13,fontWeight:'800',lineHeight:20,textAlign:'right'}}>{deliveryProblem}</Text>:null}
           <Pressable disabled={busy||!online} onPress={()=>void submitDelivery()} accessibilityRole="button" style={{minHeight:56,borderRadius:18,backgroundColor:'#B7FF30',alignItems:'center',justifyContent:'center',opacity:busy||!online?0.55:1}}><Text style={{color:'#0B1411',fontSize:17,fontWeight:'900'}}>{pendingAction==='delivery-upload'?`عم نرفع صورة الإثبات…${deliveryUpload&&deliveryUpload.status==='uploading'?' '+Math.round(deliveryUpload.progress*100)+'%':''}`:pendingAction==='delivery-confirm'?'عم نأكد التسليم…':busy?'عم نحفظ…':'✅ تم تسليم الطلب'}</Text></Pressable>
         </View>
       </KeyboardAvoidingView></SafeAreaView>
@@ -2342,10 +2377,10 @@ function OrderReceipt({ data, admin = false, customer = false }: { data: Receipt
       {data.collected !== null && diff < 0 ? row('نقص تحمّله السائق', '− ' + numberFormatter.format(-diff), { tint: bad }) : null}
       {row(admin ? 'إجمالي ربح السائق' : 'إجمالي ربحي من الطلب', money(net + (data.collected === null ? 0 : diff)), { big: true, tint: good })}
     </View> : null}
-    <View style={section}>
-      <AdminImageStrip orderId={data.id} bucket="delivery-proofs" proofPath={data.deliveryProofPath} size={84} emptyText="ما في صورة تسليم لهذا الطلب." />
+    {data.deliveryProofPath === null && !data.note ? null : <View style={section}>
+      {data.deliveryProofPath === null ? null : <AdminImageStrip orderId={data.id} bucket="delivery-proofs" proofPath={data.deliveryProofPath} size={84} emptyText="ما في صورة تسليم لهذا الطلب." />}
       {data.note ? <Text style={{ color: muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>ملاحظة: {data.note}</Text> : null}
-    </View>
+    </View>}
   </View>;
 }
 /** The full paper receipt of an order in a sheet. One look for every role; each passes its own data. */
@@ -5437,7 +5472,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           </View> : null}
           {cancelled && !storeInfo[order.id] && !parseOrderText(order.request_text).items.length && !ordersAreStale ? <Pressable onPress={() => { draftDirty.current = true; setRequest(splitPickup(order.request_text).body); setOpenFinished(null); navigate('home'); }} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#0B1411', fontSize: 14, fontWeight: '900' }}>🔁 اطلب مرة ثانية</Text></Pressable> : null}
           {done && !ordersAreStale ? <ReceiptButton customer data={{ id: order.id, createdAt: order.created_at, deliveredAt: order.delivered_at ?? null, deliveryProofPath: order.delivery_proof_path ?? null, request: order.request_text, address: null, purchase: order.purchase_amount_minor, fee: order.delivery_fee_minor, feeDiscount: order.loyalty_discount_minor, collected: null, note: null, driverName: driverContactCache.get(order.id)?.display_name, storeName: storeInfo[order.id] ? storesData.stores?.find((store) => store.id === storeInfo[order.id].storeId)?.name : undefined }} /> : null}
-          {done && !ordersAreStale && <AdminImageStrip orderId={order.id} bucket="delivery-proofs" proofPath={order.delivery_proof_path} emptyText="ما في صورة تسليم لهذا الطلب." compact />}
+          {done && !ordersAreStale && order.delivery_proof_path !== null && <AdminImageStrip orderId={order.id} bucket="delivery-proofs" proofPath={order.delivery_proof_path} emptyText="ما في صورة تسليم لهذا الطلب." compact />}
           {(['requested','quoted','searching','accepted','assigned','awaiting_approval'].includes(order.status) || (order.status === 'shopping' && order.purchase_amount_minor === null)) && <Pressable disabled={orderActionBusy === order.id || !online || ordersAreStale} onPress={() => setCancelTarget({ id: order.id, label: `طلب #${order.id.slice(0, 6)} · ${splitPickup(order.request_text).body}` })} style={[s.cancelOrder, (orderActionBusy === order.id || !online || ordersAreStale) && s.disabled]} accessibilityRole="button"><Text style={s.cancelOrderText}>{orderActionBusy === order.id ? 'عم نلغي الطلب…' : 'إلغاء الطلب'}</Text></Pressable>}
           <SupportIssueForm orderId={order.id} status={order.status} disabled={ordersAreStale} userId={userId} compactLink/>
         </View>; }) : <View style={s.empty}>

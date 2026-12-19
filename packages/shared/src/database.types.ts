@@ -1373,6 +1373,7 @@ export type Database = {
         Args: { p_order_id: string }
         Returns: { display_name: string; phone: string | null }[]
       }
+      confirm_order_delivered: { Args: { p_order_id: string; p_cash_collected_minor: number; p_note?: string | null }; Returns: undefined }
       confirm_order_delivery_with_photo: {
         Args: { p_order_id: string; p_proof_path: string; p_cash_collected_minor?: number | null; p_note?: string | null }
         Returns: undefined

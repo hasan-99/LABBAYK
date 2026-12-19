@@ -140,8 +140,8 @@ function Art({ art, p, size, float }: { art: OnboardingArt; p: Palette; size: nu
   } else {
     content = <MockCard p={p} width={cardWidth}>
       <View style={{ alignItems: 'center', gap: 8, paddingVertical: 6 }}>
-        <View style={{ width: 64, height: 64, borderRadius: 22, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center' }}><Sym ios="camera.fill" android="photo_camera" size={30} color={INK} /></View>
-        <Text style={{ color: p.text, fontSize: 14.5, fontWeight: '900', textAlign: 'center' }}>صورة إثبات التسليم</Text>
+        <View style={{ width: 64, height: 64, borderRadius: 22, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center' }}><Sym ios="banknote.fill" android="payments" size={30} color={INK} /></View>
+        <Text style={{ color: p.text, fontSize: 14.5, fontWeight: '900', textAlign: 'center' }}>المبلغ اللي استلمته</Text>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, borderRadius: 14, backgroundColor: p.raised }}>
         <Sym ios="checkmark.seal.fill" android="task_alt" size={18} color={p.accent} />
