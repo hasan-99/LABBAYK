@@ -5287,10 +5287,10 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     <View accessibilityRole="main" style={{flex:1}}>
       <View style={s.header}>{(tab === 'home' || tab === 'stores') && (selectedAddress || addressesDone) ? <>
         <View style={[s.brandMark, { width: 44, height: 44 }]}><Image source={require('../../assets/images/labbayk-delivery-logo.png')} style={s.brandLogo} contentFit="contain" accessibilityLabel="شعار لَبّيك"/></View>
-        <Pressable onPress={openAddressPicker} accessibilityRole="button" accessibilityLabel={selectedAddress ? `التوصيل إلى ${addressSummary}` : 'أضف عنوان التوصيل'} accessibilityHint={selectedAddress ? 'يفتح عناوينك لتغيير عنوان التوصيل' : undefined} style={{ flex: 1, minWidth: 0, minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 }}>
+        <Pressable onPress={openAddressPicker} accessibilityRole="button" accessibilityLabel={selectedAddress ? `التوصيل إلى ${selectedAddress.label?.trim() || addressSummary}` : 'أضف عنوان التوصيل'} accessibilityHint={selectedAddress ? 'يفتح عناوينك لتغيير عنوان التوصيل' : undefined} style={{ flex: 1, minWidth: 0, minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 }}>
           <Text style={{ color: c.muted, fontSize: 11, fontWeight: '700' }}>التوصيل إلى</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, maxWidth: '100%' }}>
-            <Text numberOfLines={1} style={{ color: c.text, fontSize: 15.5, fontWeight: '900', flexShrink: 1 }}>{selectedAddress ? addressSummary : 'أضف عنوان التوصيل'}</Text>
+            <Text numberOfLines={1} style={{ color: c.text, fontSize: 15.5, fontWeight: '900', flexShrink: 1 }}>{selectedAddress ? selectedAddress.label?.trim() || addressSummary : 'أضف عنوان التوصيل'}</Text>
             <SymbolView name={{ ios: 'chevron.down', android: 'keyboard_arrow_down', web: 'keyboard_arrow_down' }} tintColor={c.muted} size={19} />
           </View>
         </Pressable>
