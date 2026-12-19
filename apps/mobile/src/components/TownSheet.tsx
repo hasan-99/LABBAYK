@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Animated, Easing, Modal, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, Modal, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText as Text } from '@/components/AppText';
 import { Pressable } from '@/components/PressableFeedback';
@@ -22,8 +22,9 @@ export function TownSheet({ visible, palette: c, light, towns, selected, onPick,
   }, [visible, rise]);
   if (!visible) return null;
   const ok = light ? c.accent : c.primary;
-  // Room under the last town, on top of the phone's own bottom bar, so it is never cut off or hidden.
-  const bottom = Math.max(insets.bottom, 12) + 20;
+  // Room under the last town so it is never cut off. On Android the sheet can sit behind the phone's
+  // three-button bar without the app being told its height, so keep at least that bar's height free.
+  const bottom = Math.max(insets.bottom, Platform.OS === 'android' ? 48 : 12) + 20;
   // On a short screen the list scrolls inside the sheet instead of running off the top.
   const listMax = Math.max(ROW * 3, height - insets.top - bottom - 150);
   return (

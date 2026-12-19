@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Animated, Easing, Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { Animated, Easing, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText as Text } from '@/components/AppText';
@@ -34,7 +34,7 @@ export function AddressSheet({ visible, palette: c, light, addresses, selectedId
     <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="إغلاق">
         <Animated.View style={{ transform: [{ translateY: rise.interpolate({ inputRange: [0, 1], outputRange: [60, 0] }) }] }}>
-          <Pressable onPress={() => {}} style={[styles.sheet, { backgroundColor: c.surface, borderColor: c.border, paddingBottom: Math.max(insets.bottom, 12) + 8 }]}>
+          <Pressable onPress={() => {}} style={[styles.sheet, { backgroundColor: c.surface, borderColor: c.border, paddingBottom: Math.max(insets.bottom, Platform.OS === 'android' ? 48 : 12) + 12 }]}>
             <View style={[styles.grip, { backgroundColor: c.border }]} />
             <Text accessibilityRole="header" style={[styles.title, { color: c.text }]}>وين نوصّل الطلب؟</Text>
             <ScrollView style={styles.list} contentContainerStyle={styles.listInner} showsVerticalScrollIndicator={false}>

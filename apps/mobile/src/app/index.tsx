@@ -24,6 +24,7 @@ import { AdminAccountCard } from '@/components/AdminAccountCard';
 import { OrderConfirmDialog } from '@/components/OrderConfirmDialog';
 import { AddressSheet, MAX_ADDRESSES } from '@/components/AddressSheet';
 import { TownSheet } from '@/components/TownSheet';
+import { keyboardPad, revealMove } from '@/lib/keyboard-reveal';
 import { DeliveryClosedBanner } from '@/components/DeliveryClosedBanner';
 import { AdminAnnouncement } from '@/components/AdminAnnouncement';
 import { DeliveryHoursCard, useDeliveryHoursSummary } from '@/components/DeliveryHoursCard';
@@ -257,11 +258,14 @@ function revealFocusedField(extra = 0) {
   const top = keyboardReveal.top;
   if (top !== null) setTimeout(() => keyboardReveal.pages.forEach((reveal) => reveal(top)), 80);
 }
+type Measurable = { measureInWindow?: (done: (x: number, y: number, width: number, height: number) => void) => void };
 function KeyboardScroll({ children, onScroll, ref, ...props }: ScrollViewProps & { ref?: React.Ref<ScrollHandle> }) {
   const ios = Platform.OS === 'ios';
   const hub = useScrollEndHub();
   const scrollRef = useRef<ScrollHandle | null>(null);
   const offsetY = useRef(0);
+  // Empty room added under the page while the keyboard is up, so even the last field can rise above it.
+  const [padUnder, setKeyboardPad] = useState(0);
   const setRef = useCallback((node: ScrollHandle | null) => {
     scrollRef.current = node;
     if (typeof ref === 'function') ref(node);
@@ -270,33 +274,49 @@ function KeyboardScroll({ children, onScroll, ref, ...props }: ScrollViewProps &
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => { offsetY.current = event.nativeEvent.contentOffset.y; hub.onScroll(event); onScroll?.(event); }, [hub, onScroll]);
   useEffect(() => {
     if (Platform.OS !== 'android') return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    const later = (ms: number, run: () => void) => { const id = setTimeout(() => { timers.delete(id); run(); }, ms); timers.add(id); };
+    let watch: ReturnType<typeof setInterval> | undefined;
+    let lastInput: unknown = null;
     const reveal = (keyboardTop: number) => {
-      const input = TextInput.State.currentlyFocusedInput() as unknown as { measureInWindow?: (done: (x: number, y: number, width: number, height: number) => void) => void } | null | undefined;
-      const scroll = scrollRef.current as unknown as { measureInWindow?: (done: (x: number, y: number, width: number, height: number) => void) => void; scrollTo: (options: { y: number; animated: boolean }) => void } | null;
+      const input = TextInput.State.currentlyFocusedInput() as unknown as Measurable | null | undefined;
+      const scroll = scrollRef.current as unknown as (Measurable & { scrollTo: (options: { y: number; animated: boolean }) => void; getInnerViewRef?: () => Measurable | null }) | null;
       if (!input?.measureInWindow || !scroll?.measureInWindow) return;
+      const inner = scroll.getInnerViewRef?.() ?? null;
       scroll.measureInWindow((_sx, scrollTop, _sw, scrollHeight) => {
-        input.measureInWindow?.((_x, y, _w, height) => {
-          // only fields inside this page; a tall field needs its first lines in view, not all of it
-          if (y < scrollTop - 4 || y > scrollTop + scrollHeight + 400) return;
-          const limit = Math.min(keyboardTop, scrollTop + scrollHeight) - 20;
-          const bottom = y + Math.min(height, 150) + keyboardReveal.extra;
-          if (bottom > limit) scroll.scrollTo({ y: offsetY.current + (bottom - limit), animated: true });
+        // room under the page for the part of it that sits behind the keyboard
+        setKeyboardPad(keyboardPad({ scrollTop, scrollHeight, keyboardTop }));
+        const place = (offset: number) => input.measureInWindow?.((_x, y, _w, height) => {
+          const move = revealMove({ scrollTop, scrollHeight, keyboardTop, fieldTop: y, fieldHeight: height, extra: keyboardReveal.extra });
+          if (move) scroll.scrollTo({ y: offset + move, animated: true });
         });
+        // where the page really is now: the scroll events arrive late, and the system scrolls on its own
+        if (inner?.measureInWindow) inner.measureInWindow((_ix, innerTop) => place(Math.max(0, scrollTop - innerTop)));
+        else place(offsetY.current);
       });
     };
+    // the page settles in steps (keyboard, then the system's own scroll), so look again shortly after
+    const settle = (keyboardTop: number) => { reveal(keyboardTop); later(220, () => reveal(keyboardTop)); later(520, () => reveal(keyboardTop)); };
     const pages = keyboardReveal.pages;
     pages.add(reveal);
     const show = Keyboard.addListener('keyboardDidShow', (event) => {
-      clearTimeout(timer);
-      keyboardReveal.top = event.endCoordinates.screenY;
+      const top = event.endCoordinates.screenY;
+      keyboardReveal.top = top;
+      lastInput = TextInput.State.currentlyFocusedInput();
       // after the page has made room for the keyboard
-      timer = setTimeout(() => reveal(event.endCoordinates.screenY), 140);
+      later(140, () => settle(top));
+      // moving to another field while the keyboard stays up fires no keyboard event
+      if (!watch) watch = setInterval(() => {
+        const now = TextInput.State.currentlyFocusedInput();
+        if (now === lastInput) return;
+        lastInput = now;
+        if (now && keyboardReveal.top !== null) settle(keyboardReveal.top);
+      }, 250);
     });
-    const hide = Keyboard.addListener('keyboardDidHide', () => { keyboardReveal.top = null; });
-    return () => { clearTimeout(timer); show.remove(); hide.remove(); pages.delete(reveal); };
+    const hide = Keyboard.addListener('keyboardDidHide', () => { keyboardReveal.top = null; clearInterval(watch); watch = undefined; lastInput = null; setKeyboardPad(0); });
+    return () => { timers.forEach(clearTimeout); clearInterval(watch); show.remove(); hide.remove(); pages.delete(reveal); };
   }, []);
-  const scroll = <ScrollView {...props} ref={setRef} onScroll={handleScroll} scrollEventThrottle={props.scrollEventThrottle ?? 100} keyboardShouldPersistTaps="handled" keyboardDismissMode={ios ? 'interactive' : 'on-drag'} automaticallyAdjustKeyboardInsets={ios}><ScrollEndProvider hub={hub}>{children}</ScrollEndProvider></ScrollView>;
+  const scroll = <ScrollView {...props} ref={setRef} onScroll={handleScroll} scrollEventThrottle={props.scrollEventThrottle ?? 100} keyboardShouldPersistTaps="handled" keyboardDismissMode={ios ? 'interactive' : 'on-drag'} automaticallyAdjustKeyboardInsets={ios}><ScrollEndProvider hub={hub}>{children}</ScrollEndProvider>{padUnder ? <View style={{ height: padUnder }} /> : null}</ScrollView>;
   return Platform.OS === 'android' ? <KeyboardAvoidingView style={{ flex: 1 }} behavior="height">{scroll}</KeyboardAvoidingView> : scroll;
 }
 
