@@ -1084,6 +1084,9 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [, setMessage] = useToastMessage();
+  const rootInsets = useSafeAreaInsets();
+  // A window (Modal) on Android may report no bottom inset: the confirm button keeps clear of the device buttons.
+  const deliveryFooterRoom = 14 + (Platform.OS === 'android' ? Math.max(rootInsets.bottom, 48) : 0);
   const [walletBalance, setWalletBalance] = useState<number | null>(null);
   const [walletUnavailable, setWalletUnavailable] = useState(false);
   const [loadedScreens, setLoadedScreens] = useState<{ home: boolean; orders: boolean }>({ home: false, orders: false });
@@ -1796,11 +1799,11 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     </Modal>}
     {isActive&&<Modal visible={!!deliveryDraft} animationType="slide" onRequestClose={()=>{if(!busy)closeDeliveryDraft()}}>
       <SafeAreaView style={[s.safe,{flex:1}]}><KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='ios'?'padding':Platform.OS==='android'?'height':undefined}>
-        <View style={{flexDirection:'row-reverse',alignItems:'center',justifyContent:'space-between',paddingHorizontal:16,paddingVertical:12,borderBottomWidth:1,borderBottomColor:c.border}}>
-          <Text style={{color:c.text,fontSize:19,fontWeight:'900'}}>تأكيد تسليم الطلب</Text>
+        <View style={{flexDirection:'row-reverse',alignItems:'center',justifyContent:'space-between',gap:12,paddingHorizontal:22,paddingTop:20,paddingBottom:16,borderBottomWidth:1,borderBottomColor:c.border}}>
+          <Text style={{color:c.text,fontSize:20,fontWeight:'900'}}>تأكيد تسليم الطلب</Text>
           <Pressable disabled={busy} onPress={closeDeliveryDraft} accessibilityRole="button" accessibilityLabel="إغلاق" style={{width:40,height:40,borderRadius:20,borderWidth:1,borderColor:c.border,alignItems:'center',justifyContent:'center'}}><SymbolView name={{ios:'xmark',android:'close',web:'close'}} tintColor={c.muted} size={16}/></Pressable>
         </View>
-        <ScrollView style={{flex:1}} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{padding:16,gap:12,paddingBottom:24}}>
+        <ScrollView style={{flex:1}} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{paddingHorizontal:22,paddingTop:24,paddingBottom:28,gap:24}}>
           {deliveryDraft?.uri?<Image source={{uri:deliveryDraft.uri}} contentFit="cover" style={{width:'100%',height:230,borderRadius:18,backgroundColor:c.raised}} accessibilityLabel="صورة التسليم"/>:null}
           {deliveryDraft?.uri&&deliveryUpload&&deliveryUpload.uri===deliveryDraft.uri&&<View style={{gap:6}} accessibilityRole="progressbar" accessibilityLabel="رفع صورة الإثبات">
             <View style={{flexDirection:'row-reverse',justifyContent:'space-between',alignItems:'center'}}>
@@ -1810,13 +1813,13 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
             <View style={{height:6,borderRadius:3,backgroundColor:c.raised,overflow:'hidden',flexDirection:'row-reverse'}}><View style={{width:`${Math.round((deliveryUpload.status==='done'?1:deliveryUpload.progress)*100)}%`,backgroundColor:deliveryUpload.status==='error'?c.danger:'#B7FF30',borderRadius:3}}/></View>
           </View>}
           {deliveryDraft?.uri?<Pressable disabled={busy} onPress={()=>{const id=deliveryDraft?.orderId;closeDeliveryDraft();if(id)setTimeout(()=>void startDeliveryPhoto(id),450)}} accessibilityRole="button" style={{minHeight:44,borderRadius:14,borderWidth:1,borderColor:c.border,alignItems:'center',justifyContent:'center'}}><Text style={{color:c.primary,fontSize:13.5,fontWeight:'800'}}>📷 إعادة التصوير</Text></Pressable>:null}
-          <View style={{gap:6}}><Text style={{color:c.text,fontSize:13.5,fontWeight:'800',textAlign:'right'}}>المبلغ اللي استلمته من الزبون · ل.س</Text>
-            <TextInput value={deliveryDraft?collectDrafts[deliveryDraft.orderId]??'':''} onChangeText={(value)=>{setDeliveryProblem('');if(deliveryDraft)setCollectDrafts((current)=>({...current,[deliveryDraft.orderId]:normalizeDigits(value).slice(0,9)}))}} keyboardType="number-pad" inputMode="numeric" textAlign="right" placeholder="مثال: 13000" placeholderTextColor="#839188" style={[s.field,{fontSize:22,fontWeight:'900',color:c.primary,textAlign:'right',writingDirection:'rtl'}]} accessibilityLabel="المبلغ المستلم من الزبون"/>
-            <Text style={{color:c.muted,fontSize:12,textAlign:'right',lineHeight:19}}>معبّأ بالمبلغ المطلوب: المشتريات + أجرة التوصيل بعد أي خصم أو هدية ترحيب. عدّله إذا أعطاك الزبون زيادة أو أقل.</Text></View>
-          <View style={{gap:6}}><Text style={{color:c.text,fontSize:13.5,fontWeight:'800',textAlign:'right'}}>ملاحظة <Text style={{color:c.muted,fontWeight:'500'}}>اختياري</Text></Text>
-            <TextInput value={deliveryNote} onChangeText={(value)=>setDeliveryNote(value.slice(0,300))} multiline maxLength={300} textAlign="right" textAlignVertical="top" placeholder="مثال: الزبون أعطاني إكرامية، أو سلّمته للجار" placeholderTextColor="#839188" style={[s.field,{minHeight:84}]} accessibilityLabel="ملاحظة التسليم"/></View>
+          <View style={{gap:10}}><Text style={{color:c.text,fontSize:14.5,fontWeight:'800',textAlign:'right',paddingHorizontal:4}}>المبلغ اللي استلمته من الزبون · ل.س</Text>
+            <TextInput value={deliveryDraft?collectDrafts[deliveryDraft.orderId]??'':''} onChangeText={(value)=>{setDeliveryProblem('');if(deliveryDraft)setCollectDrafts((current)=>({...current,[deliveryDraft.orderId]:normalizeDigits(value).slice(0,9)}))}} keyboardType="number-pad" inputMode="numeric" textAlign="right" placeholder="مثال: 13000" placeholderTextColor="#839188" style={[s.field,{fontSize:23,fontWeight:'900',color:c.primary,textAlign:'right',writingDirection:'rtl',minHeight:66,borderRadius:16,paddingHorizontal:20,paddingVertical:14,marginBottom:0}]} accessibilityLabel="المبلغ المستلم من الزبون"/>
+            <Text style={{color:c.muted,fontSize:12.5,textAlign:'right',lineHeight:21,paddingHorizontal:4}}>معبّأ بالمبلغ المطلوب: المشتريات + أجرة التوصيل بعد أي خصم أو هدية ترحيب. عدّله إذا أعطاك الزبون زيادة أو أقل.</Text></View>
+          <View style={{gap:10}}><Text style={{color:c.text,fontSize:14.5,fontWeight:'800',textAlign:'right',paddingHorizontal:4}}>ملاحظة <Text style={{color:c.muted,fontWeight:'500'}}>(اختياري)</Text></Text>
+            <TextInput value={deliveryNote} onChangeText={(value)=>setDeliveryNote(value.slice(0,300))} multiline maxLength={300} textAlign="right" textAlignVertical="top" placeholder="مثال: الزبون أعطاني إكرامية، أو سلّمته للجار" placeholderTextColor="#839188" style={[s.field,{minHeight:116,borderRadius:16,paddingHorizontal:18,paddingTop:16,paddingBottom:16,fontSize:15,lineHeight:23,marginBottom:0}]} accessibilityLabel="ملاحظة التسليم"/></View>
         </ScrollView>
-        <View style={{paddingHorizontal:16,paddingTop:8,paddingBottom:12,borderTopWidth:1,borderTopColor:c.border,gap:8}}>
+        <View style={{paddingHorizontal:22,paddingTop:14,paddingBottom:deliveryFooterRoom,borderTopWidth:1,borderTopColor:c.border,gap:10}}>
           {deliveryProblem?<Text accessibilityLiveRegion="polite" style={{color:c.danger,fontSize:13,fontWeight:'800',lineHeight:20,textAlign:'right'}}>{deliveryProblem}</Text>:null}
           <Pressable disabled={busy||!online} onPress={()=>void submitDelivery()} accessibilityRole="button" style={{minHeight:56,borderRadius:18,backgroundColor:'#B7FF30',alignItems:'center',justifyContent:'center',opacity:busy||!online?0.55:1}}><Text style={{color:'#0B1411',fontSize:17,fontWeight:'900'}}>{pendingAction==='delivery-upload'?`عم نرفع صورة الإثبات…${deliveryUpload&&deliveryUpload.status==='uploading'?' '+Math.round(deliveryUpload.progress*100)+'%':''}`:pendingAction==='delivery-confirm'?'عم نأكد التسليم…':busy?'عم نحفظ…':'✅ تم تسليم الطلب'}</Text></Pressable>
         </View>
