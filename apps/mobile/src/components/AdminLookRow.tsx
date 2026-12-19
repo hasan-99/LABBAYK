@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { SymbolView } from 'expo-symbols';
 import { AppText as Text } from '@/components/AppText';
+import { confirmDialog } from '@/components/ConfirmDialog';
 import { Pressable } from '@/components/PressableFeedback';
 import { readAppLook, rememberAppLook } from '@/lib/app-look';
 import { isSchemaError } from '@/lib/postgrest-errors';
@@ -40,6 +41,11 @@ export function AdminLookRow({ palette: c }: { palette: Palette }) {
   }, []);
   const change = async (next: boolean) => {
     if (saving || look.state !== 'ready') return;
+    // It changes what every customer sees, so one press alone never switches it.
+    const agreed = next
+      ? await confirmDialog('تشغيل الشكل الجديد؟', 'كل الزباين رح يشوفوا الشكل الجديد للتطبيق. فيك ترجع للشكل العادي أي وقت من هون.', 'إي، شغّلو')
+      : await confirmDialog('الرجوع للشكل العادي؟', 'كل الزباين رح يرجعوا يشوفوا الشكل العادي للتطبيق. فيك ترجع تشغّل الشكل الجديد أي وقت من هون.', 'إي، رجّعو');
+    if (!agreed) return;
     setSaving(true); setProblem(false);
     const saved = await saveLook(next);
     setSaving(false);
