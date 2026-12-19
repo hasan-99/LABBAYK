@@ -458,70 +458,93 @@ function OfferNoticeSheet({ p, store, customers, onClose, onSent }: { p: Palette
 type OwnerLink = { user_id: string; name: string | null; phone: string | null };
 const ownerPhoneLabel = (phone: string | null) => { const national = (phone ?? '').replace(/\D/g, '').replace(/^(00963|963|0)/, ''); return /^9\d{8}$/.test(national) ? `\u2066+963 ${national.slice(0, 3)} ${national.slice(3, 6)} ${national.slice(6)}\u2069` : phone ?? ''; };
 const ownerLinkProblem = (message: string) => /No account with this phone/i.test(message) ? 'ما في حساب بهالرقم. خليه يسجّل بالتطبيق برقمو أول، وبعدين اربطو.'
+  : /already manages this store/i.test(message) ? 'هالحساب مربوط بهالمحل من قبل.'
   : /already manages another store/i.test(message) ? 'هالحساب مربوط بمحل تاني. فك ربطو من هداك المحل أول.'
   : /not a customer account/i.test(message) ? 'هالحساب إدارة أو سائق، ما بينربط كصاحب محل.'
   : /more than one account/i.test(message) ? 'في أكتر من حساب بهالرقم. ما قدرنا نحدد أي واحد.'
   : /Invalid phone number/i.test(message) ? 'الرقم لازم يكون 9 أرقام وببلّش بـ 9.'
   : 'ما انربط. تأكد من الاتصال وجرّب مرة ثانية.';
-/** «صاحب المحل» on the shop's page: the admin links the account registered with a mobile number. That account
- *  may then edit this shop's items, hours, address and phone from «محلّي» in its own account page. */
+const readOwners = (data: unknown): OwnerLink[] => (Array.isArray(data) ? data : data ? [data] : []).flatMap((entry): OwnerLink[] => {
+  if (!entry || typeof entry !== 'object') return [];
+  const row = entry as Record<string, unknown>;
+  if (typeof row.user_id !== 'string' || !row.user_id) return [];
+  return [{ user_id: row.user_id, name: typeof row.name === 'string' && row.name.trim() ? row.name.trim() : null, phone: typeof row.phone === 'string' ? row.phone : null }];
+});
+type OwnersLoading = { kind: 'loading' };
+type OwnersOff = { kind: 'off' };
+type OwnersFailed = { kind: 'failed' };
+/** `several` is false on a database that still keeps one owner per shop. */
+type OwnersReady = { kind: 'ready'; owners: OwnerLink[]; several: boolean };
+const ownerCall = <T,>(call: PromiseLike<{ data: T; error: { message?: string; code?: string } | null }>) => Promise.resolve(call).then((result) => result, () => ({ data: null, error: { message: 'network' } as { message?: string; code?: string } }));
+/** «صاحب المحل» on the shop's page: the admin links the accounts registered with a mobile number, one per row.
+ *  Each of them may then edit this shop's items, hours, address and phone from «محلّي» in its own account page. */
 function StoreOwnerCard({ p, storeId }: { p: Palette; storeId: string }) {
   const toast = useAppToast();
-  const [state, setState] = useState<{ kind: 'loading' } | { kind: 'off' } | { kind: 'failed' } | { kind: 'ready'; owner: OwnerLink | null }>({ kind: 'loading' });
+  const [state, setState] = useState<OwnersLoading | OwnersOff | OwnersFailed | OwnersReady>({ kind: 'loading' });
   const [phone, setPhone] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'link' | string | null>(null);
   const [problem, setProblem] = useState('');
   const load = useCallback(async () => {
     if (!supabase) return;
-    const { data, error } = await Promise.resolve(supabase.rpc('admin_store_manager', { p_store_id: storeId })).then((result) => result, () => ({ data: null, error: { message: 'network' } }));
-    // a database without the shop-owner migration: the card is not shown
-    if (error) setState(isSchemaError(error) ? { kind: 'off' } : { kind: 'failed' });
-    else setState({ kind: 'ready', owner: (data as OwnerLink | null) ?? null });
+    const list = await ownerCall(supabase.rpc('admin_store_managers', { p_store_id: storeId }));
+    if (!list.error) { setState({ kind: 'ready', owners: readOwners(list.data), several: true }); return; }
+    if (!isSchemaError(list.error)) { setState({ kind: 'failed' }); return; }
+    // a database with one owner per shop, or without the shop-owner feature at all (then the card is not shown)
+    const one = await ownerCall(supabase.rpc('admin_store_manager', { p_store_id: storeId }));
+    if (one.error) setState(isSchemaError(one.error) ? { kind: 'off' } : { kind: 'failed' });
+    else setState({ kind: 'ready', owners: readOwners(one.data), several: false });
   }, [storeId]);
   useEffect(() => { void Promise.resolve().then(load); }, [load]);
   if (state.kind === 'off' || state.kind === 'loading') return null;
   const national = normalizePhone(phone).replace(/^\+?963/, '').replace(/^0/, '');
   const link = async () => {
-    if (busy || !supabase) return;
+    if (busy || !supabase || state.kind !== 'ready') return;
     if (!/^9\d{8}$/.test(national)) { setProblem('الرقم لازم يكون 9 أرقام وببلّش بـ 9.'); return; }
-    setBusy(true); setProblem('');
-    const { data, error } = await Promise.resolve(supabase.rpc('admin_set_store_manager', { p_store_id: storeId, p_phone: `+963${national}` })).then((result) => result, () => ({ data: null, error: { message: 'network' } }));
-    setBusy(false);
+    const before = new Set(state.owners.map((owner) => owner.user_id));
+    setBusy('link'); setProblem('');
+    const { data, error } = await ownerCall(supabase.rpc(state.several ? 'admin_add_store_manager' : 'admin_set_store_manager', { p_store_id: storeId, p_phone: `+963${national}` }));
+    setBusy(null);
     if (error) { setProblem(ownerLinkProblem(error.message ?? '')); return; }
-    setPhone(''); setState({ kind: 'ready', owner: (data as OwnerLink | null) ?? null }); toast('انربط صاحب المحل.');
+    const owners = readOwners(data);
+    const added = owners.find((owner) => !before.has(owner.user_id));
+    setPhone(''); setState({ kind: 'ready', owners, several: state.several });
+    toast(added?.name ? `انربط ${added.name} كصاحب محل.` : 'انربط صاحب المحل.');
   };
-  const unlink = async () => {
-    if (busy || !supabase) return;
-    if (!await ask('فك ربط صاحب المحل؟', 'بيرجع حساب عادي، وما عاد يقدر يعدّل أصناف ومعلومات هالمحل.', 'فك الربط')) return;
-    setBusy(true); setProblem('');
-    const { error } = await Promise.resolve(supabase.rpc('admin_clear_store_manager', { p_store_id: storeId })).then((result) => result, () => ({ error: { message: 'network' } }));
-    setBusy(false);
+  const unlink = async (owner: OwnerLink) => {
+    if (busy || !supabase || state.kind !== 'ready') return;
+    if (!await ask(`فك ربط ${owner.name || 'صاحب المحل'}؟`, 'بيرجع حساب عادي، وما عاد يقدر يعدّل أصناف ومعلومات هالمحل.', 'فك الربط')) return;
+    setBusy(owner.user_id); setProblem('');
+    const { data, error } = state.several
+      ? await ownerCall(supabase.rpc('admin_remove_store_manager', { p_store_id: storeId, p_user_id: owner.user_id }))
+      : await ownerCall(supabase.rpc('admin_clear_store_manager', { p_store_id: storeId }));
+    setBusy(null);
     if (error) { setProblem('ما انفك الربط. تأكد من الاتصال وجرّب مرة ثانية.'); return; }
-    setState({ kind: 'ready', owner: null }); toast('انفك الربط. رجع حساب عادي.');
+    setState({ kind: 'ready', owners: state.several ? readOwners(data) : [], several: state.several }); toast('انفك الربط. رجع حساب عادي.');
   };
   const cardStyle = { ...rtl, gap: 10, padding: 14, borderRadius: 19, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface } as const;
   const title = <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>صاحب المحل</Text>;
   const note = problem ? <View accessibilityLiveRegion="polite" style={{ padding: 11, borderRadius: 14, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg }}><Text style={{ color: p.danger, fontSize: 13.5, fontWeight: '800', lineHeight: 21, textAlign: 'right' }}>{problem}</Text></View> : null;
   if (state.kind === 'failed') return <View style={cardStyle}>{title}<Pressable onPress={() => void load()} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 13.5, fontWeight: '800' }}>ما قدرنا نحمّل صاحب المحل. اضغط لإعادة المحاولة</Text></Pressable></View>;
-  if (state.owner) return <View style={cardStyle}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>{title}<View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: p.okBg }}><Text style={{ color: p.okFg, fontSize: 11.5, fontWeight: '800' }}>مربوط</Text></View></View>
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-      <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Sym name="person" size={22} color={p.muted} /></View>
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}><Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{state.owner.name || 'بدون اسم'}</Text><Text style={{ color: p.muted, fontSize: 13, textAlign: 'right', writingDirection: 'ltr' }}>{ownerPhoneLabel(state.owner.phone)}</Text></View>
-    </View>
-    <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>صار يشوف كرت «محلّي» بحسابو، وبيقدر يعدّل أصناف ومعلومات هالمحل بس.</Text>
-    {note}
-    <Pressable disabled={busy} onPress={() => void unlink()} accessibilityRole="button" style={{ minHeight: 46, borderRadius: 14, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : 1 }}>{busy ? <ActivityIndicator color={p.danger} /> : <Text style={{ color: p.danger, fontSize: 14.5, fontWeight: '900' }}>فك الربط</Text>}</Pressable>
-  </View>;
+  const { owners } = state;
+  const canAdd = state.several || !owners.length;
   return <View style={cardStyle}>
-    {title}
-    <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>اكتب رقم موبايلو. لازم يكون مسجّل بالتطبيق بنفس الرقم.</Text>
-    <View style={{ direction: 'ltr', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-      <View style={{ minHeight: 52, paddingHorizontal: 13, borderRadius: 15, borderWidth: 1, borderColor: p.border, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 15, fontWeight: '800' }}>+963</Text></View>
-      <TextInput value={phone} onChangeText={(value) => { setPhone(normalizePhone(value).replace(/[^0-9+]/g, '').slice(0, 14)); setProblem(''); }} keyboardType="phone-pad" maxLength={14} placeholder="944000222" placeholderTextColor={p.muted} accessibilityLabel="رقم موبايل صاحب المحل" style={{ flex: 1, color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'left', writingDirection: 'ltr' }} />
-    </View>
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>{title}{owners.length ? <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: p.okBg }}><Text style={{ color: p.okFg, fontSize: 11.5, fontWeight: '800' }}>{owners.length === 1 ? 'مربوط' : `${owners.length} مربوطين`}</Text></View> : null}</View>
+    {owners.map((owner, index) => <View key={owner.user_id} style={[{ flexDirection: 'row', alignItems: 'center', gap: 10 }, index > 0 && { borderTopWidth: 1, borderTopColor: p.border, paddingTop: 10 }]}>
+      <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Sym name="person" size={22} color={p.muted} /></View>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}><Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{owner.name || 'بدون اسم'}</Text><Text style={{ color: p.muted, fontSize: 13, textAlign: 'right', writingDirection: 'ltr' }}>{ownerPhoneLabel(owner.phone)}</Text></View>
+      <Pressable disabled={busy !== null} onPress={() => void unlink(owner)} accessibilityRole="button" accessibilityLabel={`فك ربط ${owner.name || 'صاحب المحل'}`} style={{ minHeight: 42, minWidth: 92, paddingHorizontal: 12, borderRadius: 13, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg, alignItems: 'center', justifyContent: 'center', opacity: busy !== null && busy !== owner.user_id ? 0.5 : 1 }}>{busy === owner.user_id ? <ActivityIndicator color={p.danger} /> : <Text style={{ color: p.danger, fontSize: 13.5, fontWeight: '900' }}>فك الربط</Text>}</Pressable>
+    </View>)}
+    {owners.length ? <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{owners.length === 1 ? 'صار يشوف كرت «محلّي» بحسابو، وبيقدر يعدّل أصناف ومعلومات هالمحل بس.' : 'كل واحد منهن بيشوف كرت «محلّي» بحسابو، وبيقدر يعدّل أصناف ومعلومات هالمحل بس.'}</Text> : null}
+    {canAdd ? <>
+      {owners.length ? <View style={{ height: 1, backgroundColor: p.border }} /> : null}
+      <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{owners.length ? 'لتضيف صاحب محل تاني، اكتب رقم موبايلو. لازم يكون مسجّل بالتطبيق بنفس الرقم.' : 'اكتب رقم موبايلو. لازم يكون مسجّل بالتطبيق بنفس الرقم.'}</Text>
+      <View style={{ direction: 'ltr', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ minHeight: 52, paddingHorizontal: 13, borderRadius: 15, borderWidth: 1, borderColor: p.border, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.text, fontSize: 15, fontWeight: '800' }}>+963</Text></View>
+        <TextInput value={phone} onChangeText={(value) => { setPhone(normalizePhone(value).replace(/[^0-9+]/g, '').slice(0, 14)); setProblem(''); }} editable={busy === null} keyboardType="phone-pad" maxLength={14} placeholder="944000222" placeholderTextColor={p.muted} accessibilityLabel="رقم موبايل صاحب المحل" style={{ flex: 1, color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'left', writingDirection: 'ltr' }} />
+      </View>
+    </> : null}
     {note}
-    <SaveBtn p={p} label="اربط صاحب المحل" disabled={!phone.trim()} busy={busy} onPress={() => void link()} />
+    {canAdd ? <SaveBtn p={p} label={owners.length ? 'إضافة صاحب محل' : 'اربط صاحب المحل'} disabled={!phone.trim() || (busy !== null && busy !== 'link')} busy={busy === 'link'} onPress={() => void link()} /> : null}
   </View>;
 }
 function DeleteBtn({ p, label, onPress, disabled }: { p: Palette; label: string; onPress: () => void; disabled: boolean }) {

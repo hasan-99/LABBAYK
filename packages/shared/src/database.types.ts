@@ -1541,6 +1541,9 @@ export type Database = {
       admin_store_manager: { Args: { p_store_id: string }; Returns: Json }
       admin_set_store_manager: { Args: { p_store_id: string; p_phone: string }; Returns: Json }
       admin_clear_store_manager: { Args: { p_store_id: string }; Returns: undefined }
+      admin_store_managers: { Args: { p_store_id: string }; Returns: Json }
+      admin_add_store_manager: { Args: { p_store_id: string; p_phone: string }; Returns: Json }
+      admin_remove_store_manager: { Args: { p_store_id: string; p_user_id: string }; Returns: Json }
       my_store: { Args: never; Returns: Json }
       my_store_save_item: { Args: { p_item_id: string | null; p_name: string; p_category: string; p_unit: string; p_price_minor: number | null; p_image_path?: string | null; p_set_image?: boolean }; Returns: string }
       my_store_set_item_hidden: { Args: { p_item_id: string; p_hidden: boolean }; Returns: undefined }
