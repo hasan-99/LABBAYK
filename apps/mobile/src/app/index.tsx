@@ -4086,7 +4086,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const nameOf = (id: string | null) => id ? (names[id] ?? '#' + id.slice(0, 6)) : '—';
   // Customers who never set a name only have an email on file: show their phone number instead, which is
   // what the admin actually uses to reach them. The email stays as the last resort.
-  const customerTitle = (order: AdminMobileOrder) => { const name = nameOf(order.customer_id); return name.includes('@') ? 'عميل بدون اسم' : name; };
+  const customerTitle = (order: AdminMobileOrder) => { const name = nameOf(order.customer_id); return name.startsWith('#') || name.includes('@') ? 'الاسم غير مسجّل' : name; };
   const customerLabel = (order: AdminMobileOrder) => {
     const name = nameOf(order.customer_id);
     if (!name.includes('@')) return name;
