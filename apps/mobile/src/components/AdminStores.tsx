@@ -135,7 +135,7 @@ type ShellProps = { title: string; subtitle: string; /** lift the focused field 
 type PageView = { kind: 'list' } | { kind: 'store'; id: string | null; tab: 'info' | 'items' | 'offers' };
 type Sheet = { kind: 'item'; id: string | null } | { kind: 'offer'; id: string | null } | null;
 
-export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: { theme: 'dark' | 'light'; Shell: ComponentType<ShellProps>; onBack?: () => void; onDetail?: (open: boolean) => void; onChanged?: () => void }) {
+export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: { theme: 'dark' | 'light'; Shell: ComponentType<ShellProps>; onBack?: () => void; onDetail?: (open: boolean, close?: () => void) => void; onChanged?: () => void }) {
   const p = palettes[theme];
   const toast = useAppToast();
   const [data, setData] = useState<{ stores: AStore[]; itemCounts: Record<string, number | null>; offers: AOffer[]; contacts: Record<string, string>; contactsSupported: boolean; coversSupported: boolean; pauseSupported: boolean } | null>(null);
@@ -153,7 +153,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
 
   const openStoreId = view.kind === 'store' ? view.id : null;
   // A store page hides the admin tab bar (it has its own back button).
-  useEffect(() => { onDetail?.(view.kind === 'store'); }, [view.kind, onDetail]);
+  useEffect(() => { onDetail?.(view.kind === 'store', () => setView({ kind: 'list' })); }, [view.kind, onDetail]);
   const loadItems = useCallback(async (storeId: string) => {
     const rows = await fetchStoreItems(storeId);
     if (rows) { setItemsByStore((current) => ({ ...current, [storeId]: rows })); setItemsFailed((current) => (current === storeId ? null : current)); }

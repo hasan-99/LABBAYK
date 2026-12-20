@@ -2239,7 +2239,7 @@ function SignedInHome({ bootShell, userId, email, accountCreatedAt, inviteToken,
     return () => { active = false; };
   }, [online, userId, roleTick]);
   if (supabase && online && !checked) return <BootSkeleton shell={bootShell} />;
-  if (roles.includes('super_admin')) return <AdminWorkspace userId={userId} email={email} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme}/>;
+  if (roles.includes('super_admin')) return <AdminWorkspace userId={userId} email={email} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme} onRegisterBackAction={onRegisterBackAction}/>;
   const guide = guideRole ? <OnboardingFlow key={guideRole} role={guideRole} visible theme={theme} onDone={closeGuide} /> : null;
   if (reviewStatus !== 'approved') return <><CustomerHome key={inviteToken ?? 'customer-home'} userId={userId} email={email} inviteToken={inviteToken} openOrderId={openOrderId} showDriverFlow={!!inviteToken || !!reviewStatus} driverStatus={reviewStatus} onDriverApplied={() => { setReviewStatus((current) => current ?? 'pending'); setRoleTick((tick) => tick + 1); }} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme} onShowGuide={() => setGuideRole('customer')} onRegisterBackAction={onRegisterBackAction}/>{guide}</>;
   return <><DriverWorkspace userId={userId} email={email} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme} onShowGuide={() => setGuideRole('driver')}/>{guide}</>;
@@ -3244,7 +3244,7 @@ type AdminMoneyData = { balances: Record<string, number>; drivers: string[]; nam
 const LEDGER_PAGE = 50;
 type AdminLedgerRow = Pick<Database['public']['Tables']['driver_wallet_ledger']['Row'], 'id' | 'amount_minor' | 'entry_type' | 'order_id' | 'reason' | 'created_at'>;
 type AdminLedgerDetail = { purchase: number | null; fee: number | null; feeDiscount: number | null; rate: number | null; commission: number | null; collected: number | null };
-function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: string; active: boolean; onBadge?: AdminBadgeSetter; onOpenOrder: (orderId: string) => void; onDetail?: (open: boolean) => void }) {
+function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: string; active: boolean; onBadge?: AdminBadgeSetter; onOpenOrder: (orderId: string) => void; onDetail?: (open: boolean, close?: () => void) => void }) {
   const insets = useSafeAreaInsets();
   const { colors: color } = useMobileTheme();
   const adminTone = useAdminTone();
@@ -3327,7 +3327,7 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
   };
   // ----- Driver account history (opens from a driver's name in the wallets list) -----
   const [historyFor, setHistoryFor] = useState<string | null>(null);
-  useEffect(() => { onDetail?.(!!historyFor); }, [historyFor, onDetail]);
+  useEffect(() => { onDetail?.(!!historyFor, () => setHistoryFor(null)); }, [historyFor, onDetail]);
   const [ledger, setLedger] = useState<AdminLedgerRow[] | null>(null);
   const [ledgerDetails, setLedgerDetails] = useState<Record<string, AdminLedgerDetail>>({});
   const [entryFilter, setEntryFilter] = useState<'all' | 'commission' | 'payment'>('all');
@@ -3780,7 +3780,9 @@ function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnre
 
 // Push responses already handled this launch, so a remembered «last response» never reopens the list twice.
 const handledFeedbackPushes = new Set<string>();
-function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { userId: string; email: string; onSignOut: () => void; theme: 'dark' | 'light'; onToggleTheme: () => void }) {
+// How to close the sub page each admin tab has open (for the Android back gesture). There is one admin workspace at a time.
+const adminDetailClose: Partial<Record<AdminTabKey, () => void>> = {};
+function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onRegisterBackAction }: { userId: string; email: string; onSignOut: () => void; theme: 'dark' | 'light'; onToggleTheme: () => void; onRegisterBackAction: (action: (() => boolean) | null) => void }) {
   const { colors: color } = useMobileTheme();
   const [tab, setTab] = useState<AdminTabKey>('orders');
   // A sub page open inside a tab (order details, a driver's ledger, a store page) hides the tab bar.
@@ -3791,7 +3793,10 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
   const setBadge = useCallback<AdminBadgeSetter>((key, count) => setBadges((current) => current[key] === count ? current : { ...current, [key]: count }), []);
   const clearFocus = useCallback(() => setFocusOrderId(null), []);
   const detailSetter = useMemo(() => {
-    const make = (key: AdminTabKey) => (open: boolean) => setDetailOpen((current) => current[key] === open ? current : { ...current, [key]: open });
+    const make = (key: AdminTabKey) => (open: boolean, close?: () => void) => {
+      adminDetailClose[key] = open ? close : undefined;
+      setDetailOpen((current) => current[key] === open ? current : { ...current, [key]: open });
+    };
     return { orders: make('orders'), money: make('money'), stores: make('stores') };
   }, []);
   // Tabs mount on first visit only, so opening the app downloads the orders screen alone.
@@ -3851,12 +3856,18 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
     const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') void loadCounts(); });
     return () => { active = false; subscription.remove(); };
   }, [online, setBadge]);
-  // Android back: a page under «حسابي» goes up one level, then back to the tab.
+  // Android back goes up one step at a time: a page under «حسابي» → «حسابي» → the tab; an open order, store or
+  // ledger → its list; another tab → «الطلبات». Only from the orders list does it ask about leaving the app.
   useEffect(() => {
-    if (!page || Platform.OS === 'web') return;
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => { setPage(page === 'account' ? null : 'account'); return true; });
-    return () => subscription.remove();
-  }, [page]);
+    onRegisterBackAction(() => {
+      if (page) { setPage(page === 'account' ? null : 'account'); return true; }
+      const close = detailOpen[tab] ? adminDetailClose[tab] : undefined;
+      if (close) { close(); return true; }
+      if (tab !== 'orders') { openTab('orders'); return true; }
+      return false;
+    });
+    return () => onRegisterBackAction(null);
+  }, [page, tab, detailOpen, openTab, onRegisterBackAction]);
   // The bar stays on the tabs and on «حسابي»; a sub page (an order, a store, the feedback list…) covers it.
   const tabBar = page === 'account' || (!page && !detailOpen[tab]);
   const chrome = useMemo<AdminChrome>(() => ({ tabBar }), [tabBar]);
@@ -3881,7 +3892,7 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme }: { us
   </View></AdminChromeContext.Provider>;
 }
 
-function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFocusHandled }: { userId: string; active: boolean; onBadge: AdminBadgeSetter; onDetail: (open: boolean) => void; focusOrderId: string | null; onFocusHandled: () => void }) {
+function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFocusHandled }: { userId: string; active: boolean; onBadge: AdminBadgeSetter; onDetail: (open: boolean, close?: () => void) => void; focusOrderId: string | null; onFocusHandled: () => void }) {
   const insets = useSafeAreaInsets();
   const { colors: color, styles: style } = useMobileTheme();
   const adminTone = useAdminTone();
@@ -4204,7 +4215,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const openSheet = useCallback((order: AdminMobileOrder) => {
     setFee(order.delivery_quote_set_at ? String(order.delivery_fee_minor) : ''); setReason(''); setMode('all'); setDriverId(''); setPricingOpen(false); setStoreAcceptOpen(false); setTimelineOpen(false); setSheet(order);
   }, []);
-  useEffect(() => { onDetail(!!sheet); }, [sheet, onDetail]);
+  useEffect(() => { onDetail(!!sheet, () => setSheet(null)); }, [sheet, onDetail]);
   useEffect(() => {
     if (!focusOrderId) return;
     const target = orders.find((order) => order.id === focusOrderId);
