@@ -11,6 +11,9 @@
 -- the offer goes to him alone. If he is no longer available then (offline, or already holding two orders), the
 -- offer goes to every available driver, as before, so the order is never stuck.
 --
+-- The administration may reword the order while handing it over (the customer then reads the new wording in his
+-- orders); the old wording is kept in the audit log.
+--
 -- Nothing new is sent to the customer by this file. No order event is written for the hand-over (every order event
 -- notifies the customer); it is kept in the administration's audit log.
 --
@@ -132,10 +135,13 @@ grant execute on function public.admin_stores_for_order() to authenticated;
 
 -- ---------------------------------------------------------------- 5. price the order and hand it to a shop
 -- Returns what the pricing call returns: -1 = waiting at the shop, otherwise the number of drivers offered.
+-- p_request_text: the administration may reword the order for the shop; null keeps the customer's own words.
+drop function if exists public.admin_send_order_to_store(uuid,uuid,bigint,uuid,text,timestamptz);
 create or replace function public.admin_send_order_to_store(
-  p_order_id uuid, p_store_id uuid, p_fee_minor bigint, p_driver_id uuid, p_reason text, p_expected_quote_at timestamptz
+  p_order_id uuid, p_store_id uuid, p_fee_minor bigint, p_driver_id uuid, p_reason text, p_expected_quote_at timestamptz,
+  p_request_text text default null
 ) returns integer language plpgsql security definer set search_path = '' as $$
-declare v_actor uuid := auth.uid(); v_order public.orders%rowtype; v_name text;
+declare v_actor uuid := auth.uid(); v_order public.orders%rowtype; v_name text; v_text text := nullif(trim(p_request_text), '');
 begin
   if not private.is_admin() then raise exception 'Administrator access required'; end if;
   select * into v_order from public.orders where id = p_order_id for update;
@@ -152,23 +158,28 @@ begin
   select s.name into v_name from public.stores s where s.id = p_store_id and s.visible;
   if not found then raise exception 'Store not available'; end if;
   if not coalesce(private.store_open_now(p_store_id), false) then raise exception 'Store is closed now'; end if;
+  if p_request_text is not null and (v_text is null or char_length(v_text) > 4000) then raise exception 'Invalid request'; end if;
+  if v_text is not distinct from trim(v_order.request_text) then v_text := null; end if;
 
   update public.orders set store_id = p_store_id, store_status = null, store_prep_minutes = null, store_price_minor = null,
     store_responded_at = null, store_ready_at = null, store_reject_reason = null, store_sent_at = null,
     store_last_nag_at = null, store_admin_alerted_at = null, store_no_driver_alerted_at = null,
     store_reject_nag_at = null, store_prep_nag_at = null, store_accepted_by_admin = false,
-    store_assigned_by = v_actor, store_driver_id = p_driver_id
+    store_assigned_by = v_actor, store_driver_id = p_driver_id,
+    request_text = coalesce(v_text, request_text)
     where id = p_order_id;
   insert into public.admin_audit_log(actor_id, action, entity_type, entity_id, reason, before_data, after_data)
     values (v_actor, 'send_order_to_store', 'order', p_order_id::text, 'تحويل الطلب لمحل: ' || v_name,
-      jsonb_build_object('store_id', v_order.store_id, 'store_status', v_order.store_status),
-      jsonb_build_object('store_id', p_store_id, 'driver_id', p_driver_id));
+      jsonb_build_object('store_id', v_order.store_id, 'store_status', v_order.store_status)
+        || case when v_text is null then '{}'::jsonb else jsonb_build_object('request_text', v_order.request_text) end,
+      jsonb_build_object('store_id', p_store_id, 'driver_id', p_driver_id)
+        || case when v_text is null then '{}'::jsonb else jsonb_build_object('request_text', v_text) end);
 
   -- from here it is a shop order: the usual pricing sends it to the shop's owner or straight to the drivers
   return private.admin_price_and_dispatch_checked(p_order_id, p_fee_minor, p_driver_id, p_reason, p_expected_quote_at);
 end;
 $$;
-revoke all on function public.admin_send_order_to_store(uuid,uuid,bigint,uuid,text,timestamptz) from public, anon;
-grant execute on function public.admin_send_order_to_store(uuid,uuid,bigint,uuid,text,timestamptz) to authenticated;
+revoke all on function public.admin_send_order_to_store(uuid,uuid,bigint,uuid,text,timestamptz,text) from public, anon;
+grant execute on function public.admin_send_order_to_store(uuid,uuid,bigint,uuid,text,timestamptz,text) to authenticated;
 
 notify pgrst, 'reload schema';

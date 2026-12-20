@@ -3897,6 +3897,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const [destStoreId, setDestStoreId] = useState('');
   const [shopFace, setShopFace] = useState(false);
   const [shopQuery, setShopQuery] = useState('');
+  const [destText, setDestText] = useState(''); // the order's words for the shop; the administrator may reword them
   const [shopChoices, setShopChoices] = useState<'loading' | 'missing' | 'failed' | AdminShopChoice[] | null>(null);
   const initialised = useRef(false);
   const lastUnansweredOrderCheck = useRef(0);
@@ -4105,7 +4106,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     return { bg: color.raised, fg: color.muted };
   };
   const openSheet = useCallback((order: AdminMobileOrder) => {
-    setFee(order.delivery_quote_set_at ? String(order.delivery_fee_minor) : ''); setReason(''); setMode('all'); setDriverId(''); setDest('plain'); setDestStoreId(''); setShopFace(false); setShopQuery(''); setPricingOpen(false); setStoreAcceptOpen(false); setTimelineOpen(false); setSheet(order);
+    setFee(order.delivery_quote_set_at ? String(order.delivery_fee_minor) : ''); setReason(''); setMode('all'); setDriverId(''); setDest('plain'); setDestStoreId(''); setShopFace(false); setShopQuery(''); setDestText(order.request_text); setPricingOpen(false); setStoreAcceptOpen(false); setTimelineOpen(false); setSheet(order);
   }, []);
   useEffect(() => { onDetail(!!sheet, () => setSheet(null)); }, [sheet, onDetail]);
   useEffect(() => {
@@ -4326,13 +4327,15 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     const amount = Number(fee);
     if (!fee || !Number.isSafeInteger(amount) || amount < 0 || amount > 100000000) { setMessage('أدخل أجرة توصيل صحيحة.'); return; }
     if (viaShop && !pickedShop) { setMessage('اختار المحل يلي بدك تبعتلو الطلب.'); return; }
+    const words = destText.trim();
+    if (viaShop && !words) { setMessage('نص الطلب فاضي. اكتب شو لازم المحل يجهّز.'); return; }
     const oneDriver = mode === 'driver';
     if (oneDriver && !driverId) { setMessage('اختر السائق الذي تريد إسناد الطلب له.'); return; }
     const ownerFirst = viaShop ? !!pickedShop?.owner_answers : toStore;
     const target = viaShop ? pickedShop?.name ?? 'المحل' : 'المحل';
     setBusy(true);
     const { data, error } = viaShop && pickedShop
-      ? await supabase.rpc('admin_send_order_to_store', { p_order_id: sheet.id, p_store_id: pickedShop.id, p_fee_minor: amount, p_driver_id: oneDriver ? driverId : null, p_reason: reason.trim(), p_expected_quote_at: sheet.delivery_quote_set_at })
+      ? await supabase.rpc('admin_send_order_to_store', { p_order_id: sheet.id, p_store_id: pickedShop.id, p_fee_minor: amount, p_driver_id: oneDriver ? driverId : null, p_reason: reason.trim(), p_expected_quote_at: sheet.delivery_quote_set_at, ...(words !== sheet.request_text.trim() ? { p_request_text: words } : {}) })
       : await supabase.rpc('admin_price_and_dispatch_checked', { p_order_id: sheet.id, p_expected_quote_at: sheet.delivery_quote_set_at, p_fee_minor: amount, p_driver_id: oneDriver ? driverId : null, p_reason: reason.trim() });
     setBusy(false);
     if (viaShop && error) {
@@ -4612,6 +4615,11 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
                 <Text numberOfLines={1} style={{ flex: 1, color: pickedShop ? color.text : color.muted, fontSize: 15, fontWeight: '900', textAlign: 'left' }}>{pickedShop ? `🏪 ${pickedShop.name}` : 'اختار المحل'}</Text>
                 <Text style={{ color: color.muted, fontSize: 13, fontWeight: '800' }}>{pickedShop ? 'تغيير' : 'اختيار'}</Text>
               </Pressable> : null}
+              {viaShop && pickedShop ? <>
+                <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'left' }}>نص الطلب للمحل · فيك تعدّلو</Text>
+                <TextInput value={destText} onChangeText={(value) => setDestText(value.slice(0, 4000))} multiline maxLength={4000} placeholder="شو لازم المحل يجهّز" placeholderTextColor={color.muted} accessibilityLabel="نص الطلب للمحل" style={{ minHeight: 64, maxHeight: 150, borderRadius: 13, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, fontSize: 15, lineHeight: 23, paddingHorizontal: 13, paddingVertical: 10, textAlign: 'right', writingDirection: 'rtl', textAlignVertical: 'top' }} />
+                {destText.trim() !== sheet.request_text.trim() ? <Text style={{ color: color.muted, fontSize: 12, lineHeight: 19, textAlign: 'left' }}>عدّلت النص: المحل والسائق والزبون رح يشوفو النص الجديد.</Text> : null}
+              </> : null}
               <View style={{ height: 1, backgroundColor: color.border, marginVertical: 2 }} />
             </> : null}
             <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'left' }}>أجرة التوصيل</Text>
