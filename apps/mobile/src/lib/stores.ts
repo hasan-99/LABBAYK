@@ -261,7 +261,7 @@ export function mapStoreRows(rows: StoreRow[], logoUrl: (path: string) => string
     kind: (KIND_KEYS.has(row.kind) ? row.kind : 'other') as StoreKind,
     icon: (ICON_KEYS.has(row.icon) ? row.icon : 'storefront') as StoreIcon,
     tone: (STORE_TONES as string[]).includes(row.tone) ? (row.tone as StoreTone) : 'lime',
-    items: mapItemRows(row.store_items ?? [], itemImageUrl),
+    items: mapItemRows(row.store_items ?? [], itemImageUrl, row.name),
     offers: [...(row.store_offers ?? [])].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
       .map((o) => ({ id: o.id, itemId: o.item_id, need: o.need, reward: o.reward, emoji: o.emoji, endsAt: o.ends_at })),
   }));
@@ -295,11 +295,36 @@ const LOCAL_ITEM_IMAGES: Record<string, number> = {
   'كيلو الكاتشب': require('../../assets/items/zen-ketchup.webp'),
   'كيلو دبس رمان': require('../../assets/items/zen-pomegranate-molasses.webp'),
 };
+const STORE_ITEM_IMAGES: Record<string, Record<string, number>> = {
+  'مأكولات خليفة': {
+    'كولا': require('../../assets/items/khalife/cola.webp'),
+    'كيلو الشاورما': require('../../assets/items/khalife/shawarma-kilo.webp'),
+    'فروج مشوي': require('../../assets/items/khalife/grilled-chicken.webp'),
+    'كيلو كريسبي': require('../../assets/items/khalife/crispy-kilo.webp'),
+    'وجبة شاورما': require('../../assets/items/khalife/shawarma-meal.webp'),
+    'وجبة شاورما دبل': require('../../assets/items/khalife/shawarma-double.webp'),
+    'وجبة كريسبي (3 قطع)': require('../../assets/items/khalife/crispy-meal-3.webp'),
+    'وجبة كريسبي (4 قطع)': require('../../assets/items/khalife/crispy-meal-4.webp'),
+    'وجبة ماريا': require('../../assets/items/khalife/maria-meal.webp'),
+    'وجبة بروستد': require('../../assets/items/khalife/broasted-meal.webp'),
+    'فروج بروستد': require('../../assets/items/khalife/broasted-chicken.webp'),
+    'سندويشة شاورما صغيرة': require('../../assets/items/khalife/shawarma-small.webp'),
+    'سندويشة شاورما وسط': require('../../assets/items/khalife/shawarma-medium.webp'),
+    'سندويشة شاورما كبيرة': require('../../assets/items/khalife/shawarma-large.webp'),
+    'سندويشة شاورما 200 غ': require('../../assets/items/khalife/shawarma-200g.webp'),
+    'سندويشة كرسبي 3 قطع': require('../../assets/items/khalife/crispy-sandwich-3.webp'),
+    'سندويشة كرسبي 4 قطع': require('../../assets/items/khalife/crispy-sandwich-4.webp'),
+    'سندويشة بطاطا': require('../../assets/items/khalife/fries-sandwich.webp'),
+    'صحن البطاطا صغير': require('../../assets/items/khalife/fries-small.webp'),
+    'صحن البطاطا الكبير': require('../../assets/items/khalife/fries-large.webp'),
+    'خرطوشة': require('../../assets/items/khalife/fries-cartridge.webp'),
+  },
+};
 /** Bundled fallback photo for a known menu item, shared by customer and shop-owner views. */
-export const localItemImage = (name: string): number | null => LOCAL_ITEM_IMAGES[name] ?? null;
-export function mapItemRows(rows: ItemRow[], itemImageUrl: (path: string) => string = () => ''): StoreItem[] {
+export const localItemImage = (name: string, storeName?: string): number | null => STORE_ITEM_IMAGES[storeName ?? '']?.[name] ?? LOCAL_ITEM_IMAGES[name] ?? null;
+export function mapItemRows(rows: ItemRow[], itemImageUrl: (path: string) => string = () => '', storeName?: string): StoreItem[] {
   return [...rows].sort((a, b) => a.sort_order - b.sort_order || (a.created_at ?? '').localeCompare(b.created_at ?? ''))
-    .map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, imageUri: i.image_path ? itemImageUrl(i.image_path) || null : null, imageSource: i.image_path ? null : localItemImage(i.name), sortOrder: i.sort_order, soldOutUntil: i.sold_out_until ?? null, ...itemPrices(i.fixed_price_minor ?? null, i.offer_price_minor ?? null) }));
+    .map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, imageUri: i.image_path ? itemImageUrl(i.image_path) || null : null, imageSource: i.image_path ? null : localItemImage(i.name, storeName), sortOrder: i.sort_order, soldOutUntil: i.sold_out_until ?? null, ...itemPrices(i.fixed_price_minor ?? null, i.offer_price_minor ?? null) }));
 }
 /** Items grouped by category, keeping the order the admin gave them. */
 export function groupItems(items: StoreItem[]): { category: string; items: StoreItem[] }[] {

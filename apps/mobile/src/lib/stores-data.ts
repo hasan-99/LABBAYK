@@ -50,7 +50,7 @@ export async function fetchStores(): Promise<Store[]> {
 }
 
 /** One store's menu. */
-export async function fetchStoreItems(storeId: string): Promise<StoreItem[]> {
+export async function fetchStoreItems(storeId: string, storeName?: string): Promise<StoreItem[]> {
   if (!supabase) throw new Error('not configured');
   const query = (columns: string) => supabase!.from('store_items').select(columns).eq('store_id', storeId).order('sort_order', { ascending: true }).order('created_at', { ascending: true });
   let { data, error } = await query(offerPriceColumn === false ? ITEM_COLUMNS : ITEM_COLUMNS_WITH_OFFER);
@@ -59,7 +59,7 @@ export async function fetchStoreItems(storeId: string): Promise<StoreItem[]> {
   if (error && isSchemaError(error)) ({ data, error } = await query(ITEM_COLUMNS.replace('image_path,', '').replace('sold_out_until,', '')));
   if (error && isSchemaError(error)) ({ data, error } = await query(ITEM_COLUMNS.replace('image_path,', '').replace('sold_out_until,', '').replace('fixed_price_minor,', '')));
   if (error) throw error;
-  return mapItemRows((data ?? []) as unknown as ItemRow[], storeItemImageUrl);
+  return mapItemRows((data ?? []) as unknown as ItemRow[], storeItemImageUrl, storeName);
 }
 
 type Menu = { items: StoreItem[]; at: number };
@@ -113,7 +113,8 @@ export function useStores(userId: string, enabled = true): StoresState {
       if (!force && current && Date.now() - current.at < FRESH_MS) return;
       if (!supabase) return;
       try {
-        const items = await fetchStoreItems(storeId);
+        const storeName = list?.find((store) => store.id === storeId)?.name;
+        const items = await fetchStoreItems(storeId, storeName);
         writePersisted(menuKey(storeId), items);
         keepMenu(storeId, { items, at: Date.now() });
         setMenuFailed((state) => (state[storeId] ? { ...state, [storeId]: false } : state));
@@ -123,7 +124,7 @@ export function useStores(userId: string, enabled = true): StoresState {
     })().finally(() => { menuRequests.current.delete(storeId); });
     menuRequests.current.set(storeId, request);
     return request;
-  }, [keepMenu, menuKey]);
+  }, [keepMenu, list, menuKey]);
 
   useEffect(() => {
     if (!enabled || !supabase) return;
