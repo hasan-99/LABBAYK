@@ -132,7 +132,7 @@ function Items({ p, body }: { p: Palette; body: string }) {
         {item.note ? <Text selectable style={{ color: p.goldFg, fontSize: 13, fontWeight: '800', lineHeight: 20, textAlign: 'right' }}>📝 {item.note}</Text> : null}
       </View>
     </View>)}
-    {extra ? <View style={{ marginTop: 6, padding: 10, borderRadius: 12, backgroundColor: p.raised }}><Text style={{ color: p.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>ملاحظة الزبون للمحل</Text><Text selectable style={{ color: p.text, fontSize: 14, lineHeight: 22, textAlign: 'right' }}>{extra}</Text></View> : null}
+    {extra ? <View style={{ marginTop: 6, padding: 10, borderRadius: 12, backgroundColor: p.raised }}><Text style={{ color: p.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>ملاحظة الزبون</Text><Text selectable style={{ color: p.text, fontSize: 14, lineHeight: 22, textAlign: 'right' }}>{extra}</Text></View> : null}
   </View>;
 }
 
