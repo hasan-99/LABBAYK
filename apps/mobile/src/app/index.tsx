@@ -419,20 +419,23 @@ function StaggeredSections({ children, transitionKey, animateSingle = false, ins
 
 // The bottom bar re-renders on its own: a tap lights the new tab at once, and the page behind it (heavy on
 // older phones) is drawn right after as a transition, instead of the tap waiting for the whole page.
-const CustomerFooter = memo(function CustomerFooter({ tab, previousTab, notificationCount, activeOrders, theme, navigate }: { tab: string; previousTab: string | undefined; notificationCount: number; activeOrders: number; theme: string; navigate: (tab: string) => void }) {
+const CustomerFooter = memo(function CustomerFooter({ tab, previousTab, notificationCount, activeOrders, theme, navigate, shopTab = false, shopWaiting = 0, onOpenShop }: { tab: string; previousTab: string | undefined; notificationCount: number; activeOrders: number; theme: string; navigate: (tab: string) => void; shopTab?: boolean; shopWaiting?: number; onOpenShop?: () => void }) {
   const { colors: c, styles: s } = useMobileTheme();
   const [pending, setPending] = useState<{ from: string; to: string } | null>(null);
   const target = pending && pending.from === tab ? pending.to : null;
   const living = useLivingLook();
   return <>
       <View style={s.footer}>
-        {[{ key: 'home', label: 'الرئيسية', symbol: 'house.fill' }, { key: 'stores', label: 'المتاجر', symbol: 'storefront.fill' }, { key: 'orders', label: 'طلباتي', symbol: 'list.bullet.rectangle' }, { key: 'profile', label: 'حسابي', symbol: 'person.crop.circle.fill' }].map(({ key, label, symbol }) => {
-          const materialSymbol = (key === 'home' ? 'home' : key === 'stores' ? 'storefront' : key === 'orders' ? 'receipt_long' : key === 'notifications' ? 'notifications' : 'person') as AndroidSymbol;
+        {[{ key: 'home', label: 'الرئيسية', symbol: 'house.fill' }, { key: 'stores', label: 'المتاجر', symbol: 'storefront.fill' }, { key: 'orders', label: 'طلباتي', symbol: 'list.bullet.rectangle' },
+          // The owner of a shop that answers its own orders gets a fifth entry; it opens «طلبات المحل» over the screens.
+          ...(shopTab ? [{ key: 'shop', label: 'طلبات المحل', symbol: 'cart.fill' }] : []),
+          { key: 'profile', label: 'حسابي', symbol: 'person.crop.circle.fill' }].map(({ key, label, symbol }) => {
+          const materialSymbol = (key === 'home' ? 'home' : key === 'stores' ? 'storefront' : key === 'orders' ? 'receipt_long' : key === 'shop' ? 'shopping_cart' : key === 'notifications' ? 'notifications' : 'person') as AndroidSymbol;
           const selected = target ? target === key : tab === key || (((tab === 'addresses' || tab === 'profile-edit') && key === 'profile'));
-          return <Pressable key={key} accessibilityRole="button" accessibilityLabel={key === 'notifications' && notificationCount > 0 ? `${label}، ${notificationCount} غير مقروء` : label} accessibilityState={{ selected }} onPress={() => { setPending({ from: tab, to: key }); startTransition(() => navigate(key)); }} style={[s.footerButton, selected && !living && s.footerButtonActive]}>
+          return <Pressable key={key} accessibilityRole="button" accessibilityLabel={key === 'notifications' && notificationCount > 0 ? `${label}، ${notificationCount} غير مقروء` : label} accessibilityState={{ selected }} onPress={() => { if (key === 'shop') { onOpenShop?.(); return; } setPending({ from: tab, to: key }); startTransition(() => navigate(key)); }} style={[s.footerButton, selected && !living && s.footerButtonActive]}>
             {living ? <TabPill selected={selected} color={String(StyleSheet.flatten(s.footerButtonActive).backgroundColor ?? c.primary)} /> : null}
-            <View style={s.footerIconWrap}>{living ? <TabHop selected={selected}><View style={s.footerIcon}><SymbolView name={{ ios: symbol as SFSymbol, android: materialSymbol, web: materialSymbol }} tintColor={selected ? (theme === 'light' ? '#17210F' : c.background) : c.muted} size={21}/></View></TabHop> : <View style={s.footerIcon}><SymbolView name={{ ios: symbol as SFSymbol, android: materialSymbol, web: materialSymbol }} tintColor={selected ? (theme === 'light' ? '#17210F' : c.background) : c.muted} size={21}/></View>}{key === 'notifications' && notificationCount > 0 ? <View style={s.navigationNotificationBadge}><Text style={s.navigationNotificationBadgeText}>{notificationCount > 99 ? '99+' : notificationCount}</Text></View> : null}{key === 'orders' && activeOrders > 0 ? <View style={[s.navigationNotificationBadge, { backgroundColor: '#B7FF30', borderColor: theme === 'light' ? '#FFFFFF' : '#0B1411' }]}><Text style={[s.navigationNotificationBadgeText, { color: '#0B1411' }]}>{activeOrders}</Text></View> : null}</View>
-            <Text style={[s.footerItem, selected && s.footerActive]}>{label}</Text>
+            <View style={s.footerIconWrap}>{living ? <TabHop selected={selected}><View style={s.footerIcon}><SymbolView name={{ ios: symbol as SFSymbol, android: materialSymbol, web: materialSymbol }} tintColor={selected ? (theme === 'light' ? '#17210F' : c.background) : c.muted} size={21}/></View></TabHop> : <View style={s.footerIcon}><SymbolView name={{ ios: symbol as SFSymbol, android: materialSymbol, web: materialSymbol }} tintColor={selected ? (theme === 'light' ? '#17210F' : c.background) : c.muted} size={21}/></View>}{key === 'notifications' && notificationCount > 0 ? <View style={s.navigationNotificationBadge}><Text style={s.navigationNotificationBadgeText}>{notificationCount > 99 ? '99+' : notificationCount}</Text></View> : null}{key === 'shop' && shopWaiting > 0 ? <View style={s.navigationNotificationBadge}><Text style={s.navigationNotificationBadgeText}>{shopWaiting > 99 ? '99+' : shopWaiting}</Text></View> : null}{key === 'orders' && activeOrders > 0 ? <View style={[s.navigationNotificationBadge, { backgroundColor: '#B7FF30', borderColor: theme === 'light' ? '#FFFFFF' : '#0B1411' }]}><Text style={[s.navigationNotificationBadgeText, { color: '#0B1411' }]}>{activeOrders}</Text></View> : null}</View>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[s.footerItem, selected && s.footerActive]}>{label}</Text>
           </Pressable>;
         })}
       </View>
@@ -4710,6 +4713,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   // «طلبات المحل»: only for the owner of a shop whose orders the administrators route to the shop first.
   const shopOrders = useMyStoreOrders(userId);
   const [shopOrdersOpen, setShopOrdersOpen] = useState(false);
+  const openShopOrders = useCallback(() => setShopOrdersOpen(true), []);
   const pokeShopOrders = shopOrders.poke;
   const pokeShopOrdersRef = useRef(pokeShopOrders);
   useEffect(() => { pokeShopOrdersRef.current = pokeShopOrders; }, [pokeShopOrders]);
@@ -5724,7 +5728,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       <StickySlotHost slot={storeBarSlot}/>
       </View></StickySlotProvider>
       {tab === 'stores' && openStoreObj && openStoreObj.itemsReady !== false ? <StoreBasket store={openStoreObj} lines={linesForOpenStore} theme={theme} onContinue={continueStoreOrder} onCancel={() => setStoreCart({ storeId: null, lines: [] })} onChangeLine={(id, delta) => changeStoreLine(openStoreObj, id, delta)} onRemoveLine={(id) => removeStoreLine(openStoreObj, id)} onSetLineNote={(id, note) => setStoreLineNote(openStoreObj, id, note)} /> : null}
-      <CustomerFooter tab={tab} previousTab={tabHistory[tabHistory.length - 1]} notificationCount={notificationCount} activeOrders={activeCustomerOrders.length} theme={theme} navigate={navigate} />
+      <CustomerFooter tab={tab} previousTab={tabHistory[tabHistory.length - 1]} notificationCount={notificationCount} activeOrders={activeCustomerOrders.length} theme={theme} navigate={navigate} shopTab={shopOrders.enabled} shopWaiting={shopOrders.waiting} onOpenShop={openShopOrders} />
       <StoreCelebration event={celebration} />
       {living ? <FlyLayer /> : null}
       {shopOrdersOpen ? <MyStoreOrdersPage state={shopOrders} theme={theme} onClose={() => setShopOrdersOpen(false)} /> : null}
