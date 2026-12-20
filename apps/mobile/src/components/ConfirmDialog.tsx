@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Modal, View } from 'react-native';
+import { Alert, Modal, Platform, View } from 'react-native';
 import { Pressable } from '@/components/PressableFeedback';
 import { AppText as Text } from '@/components/AppText';
 
@@ -26,6 +26,16 @@ let appTheme: Theme = 'dark';
 export function setConfirmTheme(theme: Theme) { appTheme = theme; }
 
 export function confirmDialog(title: string, message: string, confirmLabel: string, options: ConfirmOptions = {}): Promise<boolean> {
+  // On iPhone a dialog of ours cannot open over another open sheet (deleting an item from its sheet): nothing shows and
+  // the screen stops answering. The system alert opens over anything.
+  if (Platform.OS === 'ios') {
+    return new Promise((resolve) => {
+      Alert.alert(title, message, [
+        { text: options.cancelLabel ?? 'رجوع', style: 'cancel', onPress: () => resolve(false) },
+        { text: confirmLabel, style: options.danger ? 'destructive' : 'default', onPress: () => resolve(true) },
+      ], { cancelable: false });
+    });
+  }
   return new Promise((resolve) => {
     const request: Request = { title, message, confirmLabel, cancelLabel: options.cancelLabel ?? 'رجوع', danger: options.danger ?? false, theme: options.theme ?? appTheme, resolve };
     if (current) queue.push(request); else show(request);

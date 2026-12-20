@@ -1,4 +1,4 @@
-import { Alert, Platform } from 'react-native';
+import { ActionSheetIOS, Alert, Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 
 export type PhotoSource = 'camera' | 'library';
@@ -21,6 +21,17 @@ export function settlePhotoSource(source: PhotoSource | null) {
 }
 
 function choosePhotoSource(): Promise<PhotoSource | null> {
+  // On iPhone the app's own sheet cannot open over another open sheet (the shop's «الغلاف والشعار» sheet, an item sheet):
+  // nothing shows and the screen stops answering. The system's own sheet opens over anything, and the photo library
+  // can open as soon as it answers.
+  if (Platform.OS === 'ios') {
+    return new Promise((resolve) => {
+      ActionSheetIOS.showActionSheetWithOptions(
+        { title: 'إضافة صورة', options: ['اختيار من المعرض', 'التقاط صورة بالكاميرا', 'إلغاء'], cancelButtonIndex: 2 },
+        (index) => resolve(index === 0 ? 'library' : index === 1 ? 'camera' : null),
+      );
+    });
+  }
   return new Promise((resolve) => {
     if (!showPhotoSourceSheet) return resolve(null);
     resolvePhotoSource?.(null);
