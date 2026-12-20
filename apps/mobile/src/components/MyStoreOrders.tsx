@@ -216,9 +216,9 @@ export function MyStoreOrdersPage({ state, theme, onClose, bottomInset = 0 }: { 
         return <View key={order.id} style={[box, { borderColor: p.goldFg, borderWidth: 1.5 }]}>
           {head(order, chip(`ناطر من ${minutesSince(order.sent_at, serverNow)} د`, p.goldBg, p.goldFg))}
           <Items p={p} body={order.request_text} />
-          <Pressable onPress={() => { setSheetError(''); setSheet({ kind: 'price', id: order.id }); }} accessibilityRole="button" accessibilityLabel="تعديل سعر الطلب" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 12, minHeight: 52, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.raised, opacity: pressed ? 0.8 : 1 })}>
-            <Text style={{ color: p.muted, fontSize: 13.5, fontWeight: '800' }}>سعر الطلب</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Text style={{ color: amount ? p.text : p.muted, fontSize: 17, fontWeight: '900' }}>{amount ? amountLabel(amount) : 'اكتب السعر'}</Text><Sym name="edit" size={16} color={p.muted} /></View>
+          <Pressable onPress={() => { setSheetError(''); setSheet({ kind: 'price', id: order.id }); }} accessibilityRole="button" accessibilityLabel="تعديل سعر الطلب" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 14, minHeight: 64, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.raised, opacity: pressed ? 0.8 : 1 })}>
+            <Text style={{ color: p.text, fontSize: 18, fontWeight: '900' }}>سعر الطلبية</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Text style={{ color: amount ? p.accent : p.muted, fontSize: amount ? 24 : 18, fontWeight: '900' }}>{amount ? amountLabel(amount) : 'اكتب السعر'}</Text><Sym name="edit" size={18} color={p.muted} /></View>
           </Pressable>
           <View style={{ gap: 7 }}>
             <Text style={{ color: p.muted, fontSize: 13, fontWeight: '800', textAlign: 'right' }}>جاهز خلال</Text>
@@ -278,7 +278,7 @@ export function MyStoreOrdersPage({ state, theme, onClose, bottomInset = 0 }: { 
       {body}
     </ScrollView>
     <SheetError.Provider value={sheetError}>
-      {sheet?.kind === 'price' && sheetOrder ? <PriceSheet key={sheetOrder.id} p={p} initial={priceOf(sheetOrder)} onClose={() => setSheet(null)} onSave={(amount) => { setPrice((current) => ({ ...current, [sheetOrder.id]: amount })); setSheet(null); }} /> : null}
+      {sheet?.kind === 'price' && sheetOrder ? <PriceSheet key={sheetOrder.id} p={p} title="سعر الطلبية" initial={priceOf(sheetOrder)} onClose={() => setSheet(null)} onSave={(amount) => { setPrice((current) => ({ ...current, [sheetOrder.id]: amount })); setSheet(null); }} /> : null}
       {sheet?.kind === 'reject' && sheetOrder ? <RejectSheet key={sheetOrder.id} p={p} busy={busy === sheetOrder.id} onClose={() => setSheet(null)} onSend={(reason) => void call(sheetOrder.id, 'my_store_respond_order', { p_accept: false, p_reason: reason }, 'رفضت الطلب. خبّرنا الإدارة والزبون.').then((ok) => { if (ok) setSheet(null); })} /> : null}
     </SheetError.Provider>
   </View>;
