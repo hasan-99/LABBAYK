@@ -464,7 +464,25 @@ const ownerLinkProblem = (message: string) => /No account with this phone/i.test
   : /not a customer account/i.test(message) ? 'هالحساب إدارة أو سائق، ما بينربط كصاحب محل.'
   : /more than one account/i.test(message) ? 'في أكتر من حساب بهالرقم. ما قدرنا نحدد أي واحد.'
   : /Invalid phone number/i.test(message) ? 'الرقم لازم يكون 9 أرقام وببلّش بـ 9.'
+  : /Account not found/i.test(message) ? 'هالحساب ما عاد موجود.'
+  : /already has an owner/i.test(message) ? 'هالمحل إلو صاحب مربوط. فك ربطو أول.'
   : 'ما انربط. تأكد من الاتصال وجرّب مرة ثانية.';
+// An account the search found: linked says whether it already owns this shop ('here') or another one ('other').
+type OwnerCandidate = { user_id: string; name: string; contact: string; linked: 'here' | 'other' | null };
+type OwnerSearch = { kind: 'idle' } | { kind: 'loading' } | { kind: 'failed' } | { kind: 'ready'; people: OwnerCandidate[]; more: boolean };
+const readOwnerCandidates = (data: unknown): { people: OwnerCandidate[]; more: boolean } | null => {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const { people, more } = data as { people?: unknown; more?: unknown };
+  if (!Array.isArray(people)) return null;
+  return { more: more === true, people: people.flatMap((entry): OwnerCandidate[] => {
+    if (!entry || typeof entry !== 'object') return [];
+    const row = entry as Record<string, unknown>;
+    if (typeof row.user_id !== 'string' || !row.user_id) return [];
+    const phone = typeof row.phone === 'string' && row.phone ? ownerPhoneLabel(row.phone) : '';
+    const email = typeof row.email === 'string' && row.email.trim() ? `\u2066${row.email.trim()}\u2069` : '';
+    return [{ user_id: row.user_id, name: typeof row.name === 'string' ? row.name.trim() : '', contact: [phone, email].filter(Boolean).join(' · '), linked: row.linked === 'here' || row.linked === 'other' ? row.linked : null }];
+  }) };
+};
 const readOwners = (data: unknown): OwnerLink[] => (Array.isArray(data) ? data : data ? [data] : []).flatMap((entry): OwnerLink[] => {
   if (!entry || typeof entry !== 'object') return [];
   const row = entry as Record<string, unknown>;
@@ -487,6 +505,27 @@ function StoreOwnerCard({ p, storeId }: { p: Palette; storeId: string }) {
   const [problem, setProblem] = useState('');
   // «صاحب المحل بيقبل الطلبات»: null on a database without that flow (the switch is then not shown)
   const [accepts, setAccepts] = useState<boolean | null>(null);
+  // Finding the owner's account by name or number. On a database without the search, the number field is used.
+  const [query, setQuery] = useState('');
+  const [found, setFound] = useState<OwnerSearch>({ kind: 'idle' });
+  const [searchOff, setSearchOff] = useState(false);
+  const term = query.trim();
+  const searching = !searchOff && term.length >= 2;
+  // The search waits a moment after the last letter, and an older answer never replaces a newer one.
+  useEffect(() => {
+    if (!searching || !supabase) return;
+    let live = true;
+    const client = supabase;
+    const timer = setTimeout(() => {
+      void ownerCall(client.rpc('admin_find_store_owner_accounts', { p_store_id: storeId, p_query: term })).then(({ data, error }) => {
+        if (!live) return;
+        if (error && isSchemaError(error)) { setSearchOff(true); setFound({ kind: 'idle' }); setPhone(normalizePhone(term).replace(/[^0-9+]/g, '').slice(0, 14)); return; }
+        const list = error ? null : readOwnerCandidates(data);
+        setFound(list ? { kind: 'ready', ...list } : { kind: 'failed' });
+      });
+    }, 350);
+    return () => { live = false; clearTimeout(timer); };
+  }, [searching, term, storeId]);
   const load = useCallback(async () => {
     if (!supabase) return;
     void Promise.resolve(supabase.from('stores').select('owner_accepts_orders').eq('id', storeId).maybeSingle()).then(({ data, error }) => setAccepts(error || !data ? null : !!data.owner_accepts_orders), () => undefined);
@@ -513,6 +552,17 @@ function StoreOwnerCard({ p, storeId }: { p: Palette; storeId: string }) {
     const added = owners.find((owner) => !before.has(owner.user_id));
     setPhone(''); setState({ kind: 'ready', owners, several: state.several });
     toast(added?.name ? `انربط ${added.name} كصاحب محل.` : 'انربط صاحب المحل.');
+  };
+  const typeQuery = (text: string) => { setQuery(text.slice(0, 80)); setFound(text.trim().length >= 2 ? { kind: 'loading' } : { kind: 'idle' }); setProblem(''); };
+  const linkAccount = async (person: OwnerCandidate) => {
+    if (busy || !supabase || state.kind !== 'ready' || person.linked) return;
+    if (!await confirmDialog(`تربط ${person.name || 'هالحساب'} كصاحب لهالمحل؟`, `${person.contact ? `${person.contact}\n` : ''}بيشوف كرت «محلّي» بحسابو، وبيقدر يعدّل أصناف ومعلومات هالمحل بس.`, 'اربط')) return;
+    setBusy(`add-${person.user_id}`); setProblem('');
+    const { data, error } = await ownerCall(supabase.rpc('admin_add_store_manager_account', { p_store_id: storeId, p_user_id: person.user_id }));
+    setBusy(null);
+    if (error) { setProblem(ownerLinkProblem(error.message ?? '')); return; }
+    setQuery(''); setFound({ kind: 'idle' }); setState({ kind: 'ready', owners: readOwners(data), several: state.several });
+    toast(person.name ? `انربط ${person.name} كصاحب محل.` : 'انربط صاحب المحل.');
   };
   const unlink = async (owner: OwnerLink) => {
     if (busy || !supabase || state.kind !== 'ready') return;
@@ -559,7 +609,27 @@ function StoreOwnerCard({ p, storeId }: { p: Palette; storeId: string }) {
       </View>
       {busy === 'accepts' ? <ActivityIndicator color={p.accent} /> : <Switch value={accepts} disabled={busy !== null} onValueChange={(next) => void setAcceptsOrders(next)} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel="صاحب المحل بيقبل الطلبات" />}
     </View> : null}
-    {canAdd ? <>
+    {canAdd && !searchOff ? <>
+      {owners.length ? <View style={{ height: 1, backgroundColor: p.border }} /> : null}
+      <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{owners.length ? 'لتضيف صاحب محل تاني، ابحث عن حسابو بالاسم أو الرقم.' : 'ابحث عن حساب صاحب المحل بالاسم أو الرقم. لازم يكون مسجّل بالتطبيق.'}</Text>
+      <TextInput value={query} onChangeText={typeQuery} editable={busy === null} maxLength={80} autoCorrect={false} autoCapitalize="none" returnKeyType="search" placeholder="ابحث بالاسم أو الرقم" placeholderTextColor={p.muted} accessibilityLabel="ابحث عن حساب صاحب المحل" onFocus={() => revealFocusedField(260)} onBlur={() => { keyboardReveal.extra = 0; }} style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'right' }} />
+      {searching && found.kind === 'loading' ? <View style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={p.accent} /></View> : null}
+      {searching && found.kind === 'failed' ? <Text style={{ color: p.danger, fontSize: 13, fontWeight: '800', lineHeight: 20, textAlign: 'right' }}>ما قدرنا نبحث. تأكد من الاتصال واكتب مرة ثانية.</Text> : null}
+      {searching && found.kind === 'ready' && !found.people.length ? <Text style={{ color: p.muted, fontSize: 13, lineHeight: 20, textAlign: 'right' }}>ما في حساب بهالاسم أو الرقم. خليه يسجّل بالتطبيق أول، وبعدين اربطو.</Text> : null}
+      {searching && found.kind === 'ready' ? found.people.map((person) => {
+        const adding = busy === `add-${person.user_id}`;
+        return <View key={person.user_id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: 15, borderWidth: 1, borderColor: p.border, backgroundColor: p.raised }}>
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text numberOfLines={1} style={{ color: p.text, fontSize: 14.5, fontWeight: '900', textAlign: 'right' }}>{person.name || 'بدون اسم'}</Text>
+            {person.contact ? <Text numberOfLines={1} style={{ color: p.muted, fontSize: 12.5, textAlign: 'right' }}>{person.contact}</Text> : null}
+          </View>
+          {person.linked ? <View style={{ minHeight: 40, paddingHorizontal: 12, borderRadius: 12, backgroundColor: person.linked === 'here' ? p.okBg : p.surface, borderWidth: person.linked === 'here' ? 0 : 1, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: person.linked === 'here' ? p.okFg : p.muted, fontSize: 12.5, fontWeight: '800' }}>{person.linked === 'here' ? 'مربوط' : 'مربوط بمحل تاني'}</Text></View>
+            : <Pressable disabled={busy !== null} onPress={() => void linkAccount(person)} accessibilityRole="button" accessibilityLabel={`اربط ${person.name || 'هالحساب'}`} style={{ minHeight: 42, minWidth: 76, paddingHorizontal: 14, borderRadius: 13, backgroundColor: p.accent, alignItems: 'center', justifyContent: 'center', opacity: busy !== null && !adding ? 0.5 : 1 }}>{adding ? <ActivityIndicator color={p.onAccent} /> : <Text style={{ color: p.onAccent, fontSize: 13.5, fontWeight: '900' }}>اربط</Text>}</Pressable>}
+        </View>;
+      }) : null}
+      {searching && found.kind === 'ready' && found.more ? <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right' }}>في نتائج أكتر. اكتب الاسم أو الرقم أدق.</Text> : null}
+    </> : null}
+    {canAdd && searchOff ? <>
       {owners.length ? <View style={{ height: 1, backgroundColor: p.border }} /> : null}
       <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{owners.length ? 'لتضيف صاحب محل تاني، اكتب رقم موبايلو. لازم يكون مسجّل بالتطبيق بنفس الرقم.' : 'اكتب رقم موبايلو. لازم يكون مسجّل بالتطبيق بنفس الرقم.'}</Text>
       <View style={{ direction: 'ltr', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -568,7 +638,7 @@ function StoreOwnerCard({ p, storeId }: { p: Palette; storeId: string }) {
       </View>
     </> : null}
     {note}
-    {canAdd ? <SaveBtn p={p} label={owners.length ? 'إضافة صاحب محل' : 'اربط صاحب المحل'} disabled={!phone.trim() || (busy !== null && busy !== 'link')} busy={busy === 'link'} onPress={() => void link()} /> : null}
+    {canAdd && searchOff ? <SaveBtn p={p} label={owners.length ? 'إضافة صاحب محل' : 'اربط صاحب المحل'} disabled={!phone.trim() || (busy !== null && busy !== 'link')} busy={busy === 'link'} onPress={() => void link()} /> : null}
   </View>;
 }
 function DeleteBtn({ p, label, onPress, disabled }: { p: Palette; label: string; onPress: () => void; disabled: boolean }) {
