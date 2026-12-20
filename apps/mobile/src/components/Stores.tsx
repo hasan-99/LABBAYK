@@ -27,15 +27,16 @@ type Palette = typeof palettes.dark;
 const LIME = '#B7FF30';
 const INK = '#0B1411';
 
-function StoreItemPhoto({ uri }: { uri: string }) {
+function StoreItemPhoto({ uri, source }: { uri?: string | null; source?: number | null }) {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+  const imageSource = source ?? (uri ? { uri } : null);
   return <>
-    {!loaded && !failed ? <View pointerEvents="none" style={{ ...StyleSheet.absoluteFill, backgroundColor: '#304238', padding: 8, justifyContent: 'space-between' }}>
+    {imageSource && !loaded && !failed ? <View pointerEvents="none" style={{ ...StyleSheet.absoluteFill, backgroundColor: '#304238', padding: 8, justifyContent: 'space-between' }}>
       <View style={{ width: '62%', height: 7, borderRadius: 4, backgroundColor: '#40564A' }} />
       <View style={{ width: '80%', height: 7, borderRadius: 4, backgroundColor: '#40564A', alignSelf: 'flex-end' }} />
     </View> : null}
-    {!failed ? <Image source={{ uri }} contentFit="cover" cachePolicy="memory-disk" transition={120} onLoad={() => setLoaded(true)} onError={() => setFailed(true)} style={{ ...StyleSheet.absoluteFill, opacity: loaded ? 1 : 0 }} /> : null}
+    {imageSource && !failed ? <Image source={imageSource} contentFit="cover" cachePolicy="memory-disk" transition={120} onLoad={() => setLoaded(true)} onError={() => setFailed(true)} style={{ ...StyleSheet.absoluteFill, opacity: loaded ? 1 : 0 }} /> : null}
   </>;
 }
 
@@ -347,7 +348,7 @@ const StoreItemRow = memo(function StoreItemRow({ item, store, open, now, offers
     <Pressable disabled={!can} onPress={() => setPickId(picking ? null : item.id)} accessible={false} android_ripple={{ color: 'rgba(183,255,48,0.12)' }} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       <View ref={tile} collapsable={false} style={{ width: 64, height: 64, borderRadius: 18, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
         <Text style={{ fontSize: 33 }}>{item.emoji}</Text>
-        {item.imageUri ? <StoreItemPhoto key={item.imageUri} uri={item.imageUri} /> : null}
+        {item.imageSource || item.imageUri ? <StoreItemPhoto key={item.imageUri ?? item.name} uri={item.imageUri} source={item.imageSource} /> : null}
       </View>
       <View style={{ flex: 1, minWidth: 0 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800', flexShrink: 1 }}>{item.name}</Text>{sale ? <View style={{ paddingHorizontal: 8, height: 20, borderRadius: 10, backgroundColor: SALE, justifyContent: 'center' }}><Text style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '900' }}>عرض</Text></View> : null}</View><Text accessibilityLabel={sale ? `${amountLabel(item.fixedPriceMinor!)} بدل ${amountLabel(item.oldPriceMinor!)}، ${item.unit}` : undefined} style={{ color: out ? '#FF8A8A' : p.muted, fontSize: 11.5, lineHeight: 18, fontWeight: out ? '800' : '400' }}>{out ? 'غير متوفر حالياً' : sale ? <><Text style={{ color: theme === 'dark' ? LIME : p.accent, fontWeight: '900', fontSize: 12.5 }}>{amountLabel(item.fixedPriceMinor!)}</Text>{'  '}<Text style={{ textDecorationLine: 'line-through' }}>{amountLabel(item.oldPriceMinor!)}</Text>{` · ${item.unit}${item.description ? ` · ${item.description}` : ''}`}</> : item.fixedPriceMinor != null ? `${amountLabel(item.fixedPriceMinor)} · ${item.unit}${item.description ? ` · ${item.description}` : ''}` : `بالوزن أو بالمبلغ${item.description ? ` · ${item.description}` : ''}`}</Text></View>
       <Pressable disabled={!can} onPress={() => setPickId(picking ? null : item.id)} android_ripple={{ color: 'rgba(11,20,17,0.35)', radius: 26 }} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityRole="button" accessibilityState={{ expanded: picking }} accessibilityLabel={picking ? `إغلاق خيارات ${item.name}` : `إضافة ${item.name}`} style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center', opacity: can ? 1 : 0.35 }}><Text style={{ color: INK, fontSize: 20, fontWeight: '900', lineHeight: 22, transform: [{ rotate: picking ? '45deg' : '0deg' }] }}>+</Text></Pressable>

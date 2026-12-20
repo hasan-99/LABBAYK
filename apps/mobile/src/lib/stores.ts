@@ -5,7 +5,7 @@ export type StoreKind = 'bazouriya' | 'roastery' | 'restaurant' | 'asroniyeh' | 
 export type StoreTone = 'lime' | 'dark' | 'mint' | 'sun' | 'rose' | 'sky';
 export type StoreIcon = 'storefront' | 'restaurant' | 'bakery_dining' | 'shopping_cart' | 'local_cafe' | 'icecream';
 
-export type StoreItem = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; imageUri?: string | null; sortOrder: number; soldOutUntil: string | null;
+export type StoreItem = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; imageUri?: string | null; imageSource?: number | null; sortOrder: number; soldOutUntil: string | null;
   /** What the customer pays for one unit: the offer price while an offer is on, else the usual price. */
   fixedPriceMinor?: number | null;
   /** The usual price, only while an offer price is on (shown crossed out). */
@@ -271,9 +271,33 @@ export function itemPrices(usual: number | null, offer: number | null): { fixedP
   const on = usual != null && offer != null && offer > 0 && offer < usual;
   return { fixedPriceMinor: on ? offer : usual, oldPriceMinor: on ? usual : null };
 }
+// Small bundled menu thumbnails keep the 21-item Al-Zein menu clear even on a slow connection.
+// A store-uploaded image always takes priority; these are the fallback photos for this menu.
+const LOCAL_ITEM_IMAGES: Record<string, number> = {
+  'وجبة شاورما عربي': require('../../assets/items/zen-shawarma-arabic.webp'),
+  'سندويش شاورما': require('../../assets/items/zen-shawarma-sandwich.webp'),
+  'خرطوش شاورما': require('../../assets/items/zen-shawarma-wrap.webp'),
+  'كيلو شاورما فرط': require('../../assets/items/zen-shawarma-kilo.webp'),
+  'وجبة كريسبي': require('../../assets/items/zen-crispy-meal.webp'),
+  'كيلو الكريسبي': require('../../assets/items/zen-crispy-kilo.webp'),
+  'فروج مشوي': require('../../assets/items/zen-grilled-whole.webp'),
+  'نص مشوي': require('../../assets/items/zen-grilled-half.webp'),
+  'فروج بروستد': require('../../assets/items/zen-broasted-whole.webp'),
+  'نص بروستد': require('../../assets/items/zen-broasted-half.webp'),
+  'سندويش بطاطا': require('../../assets/items/zen-potato-sandwich.webp'),
+  'صحن بطاطا': require('../../assets/items/zen-fries-plate.webp'),
+  'خبز سياحي': require('../../assets/items/zen-tourist-bread.webp'),
+  'كولا ماستر عائلي': require('../../assets/items/zen-master-family.webp'),
+  'كولا ماستر 1 لتر': require('../../assets/items/zen-master-1l.webp'),
+  'كولا ماستر صغير': require('../../assets/items/zen-master-small.webp'),
+  'كيلو المايونيز': require('../../assets/items/zen-mayo.webp'),
+  'كيلو المخلل': require('../../assets/items/zen-pickles.webp'),
+  'كيلو الكاتشب': require('../../assets/items/zen-ketchup.webp'),
+  'كيلو دبس رمان': require('../../assets/items/zen-pomegranate-molasses.webp'),
+};
 export function mapItemRows(rows: ItemRow[], itemImageUrl: (path: string) => string = () => ''): StoreItem[] {
   return [...rows].sort((a, b) => a.sort_order - b.sort_order || (a.created_at ?? '').localeCompare(b.created_at ?? ''))
-    .map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, imageUri: i.image_path ? itemImageUrl(i.image_path) || null : null, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until ?? null, ...itemPrices(i.fixed_price_minor ?? null, i.offer_price_minor ?? null) }));
+    .map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, imageUri: i.image_path ? itemImageUrl(i.image_path) || null : null, imageSource: i.image_path ? null : LOCAL_ITEM_IMAGES[i.name] ?? null, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until ?? null, ...itemPrices(i.fixed_price_minor ?? null, i.offer_price_minor ?? null) }));
 }
 /** Items grouped by category, keeping the order the admin gave them. */
 export function groupItems(items: StoreItem[]): { category: string; items: StoreItem[] }[] {
