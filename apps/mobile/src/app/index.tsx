@@ -3787,11 +3787,9 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const [openDisputes, setOpenDisputes] = useState<Record<string, boolean>>({});
   const [cancelOpen, setCancelOpen] = useState(false);
   const [deliveryConfirmOpen, setDeliveryConfirmOpen] = useState(false);
-  // The administration finishes an order that is still with a driver (after talking to the driver).
+  // The administration does the driver's next step on an order that is stuck with the driver.
   const [completeOpen, setCompleteOpen] = useState(false);
   const [completePurchase, setCompletePurchase] = useState('');
-  const [completeCash, setCompleteCash] = useState('');
-  const [completeCashTyped, setCompleteCashTyped] = useState(false);
   const [completeNote, setCompleteNote] = useState('');
   const [completing, setCompleting] = useState(false);
   const [deliveryCashAmount, setDeliveryCashAmount] = useState('');
@@ -4211,27 +4209,43 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     setSettleOpen(false); setSettleNote(''); setSheet(null); await refreshNow();
     setMessage('تمت التسوية وتسكّر البلاغ. الملاحظة انحفظت بسجل الطلب.');
   };
-  const completeDue = (purchase: string) => { const fee = Math.max(0, (sheet?.delivery_fee_minor ?? 0) - Math.max(0, sheet?.loyalty_discount_minor ?? 0)); return purchase === '' ? '' : String(Number(purchase) + fee); };
-  const openComplete = () => {
-    const purchase = sheet?.purchase_amount_minor != null ? String(sheet.purchase_amount_minor) : '';
-    setCompletePurchase(purchase); setCompleteCash(completeDue(purchase)); setCompleteCashTyped(false); setCompleteNote(''); setCompleteOpen(true);
-  };
-  const completeOrderAsAdmin = async () => {
-    if (!supabase || !sheet) return;
-    const purchase = Number(completePurchase); const cash = Number(completeCash);
-    if (completePurchase === '' || !Number.isSafeInteger(purchase) || purchase < 0 || purchase > 100000000) { setMessage('اكتب ثمن المشتريات.'); return; }
-    if (completeCash === '' || !Number.isSafeInteger(cash) || cash < 0 || cash > 100000000) { setMessage('اكتب المبلغ اللي استلمو السائق من الزبون.'); return; }
-    if (!(await confirmPositive('إكمال الطلب؟', `الطلب بيتسجّل «تم التسليم»: المشتريات ${numberFormatter.format(purchase)} ل.س، والمستلم من الزبون ${numberFormatter.format(cash)} ل.س. ما بينرجع عنها.`, 'أكمل الطلب'))) return;
+  // The driver's next step, done by the administration on the driver's behalf (no internet, stuck app).
+  const stepShop = !!sheetStore && !!sheet && sheetStore.orderId === sheet.id && ['new', 'preparing', 'ready'].includes(sheetStore.status ?? '');
+  const stepKind = !sheet || !sheet.driver_id ? null : sheet.status === 'accepted' || sheet.status === 'assigned' ? (stepShop ? 'collect' : 'shop') : sheet.status === 'shopping' ? 'purchase' : sheet.status === 'purchased' ? 'start' : sheet.status === 'delivering' ? 'deliver' : null;
+  const stepLabel = stepKind === 'collect' ? 'استلم الطلب من المحل' : stepKind === 'shop' ? 'بلّش الشراء' : stepKind === 'purchase' ? 'تم الشراء' : stepKind === 'start' ? 'بلّش التوصيل' : stepKind === 'deliver' ? 'تم التسليم' : '';
+  const stepFee = Math.max(0, (sheet?.delivery_fee_minor ?? 0) - Math.max(0, sheet?.loyalty_discount_minor ?? 0));
+  const runStep = async (amount: number | null) => {
+    if (!supabase || !sheet || !stepKind) return;
+    const orderId = sheet.id; const kind = stepKind;
     setCompleting(true);
-    const { data, error } = await supabase.rpc('admin_complete_order', { p_order_id: sheet.id, p_purchase_amount_minor: purchase, p_cash_collected_minor: cash, p_note: completeNote.trim() || null });
+    const { data, error } = await supabase.rpc('admin_step_order_for_driver', { p_order_id: orderId, p_amount_minor: amount, p_note: kind === 'deliver' ? completeNote.trim() || null : null });
     setCompleting(false);
     if (error) {
       const text = error.message || '';
-      setMessage(isSchemaError(error) ? 'إكمال الطلب بدو تحديث لقاعدة البيانات أول (admin_complete_order).' : text.includes('no driver') ? 'الطلب ما عاد مع سائق. حدّث الطلب.' : text.includes('cannot be completed') ? 'حالة الطلب تغيّرت وما عاد ينكمل من هون. حدّث الطلب.' : 'ما قدرنا نكمل الطلب. تأكد من الاتصال وجرّب مرة تانية.');
+      setMessage(isSchemaError(error) ? 'هالكبسة بدها تحديث لقاعدة البيانات أول (admin_step_order_for_driver).' : text.includes('no driver') ? 'الطلب ما عاد مع سائق. حدّث الطلب.' : text.includes('cannot be continued') ? 'حالة الطلب تغيّرت. حدّث الطلب.' : 'ما مشيت الخطوة. تأكد من الاتصال وجرّب مرة تانية.');
+      if (text.includes('no driver') || text.includes('cannot be continued')) { setCompleteOpen(false); setSheet(null); await refreshNow(); }
       return;
     }
-    setCompleteOpen(false); setSheet(null); await refreshNow();
-    setMessage(data === 'already' ? 'الطلب كان مسلَّم من قبل.' : 'انكمل الطلب وتسجّل تم التسليم.');
+    setCompleteOpen(false);
+    const after = typeof data === 'string' ? data : '';
+    if (after === 'delivered' || after === 'settled') { setSheet(null); setMessage('تسجّل تم التسليم وانسكّر الطلب.'); }
+    else { setSheet((current) => current?.id === orderId && after ? { ...current, status: after as typeof current.status, ...(kind === 'purchase' && amount !== null ? { purchase_amount_minor: amount } : {}) } : current); setMessage(`تمت الخطوة عن السائق: ${stepLabel}.`); }
+    await refreshNow();
+  };
+  const pressStep = async () => {
+    if (!sheet || !stepKind) return;
+    if (stepKind === 'purchase' || stepKind === 'deliver') {
+      const purchase = sheet.purchase_amount_minor != null ? String(sheet.purchase_amount_minor) : '';
+      setCompletePurchase(stepKind === 'purchase' ? purchase : purchase === '' ? '' : String(Number(purchase) + stepFee)); setCompleteNote(''); setCompleteOpen(true); return;
+    }
+    if (!(await confirmPositive(`${stepLabel}؟`, `بتتسجّل هالخطوة عن السائق، والزبون بيوصلو نفس إشعار السائق.`, stepLabel))) return;
+    await runStep(null);
+  };
+  const submitStepAmount = async () => {
+    const amount = Number(completePurchase);
+    if (completePurchase === '' || !Number.isSafeInteger(amount) || amount < 0 || amount > 100000000) { setMessage(stepKind === 'deliver' ? 'اكتب المبلغ اللي استلمو السائق من الزبون.' : 'اكتب ثمن المشتريات.'); return; }
+    if (stepKind === 'deliver' && !(await confirmPositive('تم التسليم؟', `الطلب بينسكّر: المستلم من الزبون ${numberFormatter.format(amount)} ل.س. ما بينرجع عنها.`, 'تم التسليم'))) return;
+    await runStep(amount);
   };
   const confirmDisputedDelivery = async () => {
     if (!supabase || !dispute || !sheet) return;
@@ -4432,7 +4446,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
               {storeStatusText ? subLine(storeStatusText, false, storeInfo?.status === 'rejected' ? alertTone.bad.fg : undefined) : null}
             </> : subLine('طلب عادي، السائق بيختار المحل'), sheetStoreId && storePhone ? callButton('اتصل بالمحل', () => callStore(sheet)) : null)}
             {party({ ios: 'scooter', android: 'two_wheeler', web: 'two_wheeler' }, 'السائق', sheet.driver_id ? nameOf(sheet.driver_id) : 'لسا ما في سائق', sheet.driver_id ? subLine(driverPhone ? ltrPhone(driverPhone) : 'ما في رقم مسجّل', !!driverPhone) : null, driverPhone ? callButton('اتصال بالسائق', () => dial(driverPhone)) : null)}
-            {sheet.driver_id && ['accepted', 'assigned', 'shopping', 'awaiting_approval', 'purchased', 'delivering'].includes(sheet.status) ? <View style={{ paddingHorizontal: 14, paddingBottom: 12 }}><Pressable disabled={!online} onPress={() => { setTransferTo(''); setTransferOpen(true); }} accessibilityRole="button" accessibilityLabel="تحويل الطلب لسائق تاني" style={{ minHeight: 44, borderRadius: 13, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center', opacity: online ? 1 : 0.55 }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>تحويل الطلب لسائق تاني</Text></Pressable>{dispute ? null : <Pressable disabled={!online} onPress={openComplete} accessibilityRole="button" accessibilityLabel="إكمال الطلب من الإدارة" style={{ minHeight: 44, marginTop: 8, borderRadius: 13, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center', opacity: online ? 1 : 0.55 }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>إكمال الطلب من الإدارة</Text></Pressable>}</View> : null}
+            {sheet.driver_id && ['accepted', 'assigned', 'shopping', 'awaiting_approval', 'purchased', 'delivering'].includes(sheet.status) ? <View style={{ paddingHorizontal: 14, paddingBottom: 12 }}><Pressable disabled={!online} onPress={() => { setTransferTo(''); setTransferOpen(true); }} accessibilityRole="button" accessibilityLabel="تحويل الطلب لسائق تاني" style={{ minHeight: 44, borderRadius: 13, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center', opacity: online ? 1 : 0.55 }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>تحويل الطلب لسائق تاني</Text></Pressable>{dispute || !stepKind ? null : <View style={{ marginTop: 10, gap: 6 }}><Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>السائق معلّق أو بلا نت؟ كمّل الخطوة الجاية عنو:</Text><Pressable disabled={!online || completing} onPress={() => void pressStep()} accessibilityRole="button" accessibilityLabel={`كمّل عن السائق: ${stepLabel}`} style={{ minHeight: 46, borderRadius: 13, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: !online || completing ? 0.55 : 1 }}>{completing && !completeOpen ? <ActivityIndicator size="small" color={color.background} /> : null}<Text style={{ color: color.background, fontSize: 14.5, fontWeight: '900' }}>{stepLabel}</Text></Pressable></View>}</View> : null}
           </View>
           {sec('الطلب')}
           <View style={[card, { paddingHorizontal: 14, paddingVertical: 12, gap: 10 }]}>
@@ -4468,15 +4482,12 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
               <View style={{ backgroundColor: color.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderTopWidth: 1, borderColor: color.border, maxHeight: '86%', paddingBottom: 18 + insets.bottom }}>
                 <View style={{ alignSelf: 'center', width: 42, height: 4, borderRadius: 2, backgroundColor: color.border, marginTop: 10 }} />
                 <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 10 }}>
-                  <Text style={{ color: color.text, fontSize: 18, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>إكمال الطلب من الإدارة</Text>
-                  <Text style={{ color: color.muted, fontSize: 13, lineHeight: 21, textAlign: 'right', writingDirection: 'rtl' }}>بعد ما تحكي مع السائق: اكتب قديش اشترى وقديش استلم من الزبون، والطلب بيتسجّل «تم التسليم» وبينحسب للسائق اللي معو.</Text>
-                  <Text style={{ color: color.text, fontSize: 13, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>ثمن المشتريات (ل.س)</Text>
-                  <TextInput value={completePurchase} onChangeText={(value) => { const next = normalizeDigits(value).replace(/[^0-9]/g, '').slice(0, 9); setCompletePurchase(next); if (!completeCashTyped) setCompleteCash(completeDue(next)); }} keyboardType="number-pad" placeholder="قديش دفع السائق عند المحل" placeholderTextColor={color.muted} style={{ minHeight: 50, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, paddingHorizontal: 12, fontSize: 16, textAlign: 'right', writingDirection: 'rtl' }} accessibilityLabel="ثمن المشتريات" />
-                  <Text style={{ color: color.text, fontSize: 13, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>المبلغ اللي استلمو السائق من الزبون (ل.س)</Text>
-                  <TextInput value={completeCash} onChangeText={(value) => { setCompleteCashTyped(true); setCompleteCash(normalizeDigits(value).replace(/[^0-9]/g, '').slice(0, 9)); }} keyboardType="number-pad" placeholder="المشتريات + أجرة التوصيل" placeholderTextColor={color.muted} style={{ minHeight: 50, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, paddingHorizontal: 12, fontSize: 16, textAlign: 'right', writingDirection: 'rtl' }} accessibilityLabel="المبلغ المستلم من الزبون" />
-                  <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>أجرة التوصيل {numberFormatter.format(Math.max(0, (sheet?.delivery_fee_minor ?? 0) - Math.max(0, sheet?.loyalty_discount_minor ?? 0)))} ل.س</Text>
-                  <TextInput value={completeNote} onChangeText={(value) => setCompleteNote(value.slice(0, 300))} placeholder="ملاحظة (اختياري)" placeholderTextColor={color.muted} style={{ minHeight: 50, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, paddingHorizontal: 12, fontSize: 16, textAlign: 'right', writingDirection: 'rtl' }} accessibilityLabel="ملاحظة إكمال الطلب" />
-                  <Pressable disabled={completing || !online || completePurchase === '' || completeCash === ''} onPress={() => void completeOrderAsAdmin()} accessibilityRole="button" style={{ minHeight: 52, borderRadius: 16, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: completing || !online || completePurchase === '' || completeCash === '' ? 0.5 : 1 }}>{completing ? <ActivityIndicator size="small" color={color.background} /> : null}<Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>{completing ? 'لحظة…' : 'أكمل الطلب'}</Text></Pressable>
+                  <Text style={{ color: color.text, fontSize: 18, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{stepKind === 'deliver' ? 'تم التسليم عن السائق' : 'تم الشراء عن السائق'}</Text>
+                  <Text style={{ color: color.text, fontSize: 13, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{stepKind === 'deliver' ? 'المبلغ اللي استلمو السائق من الزبون (ل.س)' : 'ثمن المشتريات اللي دفعو السائق (ل.س)'}</Text>
+                  <TextInput value={completePurchase} onChangeText={(value) => setCompletePurchase(normalizeDigits(value).replace(/[^0-9]/g, '').slice(0, 9))} keyboardType="number-pad" placeholder={stepKind === 'deliver' ? 'المشتريات + أجرة التوصيل' : 'قديش دفع عند المحل'} placeholderTextColor={color.muted} style={{ minHeight: 50, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, paddingHorizontal: 12, fontSize: 16, textAlign: 'right', writingDirection: 'rtl' }} accessibilityLabel={stepKind === 'deliver' ? 'المبلغ المستلم من الزبون' : 'ثمن المشتريات'} />
+                  {stepKind === 'deliver' ? <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>المشتريات {sheet?.purchase_amount_minor != null ? numberFormatter.format(sheet.purchase_amount_minor) : '—'} + أجرة التوصيل {numberFormatter.format(stepFee)} ل.س</Text> : null}
+                  {stepKind === 'deliver' ? <TextInput value={completeNote} onChangeText={(value) => setCompleteNote(value.slice(0, 300))} placeholder="ملاحظة (اختياري)" placeholderTextColor={color.muted} style={{ minHeight: 50, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, paddingHorizontal: 12, fontSize: 16, textAlign: 'right', writingDirection: 'rtl' }} accessibilityLabel="ملاحظة التسليم" /> : null}
+                  <Pressable disabled={completing || !online || completePurchase === ''} onPress={() => void submitStepAmount()} accessibilityRole="button" style={{ minHeight: 52, borderRadius: 16, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: completing || !online || completePurchase === '' ? 0.5 : 1 }}>{completing ? <ActivityIndicator size="small" color={color.background} /> : null}<Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>{completing ? 'لحظة…' : stepKind === 'deliver' ? 'سجّل التسليم' : 'سجّل الشراء'}</Text></Pressable>
                 </ScrollView>
               </View>
             </KeyboardAvoidingView>
