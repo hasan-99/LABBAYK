@@ -1573,6 +1573,7 @@ export type Database = {
       admin_store_managers: { Args: { p_store_id: string }; Returns: Json }
       admin_add_store_manager: { Args: { p_store_id: string; p_phone: string }; Returns: Json }
       admin_add_store_manager_account: { Args: { p_store_id: string; p_user_id: string }; Returns: Json }
+      admin_driver_delivery_fees: { Args: never; Returns: Json }
       admin_find_store_owner_accounts: { Args: { p_store_id: string; p_query: string }; Returns: Json }
       admin_remove_store_manager: { Args: { p_store_id: string; p_user_id: string }; Returns: Json }
       my_store: { Args: never; Returns: Json }

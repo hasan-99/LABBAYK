@@ -208,9 +208,6 @@ function stylesForTheme(definitions: Record<string, Record<string, unknown>>, th
   return StyleSheet.create(mapped as never) as Record<string, any>;
 }
 const numberFormatter = new Intl.NumberFormat('en-US');
-// Match settle_order_cash, including the exact third at the two-thirds company setting.
-const commissionBeforeDiscount = (fee: number, rate: number) =>
-  rate === 6667 ? fee - Math.round(fee / 3) : Math.floor(fee * rate / 10000 + 0.5);
 const normalizeDigits = (value: string) => value.replace(/[٠-٩۰-۹]/g, (digit) => {
   const code = digit.charCodeAt(0);
   return String(code >= 0x06F0 ? code - 0x06F0 : code - 0x0660);
@@ -1070,7 +1067,6 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   const deliveryUploadPromise = useRef<Promise<string | null> | null>(null);
   const [deliveryNote, setDeliveryNote] = useState('');
   const [refreshing, setRefreshing] = useState(false);
-  const [balanceOpen, setBalanceOpen] = useState(false);
   const [refreshToastPending, setRefreshToastPending] = useState(false);
   const [operationsAreStale, setOperationsAreStale] = useState(false);
   const [ordersSyncedAt, setOrdersSyncedAt] = useState('');
@@ -1086,8 +1082,6 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   const rootInsets = useSafeAreaInsets();
   // A window (Modal) on Android may report no bottom inset: the confirm button keeps clear of the device buttons.
   const deliveryFooterRoom = 14 + (Platform.OS === 'android' ? Math.max(rootInsets.bottom, 48) : 0);
-  const [walletBalance, setWalletBalance] = useState<number | null>(null);
-  const [walletUnavailable, setWalletUnavailable] = useState(false);
   const [loadedScreens, setLoadedScreens] = useState<{ home: boolean; orders: boolean }>({ home: false, orders: false });
   // The skeleton only shows the first time a screen loads (or on a manual refresh); switching tabs refreshes quietly.
   // A manual refresh keeps the current cards on screen (only the refresh control spins); the skeleton is for the first load.
@@ -1111,11 +1105,10 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       } else setActiveOrders([]);
       setOperationsAreStale(true); setLoading(false); return;
     }
-    // One wave: profile, wallet, offers and assigned orders, with each order's address embedded in the
+    // One wave: profile, offers and assigned orders, with each order's address embedded in the
     // same request. This used to take four sequential round trips before a new offer could be accepted.
-    const [driver, wallet, offerRows, assigned, shopRows, flowRows] = await Promise.all([
+    const [driver, offerRows, assigned, shopRows, flowRows] = await Promise.all([
       supabase.from('driver_profiles').select('is_online').eq('user_id', userId).single(),
-      supabase.rpc('get_driver_wallet_balances'),
       supabase.from('order_offers').select('id,order_id,expires_at,order:orders(id,is_urgent,status,request_text,delivery_fee_minor,address_id,address:addresses(id,label,street,city,neighborhood,building,landmark))').eq('driver_id', userId).eq('status', 'pending').gt('expires_at', new Date().toISOString()).order('expires_at'),
       supabase.from('orders').select('id,is_urgent,status,accepted_at,request_text,delivery_fee_minor,purchase_amount_minor,purchase_approved_at,created_at,address_id,loyalty_discount_minor,address:addresses(id,label,street,city,neighborhood,contact_phone,building,landmark)').eq('driver_id', userId).neq('status', 'delivered').neq('status', 'settled').neq('status', 'cancelled').order('created_at', { ascending: false }),
       // The shop of every order and waiting offer, in the same wave (it also knows shops hidden meanwhile).
@@ -1125,9 +1118,6 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     ]);
     if (flowRows?.error && isSchemaError(flowRows.error)) driverStoreFlowOff = true;
     else if (flowRows && !flowRows.error) setStoreFlow(Object.fromEntries((flowRows.data ?? []).map((row) => [row.order_id, { status: row.store_status, prep: row.prep_minutes, price: row.price_minor, respondedAt: row.responded_at }])));
-    const { data: walletRows, error: walletError } = wallet;
-    if (!walletError) { setWalletBalance(walletRows?.find((row) => row.driver_id === userId)?.balance_minor ?? 0); setWalletUnavailable(false); }
-    else { setWalletBalance(null); setWalletUnavailable(true); }
     if (driver.data) setProfile(driver.data);
     const shopByOrder = shopRows.error ? null : new Map((shopRows.data ?? []).map((row) => [row.order_id, row]));
     const known = new Set<string>();
@@ -1708,7 +1698,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
         <Text style={{ color: c.primary, fontSize: 34, fontWeight: '900', lineHeight: 48 }}>{numberFormatter.format(purchasePaid + order.delivery_fee_minor - (order.loyalty_discount_minor ?? 0))}<Text style={{ fontSize: 15 }}> ل.س</Text></Text>
         <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 21, textAlign: 'center' }}><Text style={{ color: c.text, fontWeight: '800' }}>{numberFormatter.format(purchasePaid)}</Text> مشتريات{giftDelivery ? ' · التوصيل ببلاش 🎁' : <> + <Text style={{ color: c.text, fontWeight: '800' }}>{numberFormatter.format(order.delivery_fee_minor)}</Text> توصيل{order.loyalty_discount_minor ? <> − <Text style={{ color: c.text, fontWeight: '800' }}>{numberFormatter.format(order.loyalty_discount_minor)}</Text> خصم</> : null}</>}</Text>
       </View> : <View style={{ backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, paddingVertical: 7, paddingHorizontal: 6, alignItems: 'center' }}><Text style={{ color: c.muted, fontSize: 10.5, fontWeight: '700' }}>{giftDelivery ? 'التوصيل' : 'أجرة التوصيل'}</Text><Text style={{ color: c.primary, fontSize: 13.5, fontWeight: '900', marginTop: 1 }}>{giftDelivery ? '🎁 ببلاش للزبون' : numberFormatter.format(order.delivery_fee_minor)}</Text></View>}
-      {order.loyalty_discount_minor ? <Text style={{ color: c.muted, fontSize: 11.5, textAlign: 'right' }}>{giftDelivery ? 'السبب: هدية الترحيب من لَبّيك للزبون. لا تاخد منه أجرة توصيل، بس ثمن المشتريات. ما عليك عمولة عن هالطلب، والإدارة بتتفاهم معك عليه.' : 'الخصم بينخصم من عمولة لَبّيك أول، فربحك من الأجرة ما بيتأثر إلا إذا الخصم أكبر من العمولة.'}</Text> : null}
+      {order.loyalty_discount_minor ? <Text style={{ color: c.muted, fontSize: 11.5, textAlign: 'right' }}>{giftDelivery ? 'السبب: هدية الترحيب من لَبّيك للزبون. لا تاخد منه أجرة توصيل، بس ثمن المشتريات.' : 'خصم من لَبّيك للزبون على أجرة التوصيل.'}</Text> : null}
       <DriverImagesRow orderId={order.id} />
       {shopFlow ? <View style={{ gap: 9 }}>
         <StorePayRow flow={shopFlow} />
@@ -1745,7 +1735,6 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     {screen==='home'&&<View style={s.homePills}>
       <Pressable onPress={()=>{setOrderSection('offers');onOpenOrders()}} accessibilityRole="button" accessibilityLabel={`عروض جديدة، ${offersCount}`} style={[s.homePill,offersCount>0&&s.homePillHot]}><Text style={s.homePillValue}>{offersCount}</Text><Text style={s.homePillLabel}>عروض جديدة</Text></Pressable>
       <Pressable onPress={()=>{setOrderSection('active');onOpenOrders()}} accessibilityRole="button" accessibilityLabel={`طلبات نشطة، ${activeOrdersCount}`} style={s.homePill}><Text style={[s.homePillValue,activeOrdersCount===0&&{color:c.text}]}>{activeOrdersCount}</Text><Text style={s.homePillLabel}>طلبات نشطة</Text></Pressable>
-      <Pressable onPress={()=>setBalanceOpen(true)} accessibilityRole="button" accessibilityLabel="تفاصيل العمولة المستحقة" style={s.homePill}><Text style={[s.homePillValue,(walletBalance===null||walletBalance>=0)&&{color:c.text}]}>{walletBalance===null?'—':numberFormatter.format(Math.abs(walletBalance))}</Text><Text style={s.homePillLabel}>{walletBalance!==null&&walletBalance<0?'عمولة مستحقة':'رصيد ل.س'}</Text></Pressable>
     </View>}
     {screen==='home'&&offers[0]&&profile.is_online&&<Pressable onPress={()=>{setOrderSection('offers');onOpenOrders()}} accessibilityRole="button" style={s.homeLive}>
       <View style={s.homeLiveHead}><Text style={s.homeLiveKicker}>⚡ عرض بانتظارك</Text></View>
@@ -1758,7 +1747,6 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       <View style={{flex:1}}><Text style={s.homeActiveTitle}>طلب قيد التنفيذ</Text><Text numberOfLines={1} style={s.homeActiveSub}>{orderStatus[activeOrders[0].status] ?? activeOrders[0].status}</Text></View>
       <SymbolView name={{ios:'chevron.left',android:'chevron_left',web:'chevron_left'}} tintColor={c.muted} size={16}/>
     </Pressable>}
-    {screen === 'home' && <View style={s.driverCommissionSummary}><View style={{position:'absolute',left:64,right:13,top:0,bottom:0,justifyContent:'center',alignItems:'stretch'}}><Text style={s.driverCommissionTitle}>العمولة المستحقة</Text><Text style={s.driverCommissionCopy}>{walletUnavailable?'تعذر تحميل رصيد العمولة. أعد المحاولة.':walletBalance === null ? online ? 'عم نتحقق من رصيدك.' : 'الرصيد يظهر عند الاتصال.' : walletBalance < 0 ? `عليك ${numberFormatter.format(Math.abs(walletBalance))} ل.س بعد تسوية الطلبات.` : walletBalance > 0 ? `إلك رصيد ${numberFormatter.format(walletBalance)} ل.س.` : 'ما عليك عمولات مستحقة حالياً.'}</Text></View><View style={s.driverCommissionBadge}><SymbolView name={{ios:'banknote.fill',android:'payments',web:'payments'}} tintColor={c.primary} size={18}/></View></View>}
     {screen === 'orders' && <>
       <View style={s.driverOrderTabs}>
         {([{ key: 'offers', label: 'عروض', count: offersCount }, { key: 'active', label: 'نشطة', count: activeOrdersCount }, { key: 'history', label: 'السجل', count: historySummary?.all.count ?? history?.length ?? 0 }] as const).map((item) => { const on = orderSection === item.key; return <Pressable key={item.key} onPress={() => setOrderSection(item.key)} accessibilityRole="button" accessibilityLabel={`${item.label}، ${item.count}`} accessibilityState={{ selected: on }} style={[s.oTab, on && s.oTabOn]}><Text style={[s.oTabText, on && s.oTabTextOn]}>{item.label}</Text><View style={[s.oTabCount, on && s.oTabCountOn, !on && item.key !== 'history' && item.count > 0 && s.oTabCountHot]}><Text style={[s.oTabCountText, on && s.oTabCountTextOn, !on && item.key !== 'history' && item.count > 0 && s.oTabCountTextHot]}>{item.count}</Text></View></Pressable>; })}
@@ -1800,21 +1788,6 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
           <Pressable disabled={busy||!online||operationsAreStale} onPress={()=>void decline(live.id)} style={[s.liveClose,(busy||!online||operationsAreStale)&&s.disabled]} accessibilityRole="button"><Text style={s.liveCloseText}>رفض</Text></Pressable>
         </View>
         </>}
-      </Pressable></Pressable>
-    </Modal>}
-    {screen==='home'&&<Modal visible={balanceOpen&&isActive} transparent animationType="slide" onRequestClose={()=>setBalanceOpen(false)}>
-      <Pressable style={s.sheetBackdrop} onPress={()=>setBalanceOpen(false)} accessibilityLabel="إغلاق"><Pressable style={s.sheet} onPress={()=>{}}>
-        <View style={s.sheetHandle}/>
-        <View style={s.sheetHead}>
-          <View style={{flex:1,minWidth:0}}><Text style={s.sheetTitle}>تفاصيل العمولة المستحقة</Text></View>
-          <Pressable onPress={()=>setBalanceOpen(false)} style={s.sheetClose} accessibilityRole="button" accessibilityLabel="إغلاق"><SymbolView name={{ios:'xmark',android:'close',web:'close'}} tintColor={c.muted} size={16}/></Pressable>
-        </View>
-        <View style={[s.sheetBox,{alignItems:'center',paddingVertical:22}]}>
-          <Text style={s.balanceLabel}>{walletBalance!==null&&walletBalance>0?'رصيدك لدى لَبّيك':'الرصيد المستحق للدفع'}</Text>
-          <Text style={s.balanceValue}>{walletUnavailable?'—':walletBalance===null?'…':numberFormatter.format(Math.abs(walletBalance))} <Text style={s.balanceUnit}>ل.س</Text></Text>
-          <View style={[s.balanceBadge,walletBalance!==null&&walletBalance<0&&s.balanceBadgeDue]}><Text style={[s.balanceBadgeText,walletBalance!==null&&walletBalance<0&&s.balanceBadgeTextDue]}>{walletUnavailable?'تعذر تحميل الرصيد. أعد المحاولة.':walletBalance===null?(online?'عم نتحقق من رصيدك…':'الرصيد يظهر عند الاتصال.'):walletBalance<0?'عليك دفعها بعد تسوية الطلبات':walletBalance>0?'إلك رصيد بالمحفظة':'✓ حسابك مسوّى بالكامل'}</Text></View>
-        </View>
-        <Pressable onPress={()=>setBalanceOpen(false)} style={s.sheetCta} accessibilityRole="button"><Text style={s.sheetCtaText}>حسناً</Text></Pressable>
       </Pressable></Pressable>
     </Modal>}
     {isActive&&<Modal visible={!!deliveredReceipt} animationType="slide" onRequestClose={()=>setDeliveredReceipt(null)}>
@@ -2342,19 +2315,6 @@ function CancelReasonSheet({ target, busy, warning, quickReasons, onClose, onCon
 }
 
 function OrderReceipt({ data, admin = false, customer = false }: { data: ReceiptData; admin?: boolean; customer?: boolean }) {
-  const [commission, setCommission] = useState<number | null>(null);
-  // Older welcome orders (settled before the discount came off the company's commission) also carry a credit for the driver.
-  const [welcomeCredit, setWelcomeCredit] = useState(0);
-  useEffect(() => {
-    if (!supabase || customer) return;
-    let alive = true;
-    void supabase.from('driver_wallet_ledger').select('amount_minor').eq('order_id', data.id).eq('entry_type', 'welcome_delivery_credit').then(({ data: rows }) => { if (alive) setWelcomeCredit((rows ?? []).reduce((sum, row) => sum + row.amount_minor, 0)); });
-    const load = admin
-      ? supabase.from('cash_settlements').select('commission_amount_minor').eq('order_id', data.id).order('created_at', { ascending: false }).limit(1).then(({ data: rows }) => rows?.[0]?.commission_amount_minor ?? null)
-      : supabase.from('driver_wallet_ledger').select('amount_minor').eq('order_id', data.id).eq('entry_type', 'delivery_commission').then(({ data: rows }) => rows?.length ? rows.reduce((sum, row) => sum + -row.amount_minor, 0) : null);
-    void load.then((value) => { if (alive) setCommission(value); });
-    return () => { alive = false; };
-  }, [admin, customer, data.id]);
   const ink = '#1B241E'; const muted = '#6B756D'; const line = '#DAD8CC'; const good = '#0F7A52'; const bad = '#B3341F';
   const rowDirection = 'row' as const;
   const textSide = 'right' as const;
@@ -2366,8 +2326,6 @@ function OrderReceipt({ data, admin = false, customer = false }: { data: Receipt
   const row = (label: string, value: string, opts: { big?: boolean; tint?: string } = {}) => <View key={label} style={{ ...(admin ? { direction: 'rtl' as const } : {}), flexDirection: rowDirection, justifyContent: 'space-between', gap: 10, paddingVertical: opts.big ? 4 : 2 }}><Text style={{ color: opts.big ? ink : muted, fontSize: opts.big ? 15.5 : 13.5, fontWeight: opts.big ? '900' : '500', textAlign: textSide, writingDirection: 'rtl' }}>{label}</Text><Text style={{ color: opts.tint ?? ink, fontSize: opts.big ? 15.5 : 13.5, fontWeight: '800', ...(admin ? { textAlign: 'left' as const, writingDirection: 'ltr' as const } : {}) }}>{value}</Text></View>;
   const money = (value: number) => numberFormatter.format(value) + ' ل.س';
   const section = { borderTopWidth: 1, borderTopColor: line, paddingTop: 10, marginTop: 10, gap: 2 } as const;
-  // What the driver keeps of the fee: the fee the customer paid, minus the company's commission (the discount already came off it first).
-  const net = commission === null ? null : data.fee - feeDiscount - commission + welcomeCredit;
   const recipientLabel = data.address?.label.trim();
   const recipientPhone = data.address?.contact_phone.trim();
   return <View accessibilityLabel={`إيصال الطلب ${data.id.slice(0, 6)}`} style={{ backgroundColor: '#F6F4EC', borderRadius: 18, padding: 16 }}>
@@ -2401,14 +2359,6 @@ function OrderReceipt({ data, admin = false, customer = false }: { data: Receipt
       {!customer && data.collected !== null && diff > 0 ? row('إكرامية', '+ ' + money(diff), { tint: good }) : null}
       {!customer && data.collected !== null && diff < 0 ? row('نقص عن المطلوب', '− ' + money(-diff), { tint: bad }) : null}
     </View>
-    {commission !== null && net !== null ? <View style={section}>
-      {row('عمولة الشركة', '− ' + numberFormatter.format(commission))}
-      {welcomeCredit > 0 ? row('أجرة الترحيب من لَبّيك', '+ ' + numberFormatter.format(welcomeCredit)) : null}
-      {row(admin ? 'صافي السائق من الأجرة' : 'صافي ربحي من الأجرة', numberFormatter.format(net))}
-      {data.collected !== null && diff > 0 ? row('إكرامية', '+ ' + numberFormatter.format(diff)) : null}
-      {data.collected !== null && diff < 0 ? row('نقص تحمّله السائق', '− ' + numberFormatter.format(-diff), { tint: bad }) : null}
-      {row(admin ? 'إجمالي ربح السائق' : 'إجمالي ربحي من الطلب', money(net + (data.collected === null ? 0 : diff)), { big: true, tint: good })}
-    </View> : null}
     {data.deliveryProofPath === null && !data.note ? null : <View style={section}>
       {data.deliveryProofPath === null ? null : <AdminImageStrip orderId={data.id} bucket="delivery-proofs" proofPath={data.deliveryProofPath} size={84} emptyText="ما في صورة تسليم لهذا الطلب." />}
       {data.note ? <Text style={{ color: muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>ملاحظة: {data.note}</Text> : null}
@@ -3240,290 +3190,146 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
   </AdminTabShell>;
 }
 
-type AdminMoneyData = { balances: Record<string, number>; drivers: string[]; names: Record<string, string> };
-const LEDGER_PAGE = 50;
-type AdminLedgerRow = Pick<Database['public']['Tables']['driver_wallet_ledger']['Row'], 'id' | 'amount_minor' | 'entry_type' | 'order_id' | 'reason' | 'created_at'>;
-type AdminLedgerDetail = { purchase: number | null; fee: number | null; feeDiscount: number | null; rate: number | null; commission: number | null; collected: number | null };
+// Money page: the delivery fees each driver's delivered orders brought in, in full (a gift delivery counts as 0).
+// No commission and no split are shown; the administration settles that with drivers outside the app.
+type FeePeriod = 'today' | 'week' | 'all';
+type DriverFees = { id: string; name: string; orders: Record<FeePeriod, number>; gifts: Record<FeePeriod, number>; fee: Record<FeePeriod, number> };
+type AdminFeesData = { todayStart: string; weekStart: string; drivers: DriverFees[] };
+type DriverFeeOrder = { id: string; delivered_at: string | null; delivery_fee_minor: number | null; loyalty_discount_minor: number | null };
+const FEE_ORDERS_PAGE = 30;
+const FEE_PERIODS: { key: FeePeriod; label: string }[] = [{ key: 'today', label: 'اليوم' }, { key: 'week', label: '7 أيام' }, { key: 'all', label: 'الكل' }];
+const readAdminFees = (value: unknown): AdminFeesData | null => {
+  const raw = value as { today_start?: unknown; week_start?: unknown; drivers?: unknown } | null;
+  if (!raw || typeof raw.today_start !== 'string' || typeof raw.week_start !== 'string' || !Array.isArray(raw.drivers)) return null;
+  const n = (item: Record<string, unknown>, key: string) => Number(item[key]) || 0;
+  return { todayStart: raw.today_start, weekStart: raw.week_start, drivers: (raw.drivers as Record<string, unknown>[]).filter((item) => item && typeof item.driver_id === 'string').map((item) => ({
+    id: item.driver_id as string, name: typeof item.name === 'string' && item.name.trim() ? item.name : 'سائق',
+    orders: { today: n(item, 'today_orders'), week: n(item, 'week_orders'), all: n(item, 'all_orders') },
+    gifts: { today: n(item, 'today_gifts'), week: n(item, 'week_gifts'), all: n(item, 'all_gifts') },
+    fee: { today: n(item, 'today_fee'), week: n(item, 'week_fee'), all: n(item, 'all_fee') },
+  })) };
+};
+const ordersCountLabel = (count: number) => count === 1 ? 'طلب واحد' : count === 2 ? 'طلبين' : count <= 10 ? `${numberFormatter.format(count)} طلبات` : `${numberFormatter.format(count)} طلب`;
 function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: string; active: boolean; onBadge?: AdminBadgeSetter; onOpenOrder: (orderId: string) => void; onDetail?: (open: boolean, close?: () => void) => void }) {
-  const insets = useSafeAreaInsets();
   const { colors: color } = useMobileTheme();
   const adminTone = useAdminTone();
-  const [moneySeg, setMoneySeg] = useState<'due' | 'ok'>('due');
   const online = useInternetAvailable();
   const [, setMessage] = useToastMessage();
-  const memoryKey = cacheKey(userId, 'admin-money');
-  const [cached] = useState(() => readMemory<AdminMoneyData>(memoryKey)?.value ?? null);
-  const [balances, setBalances] = useState<Record<string, number>>(cached?.balances ?? {});
-  const [drivers, setDrivers] = useState<string[]>(cached?.drivers ?? []);
-  const [names, setNames] = useState<Record<string, string>>(cached?.names ?? {});
+  const memoryKey = cacheKey(userId, 'admin-delivery-fees');
+  const [cached] = useState(() => readMemory<AdminFeesData>(memoryKey)?.value ?? null);
+  const [fees, setFees] = useState<AdminFeesData | null>(cached);
   const [loading, setLoading] = useState(!cached);
+  const [setupNeeded, setSetupNeeded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [working, setWorking] = useState('');
-  const [topUp, setTopUp] = useState<{ id: string } | null>(null);
-  const [amount, setAmount] = useState('');
-  const [reason, setReason] = useState('');
-  const keys = useRef<Record<string, string>>({});
+  const [period, setPeriod] = useState<FeePeriod>('today');
   const channelKey = useRef(newRequestKey());
   const refresh = useCallback(async () => {
     if (!supabase) return;
     const client = supabase;
-    const load = () => Promise.all([
-      client.rpc('get_driver_wallet_balances'),
-      client.from('driver_profiles').select('user_id').eq('review_status', 'approved').order('created_at'),
-    ]);
-    let [balanceResult, driverResult] = await load();
+    let result = await client.rpc('admin_driver_delivery_fees');
     // One quiet retry: a weak connection often fails once and then answers.
-    if (balanceResult.error || driverResult.error) {
-      await new Promise((resolve) => setTimeout(resolve, 1200));
-      [balanceResult, driverResult] = await load();
+    if (result.error && !isSchemaError(result.error)) { await new Promise((resolve) => setTimeout(resolve, 1200)); result = await client.rpc('admin_driver_delivery_fees'); }
+    if (result.error) {
+      // The database part of this page is not applied yet: say so instead of showing an empty list.
+      if (isSchemaError(result.error)) setSetupNeeded(true);
+      else { console.warn('admin money: load failed', result.error); setMessage(isNetworkError(result.error) ? 'الاتصال ضعيف، ما قدرنا نحدّث أجور التوصيل. جرّب التحديث.' : `ما قدرنا نحمّل أجور التوصيل. جرّب التحديث. (${(result.error as { code?: string }).code || 'net'})`); }
+      setLoading(false); return;
     }
-    // Balances that answered are shown even if the driver list failed (drivers with a balance still appear).
-    const previous = readMemory<AdminMoneyData>(memoryKey)?.value;
-    const next: AdminMoneyData = {
-      balances: balanceResult.error ? previous?.balances ?? {} : Object.fromEntries((balanceResult.data ?? []).map((row) => [row.driver_id, row.balance_minor])),
-      drivers: driverResult.error ? previous?.drivers ?? [] : (driverResult.data ?? []).map((row) => row.user_id),
-      names: previous?.names ?? knownAdminNames(),
-    };
-    if (!balanceResult.error || !driverResult.error) next.names = await loadAdminNames([...next.drivers, ...Object.keys(next.balances)]);
-    const failed = balanceResult.error ?? driverResult.error;
-    if (failed) {
-      console.warn('admin money: load failed', balanceResult.error ? 'balances' : 'drivers', failed);
-      // The short code tells what went wrong (missing function, permission, timeout) without guessing.
-      const code = (failed as { code?: string }).code || 'net';
-      setMessage(isNetworkError(failed) ? 'الاتصال ضعيف، ما قدرنا نحدّث بيانات المال. جرّب التحديث.' : `ما قدرنا نحمّل ${balanceResult.error ? 'أرصدة السائقين' : 'قائمة السائقين'}. جرّب التحديث. (${code})`);
-    }
-    // Without balances every driver would look settled, so the driver list alone is not shown.
-    if (!balanceResult.error) { setBalances(next.balances); if (!driverResult.error) setDrivers(next.drivers); }
-    if (!failed) writeMemory(memoryKey, next);
-    setNames(next.names); setLoading(false);
+    const next = readAdminFees(result.data);
+    if (next) { setFees(next); writeMemory(memoryKey, next); setSetupNeeded(false); }
+    setLoading(false);
   }, [setMessage, memoryKey]);
   const { onRealtime, refreshNow } = useAdminTabRefresh(active, refresh, memoryKey);
   useEffect(() => {
     if (!supabase || !online) return;
-    const channel = supabase.channel(`admin-mobile-money-${channelKey.current}`).on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, onRealtime).on('postgres_changes', { event: '*', schema: 'public', table: 'driver_wallet_ledger' }, onRealtime)
-      // Neither table above is broadcast; a delivery and its settlement each write to order_events, which is.
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'order_events' }, onRealtime).subscribe();
+    // The orders table is not broadcast; a delivery writes to order_events, which is.
+    const channel = supabase.channel(`admin-mobile-money-${channelKey.current}`).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'order_events' }, onRealtime).subscribe();
     return () => { void supabase?.removeChannel(channel); };
   }, [online, onRealtime]);
-  const nameOf = (id: string | null) => id ? (names[id] ?? '#' + id.slice(0, 6)) : '—';
-  const walletIds = useMemo(() => [...new Set([...drivers, ...Object.keys(balances)])], [drivers, balances]);
-  const driversWithDue = walletIds.filter((id) => (balances[id] ?? 0) < 0);
-  const dueTotal = driversWithDue.reduce((sum, id) => sum - (balances[id] ?? 0), 0);
-  const driversSettled = walletIds.filter((id) => (balances[id] ?? 0) >= 0);
-  const manualRefresh = async () => { if (!online && !(await recheckBackend())) { setMessage('التحديث يحتاج اتصالاً بالإنترنت.'); return; } setRefreshing(true); invalidateAdminNames(); await refreshNow(); setRefreshing(false); };
-  const submitTopUp = async () => {
-    if (!supabase || !topUp) return;
-    const value = Number(amount);
-    if (!Number.isSafeInteger(value) || value < 1 || reason.trim().length < 5) { setMessage('أدخل مبلغاً صحيحاً وسبباً من 5 أحرف على الأقل.'); return; }
-    if (!(await confirmPositive('تأكيد الدفعة؟', 'أكدت استلام دفعة العمولة نقداً من السائق؟ رح تتسجل لتخفيض المبلغ المستحق عليه.', 'تأكيد'))) return;
-    const fingerprint = `${topUp.id}|${value}|${reason.trim()}`;
-    if (keys.current['topup-fp'] !== fingerprint) { keys.current['topup-fp'] = fingerprint; keys.current['topup'] = newRequestKey(); }
-    setWorking('topup');
-    const { error } = await supabase.rpc('top_up_driver_wallet', { p_driver_id: topUp.id, p_amount_minor: value, p_reason: reason.trim(), p_idempotency_key: keys.current['topup'] });
-    setWorking('');
-    if (error) { setMessage('ما انضاف المبلغ. أعد المحاولة بنفس البيانات حتى ما تتكرر الدفعة.'); return; }
-    delete keys.current['topup-fp']; delete keys.current['topup'];
-    setTopUp(null); setAmount(''); setReason(''); setMessage('تم تسجيل دفعة العمولة وتحديث المستحقات.'); await refreshNow();
-  };
-  // ----- Driver account history (opens from a driver's name in the wallets list) -----
-  const [historyFor, setHistoryFor] = useState<string | null>(null);
-  useEffect(() => { onDetail?.(!!historyFor, () => setHistoryFor(null)); }, [historyFor, onDetail]);
-  const [ledger, setLedger] = useState<AdminLedgerRow[] | null>(null);
-  const [ledgerDetails, setLedgerDetails] = useState<Record<string, AdminLedgerDetail>>({});
-  const [entryFilter, setEntryFilter] = useState<'all' | 'commission' | 'payment'>('all');
-  const [openEntry, setOpenEntry] = useState<number | null>(null);
-  const [entriesShown, setEntriesShown] = useState(30);
-  const historyBalance = historyFor ? (balances[historyFor] ?? 0) : 0;
-  // Orders where the discount was bigger than the company's commission: no commission entry exists for them,
-  // and the driver kept less than the usual share. The admin settles those with the driver by hand.
-  const [shortOrdersOf, setShortOrdersOf] = useState<{ driverId: string; list: { orderId: string; fee: number; short: number; at: string }[] } | null>(null);
-  const shortOrders = shortOrdersOf && shortOrdersOf.driverId === historyFor ? shortOrdersOf.list : [];
-  useEffect(() => {
-    if (!historyFor || !supabase) return;
-    const driverId = historyFor;
-    let alive = true;
-    void (async () => {
-      const { data, error } = await supabase!.from('cash_settlements').select('id,order_id,delivery_fee_minor,loyalty_discount_minor,commission_rate_basis_points,created_at').eq('driver_id', historyFor).eq('commission_amount_minor', 0).gt('loyalty_discount_minor', 0).order('created_at', { ascending: false }).limit(60);
-      if (error) return;
-      if (!data?.length) { if (alive) setShortOrdersOf({ driverId, list: [] }); return; }
-      const reversed = await supabase!.from('cash_settlement_reversals').select('settlement_id').in('settlement_id', data.map((row) => row.id));
-      const gone = new Set((reversed.data ?? []).map((row) => row.settlement_id));
-      const list = data.filter((row) => !gone.has(row.id)).map((row) => {
-        const fee = row.delivery_fee_minor; const discount = Math.min(fee, row.loyalty_discount_minor);
-        const full = commissionBeforeDiscount(fee, row.commission_rate_basis_points);
-        return { orderId: row.order_id, fee, short: discount - full, at: row.created_at };
-      }).filter((row) => row.short > 0);
-      if (alive) setShortOrdersOf({ driverId, list });
-    })();
-    return () => { alive = false; };
-  }, [historyFor, historyBalance]);
-  // The ledger comes LEDGER_PAGE entries at a time (it used to be the last 300 at once, with the
-  // settlement of every one of them); scrolling down loads the next page and its settlements.
-  const [ledgerMore, setLedgerMore] = useState(false);
-  const [ledgerLoadingMore, setLedgerLoadingMore] = useState(false);
-  const ledgerRequest = useRef(0);
-  const fetchLedgerPage = useCallback(async (driverId: string, after: AdminLedgerRow | null) => {
-    let query = supabase!.from('driver_wallet_ledger').select('id,amount_minor,entry_type,order_id,reason,created_at').eq('driver_id', driverId);
-    if (after) query = query.or(`created_at.lt."${after.created_at}",and(created_at.eq."${after.created_at}",id.lt.${after.id})`);
-    const { data, error } = await query.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(LEDGER_PAGE + 1);
+  // ----- One driver's delivered orders -----
+  const [driverId, setDriverId] = useState<string | null>(null);
+  useEffect(() => { onDetail?.(!!driverId, () => setDriverId(null)); }, [driverId, onDetail]);
+  // The loaded list remembers which driver and period it belongs to, so a stale answer is never shown for another one.
+  const [loaded, setLoaded] = useState<{ key: string; rows: DriverFeeOrder[]; more: boolean; failed: boolean } | null>(null);
+  const [ordersBusy, setOrdersBusy] = useState(false);
+  const since = period === 'today' ? fees?.todayStart ?? null : period === 'week' ? fees?.weekStart ?? null : null;
+  const fetchOrders = useCallback(async (id: string, from: string | null, before: DriverFeeOrder | null) => {
+    let query = supabase!.from('orders').select('id,delivered_at,delivery_fee_minor,loyalty_discount_minor').eq('driver_id', id).in('status', ['delivered', 'settled']).not('delivered_at', 'is', null);
+    if (from) query = query.gte('delivered_at', from);
+    if (before?.delivered_at) query = query.lt('delivered_at', before.delivered_at);
+    const { data, error } = await query.order('delivered_at', { ascending: false }).limit(FEE_ORDERS_PAGE + 1);
     if (error) return null;
-    const rows = (data ?? []).slice(0, LEDGER_PAGE);
-    const orderIds = [...new Set(rows.flatMap((row) => row.order_id ? [row.order_id] : []))];
-    const details: Record<string, AdminLedgerDetail> = {};
-    if (orderIds.length) {
-      const settlementResult = await supabase!.from('cash_settlements').select('order_id,purchase_amount_minor,delivery_fee_minor,loyalty_discount_minor,commission_rate_basis_points,commission_amount_minor,cash_collected_minor,created_at').in('order_id', orderIds).order('created_at', { ascending: false });
-      for (const id of orderIds) details[id] = { purchase: null, fee: null, feeDiscount: null, rate: null, commission: null, collected: null };
-      // The newest settlement of an order is the one in force (older ones were reversed).
-      const seen = new Set<string>();
-      for (const row of settlementResult.data ?? []) {
-        if (seen.has(row.order_id)) continue;
-        seen.add(row.order_id);
-        Object.assign(details[row.order_id], { purchase: row.purchase_amount_minor, fee: row.delivery_fee_minor, feeDiscount: row.loyalty_discount_minor, rate: row.commission_rate_basis_points, commission: row.commission_amount_minor, collected: row.cash_collected_minor });
-      }
-    }
-    return { rows, details, more: (data ?? []).length > LEDGER_PAGE };
+    return { rows: (data ?? []).slice(0, FEE_ORDERS_PAGE) as DriverFeeOrder[], more: (data ?? []).length > FEE_ORDERS_PAGE };
   }, []);
+  const ordersKey = driverId ? `${driverId}|${period}|${since ?? ''}` : '';
+  const current = loaded && loaded.key === ordersKey ? loaded : null;
+  const orders = current?.rows ?? null;
+  const ordersMore = current?.more ?? false;
+  const ordersFailed = current?.failed ?? false;
   useEffect(() => {
-    if (!historyFor || !supabase) return;
+    if (!driverId || !supabase) return;
     let alive = true;
-    const request = ++ledgerRequest.current;
-    void fetchLedgerPage(historyFor, null).then((page) => {
-      if (!alive || request !== ledgerRequest.current) return;
-      if (!page) { setMessage('ما قدرنا نحمّل سجل الحساب. جرّب مرة ثانية.'); setLedger((current) => current ?? []); return; }
-      setLedger(page.rows); setLedgerDetails(page.details); setLedgerMore(page.more);
-    });
+    void fetchOrders(driverId, since, null).then((page) => { if (alive) setLoaded({ key: ordersKey, rows: page?.rows ?? [], more: page?.more ?? false, failed: !page }); });
     return () => { alive = false; };
-  }, [historyFor, historyBalance, setMessage, fetchLedgerPage]);
-  const loadMoreLedger = useCallback(async () => {
-    const last = ledger?.[ledger.length - 1];
-    if (!historyFor || !last || !ledgerMore || ledgerLoadingMore) return;
-    const request = ledgerRequest.current;
-    setLedgerLoadingMore(true);
-    const page = await fetchLedgerPage(historyFor, last);
-    setLedgerLoadingMore(false);
-    if (request !== ledgerRequest.current) return;
-    if (!page) { setMessage('ما قدرنا نحمّل القيود الأقدم. جرّب مرة ثانية.'); return; }
-    setLedger((current) => { const seen = new Set((current ?? []).map((row) => row.id)); return [...(current ?? []), ...page.rows.filter((row) => !seen.has(row.id))]; });
-    setLedgerDetails((current) => ({ ...current, ...page.details }));
-    setLedgerMore(page.more);
-  }, [historyFor, ledger, ledgerMore, ledgerLoadingMore, fetchLedgerPage, setMessage]);
-  const showMoreLedger = useCallback(() => {
-    setEntriesShown((count) => count + 30);
-    if (ledgerMore && (ledger?.length ?? 0) < entriesShown + 60) void loadMoreLedger();
-  }, [ledgerMore, ledger, entriesShown, loadMoreLedger]);
-  const ledgerScrollMore = active && !!historyFor && ledger !== null && !ledgerLoadingMore && ((ledger?.length ?? 0) > entriesShown || ledgerMore);
-  const openHistory = (id: string) => { setHistoryFor(id); setLedger(null); setLedgerMore(false); setEntryFilter('all'); setOpenEntry(null); setEntriesShown(30); };
-  const entryLabel = (row: AdminLedgerRow) => row.entry_type === 'delivery_commission' ? `عمولة طلب #${(row.order_id ?? '').slice(0, 4)}` : row.entry_type === 'cash_top_up' ? 'دفعة مسجّلة' : row.entry_type === 'wallet_reversal' ? 'عكس قيد' : row.entry_type === 'welcome_delivery_credit' ? `أجرة توصيل ببلاش #${(row.order_id ?? '').slice(0, 4)}` : 'تعديل يدوي';
-  const renderHistory = () => {
-    if (!historyFor) return null;
-    const rows = ledger ?? [];
-    let running = historyBalance;
-    const withBalance = rows.map((row) => { const after = running; running -= row.amount_minor; return { row, after }; });
-    const commissions = rows.filter((row) => row.entry_type === 'delivery_commission').reduce((sum, row) => sum - row.amount_minor, 0);
-    const payments = rows.filter((row) => row.entry_type === 'cash_top_up').reduce((sum, row) => sum + row.amount_minor, 0);
-    const welcomeCredits = rows.filter((row) => row.entry_type === 'welcome_delivery_credit').reduce((sum, row) => sum + row.amount_minor, 0);
-    const others = rows.filter((row) => row.entry_type !== 'delivery_commission' && row.entry_type !== 'cash_top_up' && row.entry_type !== 'welcome_delivery_credit').reduce((sum, row) => sum + row.amount_minor, 0);
-    const commissionCount = rows.filter((row) => row.entry_type === 'delivery_commission').length;
-    const visible = withBalance.filter(({ row }) => entryFilter === 'all' || (entryFilter === 'commission' ? row.entry_type === 'delivery_commission' : row.entry_type === 'cash_top_up'));
-    const page = visible.slice(0, entriesShown);
-    const days = [...new Set(page.map(({ row }) => dayLabel(row.created_at)))];
-    const sign = (n: number) => n < 0 ? '\u200E−\u200E' : '';
-    return <>
-      <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 22, padding: 16, gap: 4 }}>
-        <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>{historyBalance < 0 ? 'عليه للشركة' : historyBalance > 0 ? (welcomeCredits > 0 ? 'إله عند الشركة' : 'رصيد عمولة') : 'الحساب مسدّد'}</Text>
-        <Text style={{ color: historyBalance < 0 ? adminTone.bad.fg : historyBalance > 0 ? adminTone.ok.fg : color.text, fontSize: 36, fontWeight: '900', textAlign: 'right', writingDirection: 'ltr' }}>{numberFormatter.format(Math.abs(historyBalance))} <Text style={{ fontSize: 14, color: color.muted }}>ل.س</Text></Text>
-        <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right', writingDirection: 'rtl' }}>دفعات مسجّلة {numberFormatter.format(payments)} · عمولات {numberFormatter.format(commissions)} على {numberFormatter.format(commissionCount)} طلب</Text>
-        {ledgerMore ? <Text style={{ color: color.muted, fontSize: 12, lineHeight: 18, textAlign: 'right', writingDirection: 'rtl' }}>محسوبة من القيود المحمّلة ({rows.length} قيد)؛ الأقدم بتتحمّل لما تنزل.</Text> : null}
-        {welcomeCredits !== 0 ? <Text style={{ color: color.muted, fontSize: 12, lineHeight: 18, textAlign: 'right', writingDirection: 'rtl' }}>أجور توصيل ببلاش على حساب لَبّيك (هدية الترحيب): {numberFormatter.format(welcomeCredits)} ل.س (داخلة بالرصيد).</Text> : null}
-        {others !== 0 ? <Text style={{ color: color.muted, fontSize: 12, lineHeight: 18, textAlign: 'right', writingDirection: 'rtl' }}>عكس القيود والتعديلات اليدوية: {sign(others)}{numberFormatter.format(Math.abs(others))} ل.س (داخلة بالرصيد).</Text> : null}
-      </View>
-      {shortOrders.length ? <View style={{ backgroundColor: color.surface, borderColor: adminTone.warn.fg, borderWidth: 1, borderRadius: 18, padding: 14, gap: 8 }}>
-        <Text style={{ color: color.text, fontSize: 15, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>طلبات بلا عمولة ({numberFormatter.format(shortOrders.length)})</Text>
-        <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right', writingDirection: 'rtl' }}>الخصم كان أكبر من عمولة لَبّيك، فالسائق أخد أقل من حصته. مجموع الناقص {numberFormatter.format(shortOrders.reduce((sum, row) => sum + row.short, 0))} ل.س. تفاهم معو يدوياً.</Text>
-        {shortOrders.map((row) => <Pressable key={row.orderId} onPress={() => onOpenOrder(row.orderId)} accessibilityRole="button" accessibilityHint="يفتح تفاصيل الطلب" style={({ pressed }) => ({ direction: 'rtl', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, minHeight: 48, borderTopWidth: 1, borderTopColor: color.border, paddingTop: 8, opacity: pressed ? 0.6 : 1 })}>
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>طلب #{row.orderId.slice(0, 4)} · أجرة {numberFormatter.format(row.fee)}</Text>
-            <Text style={{ color: color.muted, fontSize: 12, textAlign: 'right', writingDirection: 'rtl' }}>{shortDateTimeFormatter.format(new Date(row.at))}</Text>
+  }, [driverId, since, ordersKey, fetchOrders]);
+  const moreOrders = async () => {
+    if (!driverId || !orders?.length || ordersBusy) return;
+    const key = ordersKey;
+    setOrdersBusy(true);
+    const page = await fetchOrders(driverId, since, orders[orders.length - 1]);
+    setOrdersBusy(false);
+    if (!page) { setMessage('ما قدرنا نحمّل الطلبات الأقدم. جرّب مرة تانية.'); return; }
+    setLoaded((value) => value && value.key === key ? { ...value, rows: [...value.rows, ...page.rows], more: page.more } : value);
+  };
+  const manualRefresh = async () => { if (!online && !(await recheckBackend())) { setMessage('التحديث يحتاج اتصالاً بالإنترنت.'); return; } setRefreshing(true); await refreshNow(); setRefreshing(false); };
+  const listed = (fees?.drivers ?? []).filter((driver) => driver.orders[period] > 0).sort((a, b) => b.fee[period] - a.fee[period] || b.orders[period] - a.orders[period]);
+  const totalFee = listed.reduce((sum, driver) => sum + driver.fee[period], 0);
+  const totalOrders = listed.reduce((sum, driver) => sum + driver.orders[period], 0);
+  const picked = driverId ? fees?.drivers.find((driver) => driver.id === driverId) ?? null : null;
+  const periodLabel = FEE_PERIODS.find((item) => item.key === period)!.label;
+  const countLine = (count: number, gifts: number) => `${ordersCountLabel(count)}${gifts ? ` · منها ${numberFormatter.format(gifts)} هدية` : ''}`;
+  const card = { backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, overflow: 'hidden' } as const;
+  const summary = (label: string, value: number, note: string) => <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 22, padding: 16 }}>
+    <View style={{ flex: 1, gap: 2 }}>
+      <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>{label}</Text>
+      {loading ? sk('55%', 34) : <Text style={{ color: color.text, fontSize: 36, fontWeight: '900', textAlign: 'right', writingDirection: 'ltr' }}>{numberFormatter.format(value)}</Text>}
+      <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{note}</Text>
+    </View>
+    <View style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'banknote', android: 'payments', web: 'payments' }} tintColor={color.muted} size={26} /></View>
+  </View>;
+  const skeleton = <View style={{ gap: 10 }}>{[0, 1, 2].map((index) => <View key={index} style={{ padding: 14, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, gap: 6 }}>{sk('40%', 14)}{sk('60%', 11)}</View>)}</View>;
+  const renderDriver = () => <>
+    {summary(`أجور التوصيل · ${periodLabel}`, picked?.fee[period] ?? 0, `ل.س · ${countLine(picked?.orders[period] ?? 0, picked?.gifts[period] ?? 0)}`)}
+    <AdminSegment items={FEE_PERIODS} value={period} onChange={setPeriod} />
+    {orders === null ? skeleton : ordersFailed ? <AdminEmpty title="ما قدرنا نحمّل الطلبات" hint="تأكد من الاتصال واسحب للتحديث أو غيّر المدة." /> : orders.length ? <View style={card}>
+      {orders.map((order, index) => { const gift = isFreeDelivery(order.delivery_fee_minor ?? 0, order.loyalty_discount_minor ?? 0); const fee = Math.max(0, (order.delivery_fee_minor ?? 0) - Math.max(0, order.loyalty_discount_minor ?? 0)); return <Pressable key={order.id} onPress={() => onOpenOrder(order.id)} accessibilityRole="button" accessibilityLabel={`فتح الطلب ${order.id.slice(0, 4)}`} style={({ pressed }) => ({ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 56, paddingHorizontal: 14, paddingVertical: 10, borderTopWidth: index ? 1 : 0, borderTopColor: color.border, opacity: pressed ? 0.7 : 1 })}>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text style={{ color: color.text, fontSize: 15, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>طلب #{order.id.slice(0, 4)}</Text>
+          <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{order.delivered_at ? shortDateTimeFormatter.format(new Date(order.delivered_at)) : ''}</Text>
+        </View>
+        {gift ? <View style={{ paddingHorizontal: 9, paddingVertical: 3, borderRadius: 9, backgroundColor: adminTone.ok.bg }}><Text style={{ color: adminTone.ok.fg, fontSize: 12, fontWeight: '800' }}>هدية</Text></View> : null}
+        <Text style={{ color: color.text, fontSize: 15, fontWeight: '900', writingDirection: 'ltr', textAlign: 'left' }}>{numberFormatter.format(fee)}</Text>
+        <Text style={{ color: color.muted, fontSize: 20, fontWeight: '700' }}>‹</Text>
+      </Pressable>; })}
+    </View> : <AdminEmpty title="ما في طلبات بهالمدة" hint="الطلبات اللي وصّلها السائق بتظهر هون مع أجرة توصيل كل طلب." />}
+    {ordersMore ? <Pressable disabled={ordersBusy} onPress={() => void moreOrders()} accessibilityRole="button" accessibilityState={{ busy: ordersBusy }} style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}>{ordersBusy ? <ActivityIndicator size="small" color={color.primary} /> : <Text style={{ color: color.primary, fontSize: 13.5, fontWeight: '800' }}>عرض الطلبات الأقدم</Text>}</Pressable> : null}
+  </>;
+  return <AdminTabShell title={driverId ? picked?.name ?? 'سائق' : 'المال'} subtitle={driverId ? 'الطلبات اللي وصّلها' : 'أجور التوصيل عند السائقين'} onRefresh={() => void manualRefresh()} refreshing={refreshing} onBack={driverId ? () => setDriverId(null) : undefined}>
+    {driverId ? renderDriver() : setupNeeded && !fees ? <AdminEmpty title="الصفحة بدها تحديث لقاعدة البيانات" hint="طبّق ملف «driver_delivery_fee_totals» بقاعدة البيانات، وبعدها اسحب للتحديث." /> : <>
+      {summary(`أجور التوصيل · ${periodLabel}`, totalFee, `ل.س · ${ordersCountLabel(totalOrders)} · ${listed.length === 1 ? 'سائق واحد' : listed.length === 2 ? 'سائقين' : listed.length <= 10 ? `${numberFormatter.format(listed.length)} سائقين` : `${numberFormatter.format(listed.length)} سائق`}`)}
+      <AdminSegment items={FEE_PERIODS} value={period} onChange={setPeriod} />
+      {loading ? skeleton : listed.length ? <View style={card}>
+        {listed.map((driver, index) => <Pressable key={driver.id} onPress={() => setDriverId(driver.id)} accessibilityRole="button" accessibilityLabel={`طلبات ${driver.name}`} style={({ pressed }) => ({ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 58, paddingHorizontal: 14, paddingVertical: 11, borderTopWidth: index ? 1 : 0, borderTopColor: color.border, opacity: pressed ? 0.7 : 1 })}>
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text numberOfLines={1} style={{ color: color.text, fontSize: 15, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{driver.name}</Text>
+            <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{countLine(driver.orders[period], driver.gifts[period])}</Text>
           </View>
-          <Text style={{ color: adminTone.warn.fg, fontSize: 14, fontWeight: '900', writingDirection: 'rtl' }}>ناقصه {numberFormatter.format(row.short)}</Text>
+          <Text style={{ color: color.text, fontSize: 16, fontWeight: '900', writingDirection: 'ltr', textAlign: 'left' }}>{numberFormatter.format(driver.fee[period])}</Text>
           <Text style={{ color: color.muted, fontSize: 20, fontWeight: '700' }}>‹</Text>
         </Pressable>)}
-      </View> : null}
-      <Pressable onPress={() => { setTopUp({ id: historyFor }); setAmount(''); setReason(''); }} accessibilityRole="button" style={({ pressed }) => ({ minHeight: 52, borderRadius: 16, backgroundColor: color.primary, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1 })}><SymbolView name={{ ios: 'plus', android: 'add', web: 'add' }} tintColor={color.background} size={18} /><Text style={{ color: color.background, fontSize: 15.5, fontWeight: '900' }}>سجّل دفعة من {nameOf(historyFor)}</Text></Pressable>
-      <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8 }}>{([['all', 'الكل'], ['commission', 'عمولات'], ['payment', 'دفعات']] as const).map(([key, label]) => { const on = entryFilter === key; return <Pressable key={key} onPress={() => { setEntryFilter(key); setEntriesShown(30); }} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ minHeight: 38, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: on ? color.primary : color.border, backgroundColor: on ? color.primary : color.surface, justifyContent: 'center' }}><Text style={{ color: on ? color.background : color.text, fontSize: 13, fontWeight: '800' }}>{label}</Text></Pressable>; })}</View>
-      {ledger === null ? <ActivityIndicator color={color.primary} style={{ margin: 24 }} /> : page.length ? days.map((day) => <View key={day} style={{ gap: 8 }}>
-        <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>{day}</Text>
-        <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, overflow: 'hidden' }}>
-        {page.filter(({ row }) => dayLabel(row.created_at) === day).map(({ row, after }, index) => {
-          const detail = row.order_id ? ledgerDetails[row.order_id] : undefined; const open = openEntry === row.id; const credit = row.amount_minor > 0;
-          return <View key={row.id} style={{ borderTopWidth: index ? 1 : 0, borderTopColor: color.border }}>
-            {/* A commission opens its order straight away (full details, receipt with the commission); payments and corrections still expand in place. */}
-            <Pressable onPress={() => { if (row.entry_type === 'delivery_commission' && row.order_id) onOpenOrder(row.order_id); else setOpenEntry(open ? null : row.id); }} accessibilityRole="button" accessibilityHint={row.entry_type === 'delivery_commission' && row.order_id ? 'يفتح تفاصيل الطلب' : undefined} accessibilityState={row.entry_type === 'delivery_commission' && row.order_id ? undefined : { expanded: open }} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, padding: 12 }}>
-              <View style={{ flex: 1 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>{entryLabel(row)}</Text><Text style={{ color: color.muted, fontSize: 12, textAlign: 'right' }}>{notificationTimeFormatter.format(new Date(row.created_at))}</Text></View>
-              <View style={{ alignItems: 'flex-start' }}><Text style={{ color: credit ? adminTone.ok.fg : adminTone.bad.fg, fontSize: 15, fontWeight: '900', writingDirection: 'ltr', textAlign: 'left' }}>{credit ? '+' : sign(row.amount_minor)}{numberFormatter.format(Math.abs(row.amount_minor))}</Text><Text style={{ color: color.muted, fontSize: 11.5, textAlign: 'left' }}>الرصيد بعدها <Text style={{ writingDirection: 'ltr' }}>{sign(after)}{numberFormatter.format(Math.abs(after))}</Text></Text></View>
-              {row.entry_type === 'delivery_commission' && row.order_id ? <Text style={{ color: color.muted, fontSize: 20, fontWeight: '700' }}>‹</Text> : null}
-            </Pressable>
-            {open ? <View style={{ borderTopWidth: 1, borderTopColor: color.border, backgroundColor: color.background, padding: 12, gap: 7 }}>
-              {row.entry_type === 'delivery_commission' ? <>
-                {detail?.purchase != null ? line('مشتريات دفعها السائق', numberFormatter.format(detail.purchase) + ' ل.س') : null}
-                {detail?.fee != null ? line('أجرة التوصيل قبل الخصم', numberFormatter.format(detail.fee) + ' ل.س') : null}
-                {detail?.feeDiscount ? line(isFreeDelivery(detail.fee, detail.feeDiscount) ? 'هدية الترحيب: توصيل ببلاش' : 'خصم على التوصيل', '− ' + numberFormatter.format(detail.feeDiscount) + ' ل.س') : null}
-                {detail?.fee != null && detail.feeDiscount ? line('أجرة التوصيل بعد الخصم', numberFormatter.format(detail.fee - detail.feeDiscount) + ' ل.س') : null}
-                {detail?.rate != null ? line('نسبة العمولة', numberFormatter.format(detail.rate / 100) + '%') : null}
-                {(() => { const full = detail?.fee != null && detail.rate != null ? commissionBeforeDiscount(detail.fee, detail.rate) : null; return full !== null && detail?.feeDiscount && full > Math.abs(row.amount_minor) ? <>{line('العمولة قبل الخصم', numberFormatter.format(full) + ' ل.س')}{line('الخصم انخصم من العمولة', '− ' + numberFormatter.format(full - Math.abs(row.amount_minor)) + ' ل.س')}</> : null; })()}
-                {line('العمولة', numberFormatter.format(Math.abs(row.amount_minor)) + ' ل.س', adminTone.bad.fg)}
-                {detail?.collected != null ? line('المبلغ اللي استلمه من الزبون', numberFormatter.format(detail.collected) + ' ل.س') : null}
-                {detail?.collected != null && detail.purchase != null && detail.fee != null && detail.collected > detail.purchase + detail.fee - (detail.feeDiscount ?? 0) ? line('إكرامية', numberFormatter.format(detail.collected - detail.purchase - detail.fee + (detail.feeDiscount ?? 0)) + ' ل.س') : null}
-                {row.order_id ? <Pressable onPress={() => onOpenOrder(row.order_id as string)} accessibilityRole="button" style={{ minHeight: 42, borderRadius: 13, borderWidth: 1, borderColor: color.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.primary, fontSize: 13.5, fontWeight: '800' }}>فتح الطلب</Text></Pressable> : null}
-              </> : <>
-                {line('السبب', row.reason || '—')}
-                {line('سجّلها', 'الإدارة')}
-              </>}
-            </View> : null}
-          </View>;
-        })}
-        </View>
-      </View>) : <AdminEmpty title="ما في قيود بهالتصنيف" hint="العمولات والدفعات بتظهر هون لما تنسجّل." />}
-      <OnScrollEnd onEnd={showMoreLedger} enabled={ledgerScrollMore} />
-      {visible.length > entriesShown || ledgerMore ? <Pressable disabled={ledgerLoadingMore} onPress={showMoreLedger} accessibilityRole="button" accessibilityState={{ busy: ledgerLoadingMore }} style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}>{ledgerLoadingMore && visible.length <= entriesShown ? <ActivityIndicator size="small" color={color.primary} /> : <Text style={{ color: color.primary, fontSize: 13.5, fontWeight: '800' }}>{visible.length > entriesShown ? `عرض المزيد (${visible.length - entriesShown})` : 'عرض القيود الأقدم'}</Text>}</Pressable> : null}
-    </>;
-  };
-  const line = (label: string, value: string, tint?: string) => <View key={label} style={{ direction: 'rtl', flexDirection: 'row', justifyContent: 'space-between' }}><Text style={{ color: color.muted, fontSize: 13.5, textAlign: 'right', writingDirection: 'rtl' }}>{label}</Text><Text style={{ color: tint ?? color.text, fontSize: 13.5, fontWeight: '900', textAlign: 'left', writingDirection: 'ltr' }}>{value}</Text></View>;
-  const input = { minHeight: 50, paddingHorizontal: 14, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, textAlign: 'right', fontSize: 15 } as const;
-  const listed = moneySeg === 'due' ? driversWithDue : driversSettled;
-  return <AdminTabShell title={historyFor ? nameOf(historyFor) : 'المال'} subtitle={historyFor ? 'سجل الحساب' : 'عمولة لَبّيك على السائقين'} onRefresh={() => void manualRefresh()} refreshing={refreshing} onBack={historyFor ? () => setHistoryFor(null) : undefined}>
-    {historyFor ? renderHistory() : <>
-      <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 22, padding: 16 }}>
-        <View style={{ flex: 1, gap: 2 }}>
-          <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>مستحق على السائقين</Text>
-          {loading ? sk('55%', 34) : <Text style={{ color: dueTotal ? adminTone.bad.fg : color.text, fontSize: 36, fontWeight: '900', textAlign: 'right', writingDirection: 'ltr' }}>{numberFormatter.format(dueTotal)}</Text>}
-          <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>ل.س · على {numberFormatter.format(driversWithDue.length)} سائقين</Text>
-        </View>
-        <View style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'banknote', android: 'payments', web: 'payments' }} tintColor={color.muted} size={26} /></View>
-      </View>
-      <AdminSegment items={[{ key: 'due', label: `عليهم ${driversWithDue.length}` }, { key: 'ok', label: `مسدّدين ${driversSettled.length}` }]} value={moneySeg} onChange={setMoneySeg} />
-      {loading ? <View style={{ gap: 10 }}>{[0, 1, 2].map((index) => <View key={index} style={{ padding: 14, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, gap: 6 }}>{sk('40%', 14)}{sk('60%', 11)}</View>)}</View> : listed.length ? <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, overflow: 'hidden' }}>
-        {listed.map((id, index) => { const balance = balances[id] ?? 0; return <View key={id} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 11, borderTopWidth: index ? 1 : 0, borderTopColor: color.border }}>
-          <Pressable onPress={() => openHistory(id)} accessibilityRole="button" accessibilityLabel={`سجل حساب ${nameOf(id)}`} style={{ flex: 1, minWidth: 0, minHeight: 44, justifyContent: 'center' }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 15, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{nameOf(id)}</Text><Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{balance < 0 ? 'مستحق للشركة' : balance > 0 ? 'رصيد عمولة' : 'الحساب مسدّد'} · السجل</Text></Pressable>
-          <Text style={{ color: balance < 0 ? adminTone.bad.fg : adminTone.ok.fg, fontSize: 15, fontWeight: '900', writingDirection: 'ltr', textAlign: 'left' }}>{balance < 0 ? '−' : ''}{numberFormatter.format(Math.abs(balance))}</Text>
-          {balance < 0 ? <Pressable onPress={() => { setTopUp({ id }); setAmount(''); setReason(''); }} accessibilityRole="button" accessibilityLabel={`تسجيل دفعة من ${nameOf(id)}`} hitSlop={4} style={({ pressed }) => ({ minHeight: 36, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.75 : 1 })}><Text style={{ color: color.text, fontSize: 13, fontWeight: '900' }}>دفعة</Text></Pressable> : null}
-        </View>; })}
-      </View> : <AdminEmpty title={moneySeg === 'due' ? 'ما في عمولات مستحقة' : 'ما في سائق مسدّد'} hint={moneySeg === 'due' ? 'السائقون اللي عليهم مبالغ عمولة بيظهروا هون.' : 'السائقون اللي حسابهم مسدّد بيظهروا هون.'} />}
-      <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right', writingDirection: 'rtl', paddingHorizontal: 4 }}>الرقم الأحمر = مبلغ لازم يدفعو السائق للشركة.</Text>
+      </View> : <AdminEmpty title="ما في طلبات موصّلة بهالمدة" hint="كل سائق وصّل طلب بيظهر هون مع مجموع أجور التوصيل." />}
+      <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right', writingDirection: 'rtl', paddingHorizontal: 4 }}>الرقم = أجرة التوصيل كاملة متل ما دفعها الزبون. توصيل الهدية بينحسب 0.</Text>
     </>}
-    <Modal visible={!!topUp} transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => setTopUp(null)}>
-      <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end' }} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
-        <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' }} onPress={() => setTopUp(null)} accessibilityRole="button" accessibilityLabel="إغلاق" />
-        <View style={{ backgroundColor: color.surface, borderTopLeftRadius: 26, borderTopRightRadius: 26, borderTopWidth: 1, borderColor: color.border, padding: 16, paddingBottom: 24 + insets.bottom, gap: 10 }}>
-          <View style={{ alignSelf: 'center', width: 42, height: 4, borderRadius: 2, backgroundColor: color.border }} />
-          <Text style={{ color: color.text, fontSize: 19, fontWeight: '900', textAlign: 'right' }}>تسجيل دفعة عمولة</Text>
-          <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right' }}>{topUp ? nameOf(topUp.id) : ''} · الرصيد الحالي {topUp ? numberFormatter.format(balances[topUp.id] ?? 0) : ''} ل.س</Text>
-          <TextInput value={amount} onChangeText={(value) => setAmount(normalizeDigits(value).slice(0, 9))} keyboardType="number-pad" placeholder="المبلغ المسدّد · ل.س" placeholderTextColor={color.muted} style={[input, { fontSize: 20, fontWeight: '900', color: color.primary }]} accessibilityLabel="المبلغ المسدد" />
-          <TextInput value={reason} onChangeText={setReason} placeholder="سبب الدفعة (5 أحرف على الأقل)" placeholderTextColor={color.muted} style={input} accessibilityLabel="سبب الدفعة" />
-          <Pressable disabled={working === 'topup' || !online || !amount || reason.trim().length < 5} onPress={() => void submitTopUp()} accessibilityRole="button" style={{ minHeight: 52, borderRadius: 16, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: working === 'topup' || !online || !amount || reason.trim().length < 5 ? 0.5 : 1 }}>{working === 'topup' ? <ActivityIndicator size="small" color={color.background} /> : null}<Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>{working === 'topup' ? 'لحظة…' : 'تسجيل الدفعة'}</Text></Pressable>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
   </AdminTabShell>;
 }
 
@@ -3686,7 +3492,7 @@ function AdminWelcomeOfferCard() {
   const ready = dirty && reason.trim().length >= 5 && online && !saving;
   const save = async () => {
     if (!supabase || !ready) return;
-    const ok = await (enabled ? confirmPositive : confirmAction)(enabled ? 'تفعيل هدية الترحيب؟' : 'إيقاف هدية الترحيب؟', enabled ? `كل زبون بياخد توصيل ببلاش على أول ${ordersLabel(saved.orders)} بعد التفعيل، حتى لو طلب من قبل. كل تفعيل جديد بيبدأ العدّاد من جديد. الأجرة بتنخصم من عمولة لَبّيك أول، والباقي من حصة السائق، وإنت بتتفاهم مع السائق يدوياً.` : 'الطلبات الجديدة بترجع بأجرة توصيل عادية. الطلبات اللي أخدت الهدية بتحتفظ فيها.', enabled ? 'تفعيل' : 'إيقاف');
+    const ok = await (enabled ? confirmPositive : confirmAction)(enabled ? 'تفعيل هدية الترحيب؟' : 'إيقاف هدية الترحيب؟', enabled ? `كل زبون بياخد توصيل ببلاش على أول ${ordersLabel(saved.orders)} بعد التفعيل، حتى لو طلب من قبل. كل تفعيل جديد بيبدأ العدّاد من جديد. السائق ما بياخد أجرة توصيل من الزبون، وإنت بتتفاهم مع السائق يدوياً.` : 'الطلبات الجديدة بترجع بأجرة توصيل عادية. الطلبات اللي أخدت الهدية بتحتفظ فيها.', enabled ? 'تفعيل' : 'إيقاف');
     if (!ok) return;
     setSaving(true);
     const { error } = await supabase.rpc('set_welcome_offer', { p_enabled: enabled, p_free_orders: saved.orders, p_reason: reason.trim() });
@@ -3701,7 +3507,7 @@ function AdminWelcomeOfferCard() {
       <View style={{ flex: 1 }}><Text style={{ color: color.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>أول {ordersLabel(saved.orders)} توصيلها ببلاش</Text><Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl', marginTop: 2 }}>{saved.enabled ? 'شغّالة هلق' : 'موقوفة هلق'}</Text></View>
       <Switch value={enabled} disabled={saving} onValueChange={setEnabled} accessibilityLabel="تفعيل هدية الترحيب" trackColor={{ false: color.border, true: color.primary }} thumbColor="#FFFFFF" />
     </View>
-    <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right', writingDirection: 'rtl', paddingHorizontal: 4 }}>الزبون بيدفع ثمن المشتريات بس على أول {ordersLabel(saved.orders)} (الطلبات الملغية ما بتنحسب). السائق ما بياخد أجرة من الزبون. الأجرة بتنخصم من عمولة لَبّيك أول (ما بتنسجل عمولة على السائق)، والباقي من حصة السائق، وإنت بتتفاهم معو يدوياً بتعديل على حسابه.</Text>
+    <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right', writingDirection: 'rtl', paddingHorizontal: 4 }}>الزبون بيدفع ثمن المشتريات بس على أول {ordersLabel(saved.orders)} (الطلبات الملغية ما بتنحسب). السائق ما بياخد أجرة من الزبون، وإنت بتتفاهم معو يدوياً.</Text>
     {dirty ? <View style={{ gap: 6 }}>
       <Text style={{ color: color.text, fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>سبب التغيير (5 أحرف على الأقل)</Text>
       <TextInput value={reason} onChangeText={(value) => setReason(value.slice(0, 500))} editable={!saving} placeholder="مثال: إطلاق هدية الترحيب" placeholderTextColor={color.muted} maxLength={500} style={input} accessibilityLabel="سبب تغيير هدية الترحيب" />
@@ -4332,7 +4138,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     const amount = Number(deliveryCashAmount.replace(/[,٬\s]/g, ''));
     if (!Number.isSafeInteger(amount) || amount < 0 || amount > 100000000) { setMessage('أدخل المبلغ الذي استلمه السائق من العميل بشكل صحيح.'); return; }
     if (deliveryVerificationNote.trim().length < 5) { setMessage('اكتب كيف تأكدت من استلام العميل للطلب.'); return; }
-    if (!(await confirmPositive('تأكيد تسليم الطلب؟', `سيُسجّل الطلب كمسدّد وتُحتسب عمولة الشركة على السائق. تأكدت من العميل أن الطلب وصل، وأن المبلغ المستلم هو ${numberFormatter.format(amount)} ل.س؟`, 'تأكيد التسليم والتسوية'))) return;
+    if (!(await confirmPositive('تأكيد تسليم الطلب؟', `سيُسجّل الطلب كمسدّد. تأكدت من العميل أن الطلب وصل، وأن المبلغ المستلم هو ${numberFormatter.format(amount)} ل.س؟`, 'تأكيد التسليم والتسوية'))) return;
     setResolving(true);
     const { error } = await supabase.rpc('admin_confirm_disputed_order_delivery', {
       p_dispute_id: dispute.id,
@@ -4342,7 +4148,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     setResolving(false);
     if (error) { setMessage(error.message.includes('Open dispute') ? 'البلاغ لم يعد مفتوحاً. حدّث الطلب وحاول مرة ثانية.' : 'ما قدرنا نؤكد التسليم والتسوية. راجع حالة الطلب وحاول مرة ثانية.'); return; }
     setDeliveryConfirmOpen(false); setDeliveryVerificationNote(''); setSheet(null); await refreshNow();
-    setMessage('تأكد التسليم، أُغلِق البلاغ، وسُجلت التسوية وعمولة السائق.');
+    setMessage('تأكد التسليم، أُغلِق البلاغ، وسُجلت التسوية.');
   };
   const actionable = !!sheet && ['requested', 'quoted', 'searching'].includes(sheet.status) && !sheet.driver_id;
   const sheetWelcome = !!sheet && sheetWelcomeFor === sheet.id;
@@ -4563,7 +4369,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
                 <View style={{ alignSelf: 'center', width: 42, height: 4, borderRadius: 2, backgroundColor: color.border, marginTop: 10 }} />
                 <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 10 }}>
                   <Text style={{ color: color.text, fontSize: 18, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>تأكيد التسليم والتسوية</Text>
-                  <Text style={{ color: color.muted, fontSize: 13, lineHeight: 21, textAlign: 'right', writingDirection: 'rtl' }}>استخدم هذا الإجراء فقط بعد أن يؤكد العميل استلام الطلب. سيُغلق البلاغ، ويُسجل المبلغ، وتُحتسب عمولة الشركة مرة واحدة على السائق.</Text>
+                  <Text style={{ color: color.muted, fontSize: 13, lineHeight: 21, textAlign: 'right', writingDirection: 'rtl' }}>استخدم هذا الإجراء فقط بعد أن يؤكد العميل استلام الطلب. سيُغلق البلاغ ويُسجل المبلغ.</Text>
                   <Text style={{ color: color.text, fontSize: 13, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>المبلغ الذي استلمه السائق من العميل (ل.س)</Text>
                   <TextInput value={deliveryCashAmount} onChangeText={(value) => setDeliveryCashAmount(normalizeDigits(value).slice(0, 9))} keyboardType="number-pad" placeholder="المبلغ المستلم" placeholderTextColor={color.muted} style={{ minHeight: 50, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, paddingHorizontal: 12, fontSize: 16, textAlign: 'right', writingDirection: 'rtl' }} accessibilityLabel="المبلغ المستلم من العميل" />
                   <Text style={{ color: color.text, fontSize: 13, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>كيف تأكدت من استلام العميل؟</Text>
@@ -4628,7 +4434,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
             </View>
             {mode === 'driver' && (drivers.length ? <View style={{ gap: 6 }}>{drivers.map((driver) => { const on = driverId === driver.user_id; return <Pressable key={driver.user_id} onPress={() => setDriverId(driver.user_id)} accessibilityRole="radio" accessibilityState={{ selected: on }} style={{ flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 46, paddingHorizontal: 11, borderRadius: 12, borderWidth: 1, borderColor: on ? color.primary : color.border, backgroundColor: on ? color.raised : color.surface }}><View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: on ? color.primary : color.border, alignItems: 'center', justifyContent: 'center' }}>{on ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: color.primary }} /> : null}</View><View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 14, fontWeight: '900' }}>{nameOf(driver.user_id)}</Text><Text style={{ color: color.muted, fontSize: 12 }}>{driver.vehicle_description || 'بدون وصف'} · متصل</Text></View></Pressable>; })}</View> : <Text style={{ color: '#F0CC83', fontSize: 13, textAlign: 'left' }}>ما في سائق متاح حالياً. فيك ترسل للجميع لما يتوفر سائق.</Text>)}
             </>}
-          <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'left' }}>{(() => { const f = Number(fee) || 0; const who = mode === 'driver' ? (chosenDriver ? `بيوصل العرض لـ${nameOf(chosenDriver.user_id)} بس، وعنده 10 دقايق يرد.` : 'اختار السائق اللي بدك تبعتلو.') : 'بيوصل العرض لكل السائقين المتاحين، وأول واحد بيقبل بياخدو.'; return (sheetWelcome ? `هدية الترحيب: توصيل هالطلب ببلاش للزبون، بيدفع ثمن المشتريات بس. ${f > 0 ? `الأجرة ${numberFormatter.format(f)} ل.س` : 'الأجرة اللي بتحددها'} بتنخصم من عمولة لَبّيك أول والباقي من حصة السائق، وإنت بتتفاهم معو يدوياً.` : `الزبون بيدفع ثمن المشتريات + ${f > 0 ? `${numberFormatter.format(f)} ل.س ` : ''}أجرة توصيل.`) + (toStore ? '' : '\n' + who); })()}</Text>
+          <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'left' }}>{(() => { const f = Number(fee) || 0; const who = mode === 'driver' ? (chosenDriver ? `بيوصل العرض لـ${nameOf(chosenDriver.user_id)} بس، وعنده 10 دقايق يرد.` : 'اختار السائق اللي بدك تبعتلو.') : 'بيوصل العرض لكل السائقين المتاحين، وأول واحد بيقبل بياخدو.'; return (sheetWelcome ? `هدية الترحيب: توصيل هالطلب ببلاش للزبون، بيدفع ثمن المشتريات بس، وإنت بتتفاهم مع السائق يدوياً.` : `الزبون بيدفع ثمن المشتريات + ${f > 0 ? `${numberFormatter.format(f)} ل.س ` : ''}أجرة توصيل.`) + (toStore ? '' : '\n' + who); })()}</Text>
           </ScrollView>
           <View style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 18 + insets.bottom, borderTopWidth: 1, borderTopColor: color.border }}>
             <Pressable disabled={busy || !online} onPress={() => void priceAndRoute()} accessibilityRole="button" style={{ minHeight: 54, borderRadius: 17, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy || !online ? 0.55 : 1 }}>{busy ? <ActivityIndicator size="small" color={color.background} /> : null}<Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>{busy ? 'عم نحفظ ونرسل…' : toStore ? 'سعّر وابعت للمحل' : mode === 'driver' ? (chosenDriver ? `سعّر وأسند لـ${nameOf(chosenDriver.user_id)}` : 'سعّر وأسند للسائق') : 'سعّر وأرسل للكل'}</Text></Pressable>
