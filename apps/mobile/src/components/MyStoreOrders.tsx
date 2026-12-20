@@ -131,7 +131,7 @@ const minutesSince = (iso: string | null, now: number) => (iso ? Math.max(0, Mat
 type Sheet = { kind: 'price'; id: string } | { kind: 'reject'; id: string } | null;
 
 /** The whole «طلبات المحل» page; it covers the customer screens and closes with «رجوع». */
-export function MyStoreOrdersPage({ state, theme, onClose }: { state: MyStoreOrdersState; theme: 'dark' | 'light'; onClose: () => void }) {
+export function MyStoreOrdersPage({ state, theme, onClose, bottomInset = 0 }: { state: MyStoreOrdersState; theme: 'dark' | 'light'; onClose: () => void; bottomInset?: number }) {
   const p = palettes[theme];
   const toast = useAppToast();
   const { feed, load } = state;
@@ -257,7 +257,8 @@ export function MyStoreOrdersPage({ state, theme, onClose }: { state: MyStoreOrd
   }
 
   const sheetOrder = sheet ? orders.find((order) => order.id === sheet.id) ?? null : null;
-  return <View style={[StyleSheet.absoluteFill, rtl, { zIndex: 61, elevation: 61, backgroundColor: p.bg }]} accessibilityViewIsModal>
+  // The bottom bar stays visible under the page (bottomInset is its height).
+  return <View style={[StyleSheet.absoluteFill, rtl, { bottom: bottomInset, zIndex: 61, elevation: 61, backgroundColor: p.bg }]} accessibilityViewIsModal={bottomInset === 0}>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 18, paddingTop: 12, paddingBottom: 10 }}>
       <Text accessibilityRole="header" style={{ color: p.text, fontSize: 25, fontWeight: '900', textAlign: 'right' }}>طلبات المحل</Text>
       <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="رجوع" style={({ pressed }) => ({ minHeight: 42, paddingHorizontal: 16, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.75 : 1 })}><Text style={{ color: p.text, fontSize: 14, fontWeight: '800' }}>رجوع</Text></Pressable>
