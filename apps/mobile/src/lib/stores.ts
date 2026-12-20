@@ -295,9 +295,11 @@ const LOCAL_ITEM_IMAGES: Record<string, number> = {
   'كيلو الكاتشب': require('../../assets/items/zen-ketchup.webp'),
   'كيلو دبس رمان': require('../../assets/items/zen-pomegranate-molasses.webp'),
 };
+/** Bundled fallback photo for a known menu item, shared by customer and shop-owner views. */
+export const localItemImage = (name: string): number | null => LOCAL_ITEM_IMAGES[name] ?? null;
 export function mapItemRows(rows: ItemRow[], itemImageUrl: (path: string) => string = () => ''): StoreItem[] {
   return [...rows].sort((a, b) => a.sort_order - b.sort_order || (a.created_at ?? '').localeCompare(b.created_at ?? ''))
-    .map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, imageUri: i.image_path ? itemImageUrl(i.image_path) || null : null, imageSource: i.image_path ? null : LOCAL_ITEM_IMAGES[i.name] ?? null, sortOrder: i.sort_order, soldOutUntil: i.sold_out_until ?? null, ...itemPrices(i.fixed_price_minor ?? null, i.offer_price_minor ?? null) }));
+    .map((i) => ({ id: i.id, category: i.category, name: i.name, unit: i.unit, description: i.description, emoji: i.emoji, imageUri: i.image_path ? itemImageUrl(i.image_path) || null : null, imageSource: i.image_path ? null : localItemImage(i.name), sortOrder: i.sort_order, soldOutUntil: i.sold_out_until ?? null, ...itemPrices(i.fixed_price_minor ?? null, i.offer_price_minor ?? null) }));
 }
 /** Items grouped by category, keeping the order the admin gave them. */
 export function groupItems(items: StoreItem[]): { category: string; items: StoreItem[] }[] {

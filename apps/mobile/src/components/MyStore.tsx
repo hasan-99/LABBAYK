@@ -7,7 +7,7 @@ import { Field, HourSelect, ItemSheet, Label, SaveBtn, SheetError, Sheet_, Sym, 
 import { useAppToast } from '@/components/Toast';
 import { isSchemaError } from '@/lib/postgrest-errors';
 import { storeItemImageUrl, storeLogoUrl } from '@/lib/stores-data';
-import { amountLabel, hoursLabel, isFixedMenuStore, isSoldOut, kindLabel, type StoreKind } from '@/lib/stores';
+import { amountLabel, hoursLabel, isFixedMenuStore, isSoldOut, kindLabel, localItemImage, type StoreKind } from '@/lib/stores';
 import { supabase } from '@/lib/supabase';
 
 // «محلّي»: the account an administrator linked to a shop edits that shop's catalogue here — its items (add, edit,
@@ -211,7 +211,7 @@ export function MyStorePage({ userId, theme, onClose, onChanged }: { userId: str
           const hidden = isSoldOut({ soldOutUntil: item.sold_out_until ?? null });
           return <View key={item.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
             <Pressable onPress={() => openSheet({ kind: 'item', id: item.id })} accessibilityRole="button" accessibilityLabel={`تعديل ${item.name}`} style={({ pressed }) => ({ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10, opacity: pressed ? 0.75 : hidden ? 0.55 : 1 })}>
-              {item.image_path ? <Image source={{ uri: storeItemImageUrl(item.image_path) }} cachePolicy="memory-disk" contentFit="cover" style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: p.raised }} accessibilityLabel={`صورة ${item.name}`} /> : <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 23 }}>{item.emoji}</Text></View>}
+              {item.image_path || localItemImage(item.name) ? <Image source={item.image_path ? { uri: storeItemImageUrl(item.image_path) } : localItemImage(item.name)!} cachePolicy="memory-disk" contentFit="cover" style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: p.raised }} accessibilityLabel={`صورة ${item.name}`} /> : <View style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 23 }}>{item.emoji}</Text></View>}
               <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
                 <Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{item.name}</Text>
                 <Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{item.unit}{item.fixed_price_minor ? ` · ${amountLabel(item.fixed_price_minor)}` : ''}{hidden ? ' · مخفي' : ''}</Text>
