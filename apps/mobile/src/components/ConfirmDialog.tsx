@@ -55,8 +55,8 @@ export function ConfirmHost() {
         <Text accessibilityRole="header" style={{ color: p.text, fontSize: 18, fontWeight: '900', textAlign: 'right' }}>{request.title}</Text>
         <Text style={{ color: p.muted, fontSize: 13.5, lineHeight: 22, textAlign: 'right' }}>{request.message}</Text>
         <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
-          <Pressable onPress={() => answer(true)} accessibilityRole="button" style={{ flex: 1.4, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: request.danger ? DANGER : LIME }}><Text style={{ color: INK, fontSize: 15, fontWeight: '900' }}>{request.confirmLabel}</Text></Pressable>
-          <Pressable onPress={() => answer(false)} accessibilityRole="button" style={{ flex: 1, height: 48, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: p.raised }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800' }}>{request.cancelLabel}</Text></Pressable>
+          <Pressable onPress={() => answer(true)} accessibilityRole="button" style={{ flex: 1.8, height: 48, borderRadius: 14, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: request.danger ? DANGER : LIME }}><Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ color: INK, fontSize: 15, fontWeight: '900', textAlign: 'center' }}>{request.confirmLabel}</Text></Pressable>
+          <Pressable onPress={() => answer(false)} accessibilityRole="button" style={{ flex: 1, height: 48, borderRadius: 14, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: p.raised }}><Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={{ color: p.text, fontSize: 14.5, fontWeight: '800', textAlign: 'center' }}>{request.cancelLabel}</Text></Pressable>
         </View>
       </View>
     </View>
