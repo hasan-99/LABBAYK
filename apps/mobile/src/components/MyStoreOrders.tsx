@@ -285,14 +285,21 @@ function NewOrderSheet({ p, order, waited, busy, error, onAccept, onReject, onCl
     if (typing.current === 'price') scroll.current?.scrollTo({ y: Math.max(0, priceY.current - 8), animated: true });
     else if (typing.current === 'reason') scroll.current?.scrollToEnd({ animated: true });
   }, []);
-  useEffect(() => { const shown = Keyboard.addListener('keyboardDidShow', reveal); return () => shown.remove(); }, [reveal]);
+  // While the keyboard is up the sheet keeps only what the typing needs: «رفض الطلب» steps aside, and a tap
+  // outside the sheet closes the keyboard, not the order.
+  const [keyboardUp, setKeyboardUp] = useState(false);
+  useEffect(() => {
+    const shown = Keyboard.addListener('keyboardDidShow', () => { setKeyboardUp(true); setTimeout(reveal, 60); });
+    const hidden = Keyboard.addListener('keyboardDidHide', () => setKeyboardUp(false));
+    return () => { shown.remove(); hidden.remove(); };
+  }, [reveal]);
   const focus = (field: 'price' | 'reason') => { typing.current = field; setTimeout(reveal, 300); };
   const close = busy ? () => {} : onClose;
   const tag = (label: string, bg: string, fg: string) => <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: bg }}><Text style={{ color: fg, fontSize: 12, fontWeight: '900' }}>{label}</Text></View>;
 
   return <Modal transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={refusing && !busy ? () => setRefusing(false) : close}>
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined} style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: p.scrim }}>
-      <Pressable onPress={close} accessibilityLabel="إغلاق" style={{ flex: 1 }} />
+      <Pressable onPress={keyboardUp ? () => Keyboard.dismiss() : close} accessibilityLabel="إغلاق" style={{ flex: 1 }} />
       <View style={{ ...rtl, maxHeight: '92%', backgroundColor: p.sheet, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: p.border, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 16 + insets.bottom, gap: 12 }}>
         <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: p.border }} />
         <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, paddingBottom: 4 }}>
@@ -326,7 +333,7 @@ function NewOrderSheet({ p, order, waited, busy, error, onAccept, onReject, onCl
           <Pressable disabled={busy} onPress={() => setRefusing(false)} accessibilityRole="button" style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : 1 }}><Text style={{ color: p.muted, fontSize: 14.5, fontWeight: '800' }}>رجوع للطلب</Text></Pressable>
         </> : <>
           <SaveBtn p={p} label="قبول الطلب" disabled={!valid} busy={busy} onPress={() => onAccept(prep, amount)} />
-          <Pressable disabled={busy} onPress={() => { Keyboard.dismiss(); setRefusing(true); }} accessibilityRole="button" style={({ pressed }) => ({ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: p.danger, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : pressed ? 0.75 : 1 })}><Text style={{ color: p.danger, fontSize: 14.5, fontWeight: '900' }}>رفض الطلب</Text></Pressable>
+          {keyboardUp ? null : <Pressable disabled={busy} onPress={() => setRefusing(true)} accessibilityRole="button" style={({ pressed }) => ({ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: p.danger, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : pressed ? 0.75 : 1 })}><Text style={{ color: p.danger, fontSize: 14.5, fontWeight: '900' }}>رفض الطلب</Text></Pressable>}
         </>}
       </View>
     </KeyboardAvoidingView>
