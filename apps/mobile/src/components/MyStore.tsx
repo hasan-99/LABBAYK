@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Switch, TextInput, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
@@ -11,7 +11,8 @@ import { amountLabel, hoursLabel, isFixedMenuStore, isSoldOut, kindLabel, type S
 import { supabase } from '@/lib/supabase';
 
 // «محلّي»: the account an administrator linked to a shop edits that shop's catalogue here — its items (add, edit,
-// hide, photo) and its hours, address and phone. It stays an ordinary customer account: orders never come to it.
+// hide, photo) and its hours, address and phone. It stays an ordinary customer account; orders come to it only when
+// the administrators switched that on for the shop (see MyStoreOrders).
 // Everything goes through the my_store* functions; on a database without them the card is simply not shown.
 
 type MyShop = {
@@ -44,8 +45,10 @@ async function fetchMyShop(userId: string): Promise<Loaded> {
 }
 
 /** The «محلّي» card at the top of «حسابي». Draws nothing for an account that is not linked to a shop. */
-export function MyStoreCard({ userId, cardStyle, buttonStyle, buttonTextStyle, textColor, mutedColor, raisedColor, onOpen }: { userId: string; cardStyle: StyleProp<ViewStyle>; buttonStyle: StyleProp<ViewStyle>; buttonTextStyle: StyleProp<TextStyle>; textColor: string; mutedColor: string; raisedColor: string; onOpen: () => void }) {
+export function MyStoreCard({ userId, cardStyle, buttonStyle, buttonTextStyle, textColor, mutedColor, raisedColor, onOpen, ordersCount = 0, onOpenOrders, onShopFound }: { ordersCount?: number; onOpenOrders?: () => void; onShopFound?: () => void; userId: string; cardStyle: StyleProp<ViewStyle>; buttonStyle: StyleProp<ViewStyle>; buttonTextStyle: StyleProp<TextStyle>; textColor: string; mutedColor: string; raisedColor: string; onOpen: () => void }) {
   const [name, setName] = useState<string | null>(() => memory.get(userId)?.shop?.store.name ?? null);
+  const foundRef = useRef(onShopFound);
+  useEffect(() => { foundRef.current = onShopFound; }, [onShopFound]);
   useEffect(() => {
     let active = true;
     const known = memory.get(userId);
@@ -57,7 +60,7 @@ export function MyStoreCard({ userId, cardStyle, buttonStyle, buttonTextStyle, t
       }
       const loaded = await fetchMyShop(userId);
       if (!active) return;
-      if (loaded.kind === 'ready') setName(loaded.shop?.store.name ?? null);
+      if (loaded.kind === 'ready') { setName(loaded.shop?.store.name ?? null); if (loaded.shop) foundRef.current?.(); }
       else if (loaded.kind === 'off') setName(null);
     })();
     return () => { active = false; };
@@ -70,6 +73,7 @@ export function MyStoreCard({ userId, cardStyle, buttonStyle, buttonTextStyle, t
     </View>
     <Text style={{ color: mutedColor, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>عدّل أصنافك، ساعات العمل، والعنوان ورقم المحل.</Text>
     <Pressable onPress={onOpen} accessibilityRole="button" style={[buttonStyle, { marginTop: 0 }]}><Text style={buttonTextStyle}>إدارة محلّي</Text></Pressable>
+    {onOpenOrders ? <Pressable onPress={onOpenOrders} accessibilityRole="button" style={({ pressed }) => ({ minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: mutedColor, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.75 : 1 })}><Text style={{ color: textColor, fontSize: 15, fontWeight: '900' }}>طلبات المحل{ordersCount ? ` (${ordersCount})` : ''}</Text></Pressable> : null}
   </View>;
 }
 

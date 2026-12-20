@@ -485,8 +485,11 @@ function StoreOwnerCard({ p, storeId }: { p: Palette; storeId: string }) {
   const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState<'link' | string | null>(null);
   const [problem, setProblem] = useState('');
+  // «صاحب المحل بيقبل الطلبات»: null on a database without that flow (the switch is then not shown)
+  const [accepts, setAccepts] = useState<boolean | null>(null);
   const load = useCallback(async () => {
     if (!supabase) return;
+    void Promise.resolve(supabase.from('stores').select('owner_accepts_orders').eq('id', storeId).maybeSingle()).then(({ data, error }) => setAccepts(error || !data ? null : !!data.owner_accepts_orders), () => undefined);
     const list = await ownerCall(supabase.rpc('admin_store_managers', { p_store_id: storeId }));
     if (!list.error) { setState({ kind: 'ready', owners: readOwners(list.data), several: true }); return; }
     if (!isSchemaError(list.error)) { setState({ kind: 'failed' }); return; }
@@ -522,6 +525,19 @@ function StoreOwnerCard({ p, storeId }: { p: Palette; storeId: string }) {
     if (error) { setProblem('ما انفك الربط. تأكد من الاتصال وجرّب مرة ثانية.'); return; }
     setState({ kind: 'ready', owners: state.several ? readOwners(data) : [], several: state.several }); toast('انفك الربط. رجع حساب عادي.');
   };
+  const setAcceptsOrders = async (on: boolean) => {
+    if (busy || !supabase || accepts === null) return;
+    const sure = on
+      ? await confirmDialog('صاحب المحل يقبل الطلبات؟', 'كل طلب من هالمحل بتسعّرو، بيروح أول شي لصاحب المحل ليقبلو أو يرفضو، وبعدها للسائقين.', 'تفعيل')
+      : await confirmDialog('توقيف قبول صاحب المحل؟', 'طلبات هالمحل بترجع متل باقي المحلات: بتسعّرها وبتروح للسائقين فوراً.', 'توقيف', { danger: true });
+    if (!sure) return;
+    setBusy('accepts'); setProblem('');
+    const { error } = await ownerCall(supabase.rpc('admin_set_store_owner_accepts', { p_store_id: storeId, p_on: on }));
+    setBusy(null);
+    if (error) { setProblem(/no owner/i.test(error.message ?? '') ? 'اربط صاحب محل أول شي.' : 'ما انحفظ. تأكد من الاتصال وجرّب مرة ثانية.'); return; }
+    setAccepts(on);
+    toast(on ? 'تفعّل: طلبات هالمحل بتروح لصاحب المحل أول.' : 'توقّف: طلبات هالمحل بتروح للسائقين فوراً.');
+  };
   const cardStyle = { ...rtl, gap: 10, padding: 14, borderRadius: 19, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface } as const;
   const title = <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>صاحب المحل</Text>;
   const note = problem ? <View accessibilityLiveRegion="polite" style={{ padding: 11, borderRadius: 14, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg }}><Text style={{ color: p.danger, fontSize: 13.5, fontWeight: '800', lineHeight: 21, textAlign: 'right' }}>{problem}</Text></View> : null;
@@ -536,6 +552,13 @@ function StoreOwnerCard({ p, storeId }: { p: Palette; storeId: string }) {
       <Pressable disabled={busy !== null} onPress={() => void unlink(owner)} accessibilityRole="button" accessibilityLabel={`فك ربط ${owner.name || 'صاحب المحل'}`} style={{ minHeight: 42, minWidth: 92, paddingHorizontal: 12, borderRadius: 13, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg, alignItems: 'center', justifyContent: 'center', opacity: busy !== null && busy !== owner.user_id ? 0.5 : 1 }}>{busy === owner.user_id ? <ActivityIndicator color={p.danger} /> : <Text style={{ color: p.danger, fontSize: 13.5, fontWeight: '900' }}>فك الربط</Text>}</Pressable>
     </View>)}
     {owners.length ? <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{owners.length === 1 ? 'صار يشوف كرت «محلّي» بحسابو، وبيقدر يعدّل أصناف ومعلومات هالمحل بس.' : 'كل واحد منهن بيشوف كرت «محلّي» بحسابو، وبيقدر يعدّل أصناف ومعلومات هالمحل بس.'}</Text> : null}
+    {owners.length && accepts !== null ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 15, borderWidth: 1, borderColor: accepts ? p.okFg : p.border, backgroundColor: accepts ? p.okBg : p.raised }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+        <Text style={{ color: p.text, fontSize: 14.5, fontWeight: '900', textAlign: 'right' }}>صاحب المحل بيقبل الطلبات</Text>
+        <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right' }}>{accepts ? 'مفعّل: الطلب بعد التسعير بيروح لصاحب المحل، بيقبلو أو بيرفضو، وبعدها للسائقين.' : 'موقّف: الطلب بعد التسعير بيروح للسائقين فوراً متل باقي المحلات.'}</Text>
+      </View>
+      {busy === 'accepts' ? <ActivityIndicator color={p.accent} /> : <Switch value={accepts} disabled={busy !== null} onValueChange={(next) => void setAcceptsOrders(next)} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel="صاحب المحل بيقبل الطلبات" />}
+    </View> : null}
     {canAdd ? <>
       {owners.length ? <View style={{ height: 1, backgroundColor: p.border }} /> : null}
       <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{owners.length ? 'لتضيف صاحب محل تاني، اكتب رقم موبايلو. لازم يكون مسجّل بالتطبيق بنفس الرقم.' : 'اكتب رقم موبايلو. لازم يكون مسجّل بالتطبيق بنفس الرقم.'}</Text>
