@@ -2880,6 +2880,7 @@ type AdminStoreMeta = { names: Record<string, string> | null; areas: Record<stri
 let adminStoreMeta: { value: AdminStoreMeta; at: number } | null = null;
 let adminStoreMetaRequest: Promise<AdminStoreMeta> | null = null;
 function invalidateAdminStoreMeta() { adminStoreMeta = null; }
+type AdminShopChoice = { id: string; name: string; area: string; open: boolean; owner_answers: boolean };
 async function loadAdminStoreMeta(): Promise<AdminStoreMeta> {
   if (!supabase) return { names: null, areas: null, phones: null };
   if (adminStoreMeta && Date.now() - adminStoreMeta.at < 5 * 60 * 1000) return adminStoreMeta.value;
@@ -3891,6 +3892,12 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const [driverId, setDriverId] = useState('');
   const [busy, setBusy] = useState(false);
   const [pricingOpen, setPricingOpen] = useState(false);
+  // «وين يروح الطلب؟»: a written order stays ordinary, or the administrator hands it to an open shop he picks.
+  const [dest, setDest] = useState<'plain' | 'shop'>('plain');
+  const [destStoreId, setDestStoreId] = useState('');
+  const [shopFace, setShopFace] = useState(false);
+  const [shopQuery, setShopQuery] = useState('');
+  const [shopChoices, setShopChoices] = useState<'loading' | 'missing' | 'failed' | AdminShopChoice[] | null>(null);
   const initialised = useRef(false);
   const lastUnansweredOrderCheck = useRef(0);
 
@@ -4098,7 +4105,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     return { bg: color.raised, fg: color.muted };
   };
   const openSheet = useCallback((order: AdminMobileOrder) => {
-    setFee(order.delivery_quote_set_at ? String(order.delivery_fee_minor) : ''); setReason(''); setMode('all'); setDriverId(''); setPricingOpen(false); setStoreAcceptOpen(false); setTimelineOpen(false); setSheet(order);
+    setFee(order.delivery_quote_set_at ? String(order.delivery_fee_minor) : ''); setReason(''); setMode('all'); setDriverId(''); setDest('plain'); setDestStoreId(''); setShopFace(false); setShopQuery(''); setPricingOpen(false); setStoreAcceptOpen(false); setTimelineOpen(false); setSheet(order);
   }, []);
   useEffect(() => { onDetail(!!sheet, () => setSheet(null)); }, [sheet, onDetail]);
   useEffect(() => {
@@ -4302,15 +4309,39 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     setSheet(null); await refreshNow();
     setMessage(data ? `الطلب كمّل كطلب عادي وانبعت لـ ${data} سائق.` : 'الطلب كمّل كطلب عادي، بس ما في سائق متاح هلق. أعد الإرسال بس يتوفر سائق.');
   };
+  // A written order (no shop yet), or one its shop refused, can be handed to a shop from the pricing sheet.
+  const canPickShop = !!sheet && !sheet.driver_id && (storeRefused || (!sheetShop && !storeOrders[sheet.id] && ['requested', 'quoted'].includes(sheet.status)));
+  const viaShop = canPickShop && (dest === 'shop' || storeRefused);
+  const pickedShop = Array.isArray(shopChoices) ? shopChoices.find((shop) => shop.id === destStoreId) ?? null : null;
+  const loadShopChoices = async () => {
+    if (!supabase) return;
+    setShopChoices((current) => Array.isArray(current) ? current : 'loading');
+    const { data, error } = await Promise.resolve(supabase.rpc('admin_stores_for_order')).then((result) => result, () => ({ data: null, error: { message: 'network', code: '' } }));
+    if (error) { setShopChoices((current) => Array.isArray(current) ? current : error.code === 'PGRST202' || isSchemaError(error) ? 'missing' : 'failed'); return; }
+    setShopChoices(Array.isArray(data) ? data as AdminShopChoice[] : []);
+  };
+  const openShopFace = () => { setShopQuery(''); setShopFace(true); void loadShopChoices(); };
   const priceAndRoute = async () => {
     if (!supabase || !sheet) return;
     const amount = Number(fee);
     if (!fee || !Number.isSafeInteger(amount) || amount < 0 || amount > 100000000) { setMessage('أدخل أجرة توصيل صحيحة.'); return; }
-    const oneDriver = mode === 'driver' && !toStore;
+    if (viaShop && !pickedShop) { setMessage('اختار المحل يلي بدك تبعتلو الطلب.'); return; }
+    const oneDriver = mode === 'driver';
     if (oneDriver && !driverId) { setMessage('اختر السائق الذي تريد إسناد الطلب له.'); return; }
+    const ownerFirst = viaShop ? !!pickedShop?.owner_answers : toStore;
+    const target = viaShop ? pickedShop?.name ?? 'المحل' : 'المحل';
     setBusy(true);
-    const { data, error } = await supabase.rpc('admin_price_and_dispatch_checked', { p_order_id: sheet.id, p_expected_quote_at: sheet.delivery_quote_set_at, p_fee_minor: amount, p_driver_id: oneDriver ? driverId : null, p_reason: reason.trim() });
+    const { data, error } = viaShop && pickedShop
+      ? await supabase.rpc('admin_send_order_to_store', { p_order_id: sheet.id, p_store_id: pickedShop.id, p_fee_minor: amount, p_driver_id: oneDriver ? driverId : null, p_reason: reason.trim(), p_expected_quote_at: sheet.delivery_quote_set_at })
+      : await supabase.rpc('admin_price_and_dispatch_checked', { p_order_id: sheet.id, p_expected_quote_at: sheet.delivery_quote_set_at, p_fee_minor: amount, p_driver_id: oneDriver ? driverId : null, p_reason: reason.trim() });
     setBusy(false);
+    if (viaShop && error) {
+      if (error.code === 'PGRST202' || isSchemaError(error)) { setMessage('تحويل الطلب لمحل بدو تحديث لقاعدة البيانات أول (admin_sends_order_to_store).'); return; }
+      if (/Store is closed now|Store not available/.test(error.message)) { setShopChoices(null); setDestStoreId(''); setMessage(`${target} مسكّر أو مو متاح هلق. اختار محل تاني.`); return; }
+      if (/Store rejected this order/.test(error.message)) { setDestStoreId(''); setMessage('هالمحل رفض الطلب. اختار محل تاني.'); return; }
+      if (/Order already belongs to a store/.test(error.message)) { setSheet(null); setPricingOpen(false); await refreshNow(); setMessage('الطلب صار تابع لمحل. افتحو من جديد.'); return; }
+    }
+    if (error?.message?.includes('Selected driver is not available')) { setMessage('السائق يلي اخترتو مو متصل هلق. اختار غيرو أو ابعت للكل.'); return; }
     if (error?.message?.includes('Store rejected this order')) { setPricingOpen(false); setMessage('المحل رفض هالطلب. كمّلو كطلب عادي أو الغيه من صفحة الطلب.'); return; }
     if (error?.message === 'Order quote changed') {
       setSheet(null); setPricingOpen(false); await refreshNow();
@@ -4318,7 +4349,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     }
     if (error) { setMessage('ما قدرنا نحفظ الأجرة أو نرسل الطلب. تأكد من توفر السائق وحاول مرة ثانية.'); return; }
     setSheet(null); setPricingOpen(false); await refreshNow();
-    setMessage(data === -1 ? 'تم التسعير والطلب راح لصاحب المحل. جوالو عم يرن لحتى يقبل أو يرفض.' : mode === 'driver' ? 'تم تحديد الأجرة وإرسال الطلب للسائق المحدد، بانتظار رده.' : data ? `تم إرسال العرض إلى ${data} سائق متاح؛ أول من يقبل يحصل على الطلب.` : 'تم حفظ الأجرة، ولا يوجد سائق متاح حالياً. أعد الإرسال عند توفر سائق.');
+    setMessage(data === -1 ? `تم التسعير والطلب راح لصاحب ${target}. جوالو عم يرن لحتى يقبل أو يرفض، ${oneDriver ? `وبس يقبل بيروح العرض لـ${nameOf(driverId)} بس.` : 'وبس يقبل بيروح للسائقين المتاحين.'}` : !ownerFirst && viaShop && !oneDriver ? (data ? `الطلب تحوّل لـ${target} وانبعت لـ ${data} سائق متاح؛ أول من يقبل يحصل عليه.` : `الطلب تحوّل لـ${target}، بس ما في سائق متاح هلق. أعد الإرسال بس يتوفر سائق.`) : mode === 'driver' ? 'تم تحديد الأجرة وإرسال الطلب للسائق المحدد، بانتظار رده.' : data ? `تم إرسال العرض إلى ${data} سائق متاح؛ أول من يقبل يحصل على الطلب.` : 'تم حفظ الأجرة، ولا يوجد سائق متاح حالياً. أعد الإرسال عند توفر سائق.');
   };
 
   const input = { minHeight: 50, paddingHorizontal: 14, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, textAlign: 'left' as const, fontSize: 15 } as const;
@@ -4395,6 +4426,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
             {alert('bad', `${shopName} رفض الطلب. السبب: ${storeInfo.reason ?? 'ما انكتب سبب'}`)}
             <Text style={{ color: color.muted, fontSize: 13, lineHeight: 21, ...rtlText }}>الطلب لسا عندك، والزبون عرف إنو المحل اعتذر وإنك عم تشوف حل. اختار:</Text>
             <Pressable disabled={storeBusy || !online} onPress={() => void continueAsOrdinary()} accessibilityRole="button" style={({ pressed }) => ({ minHeight: 52, borderRadius: 16, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, opacity: storeBusy || !online ? 0.55 : pressed ? 0.8 : 1 })}>{storeBusy ? <ActivityIndicator size="small" color={color.background} /> : <Text style={{ color: color.background, fontSize: 15.5, fontWeight: '900' }}>كمّل كطلب عادي من أقرب محل</Text>}</Pressable>
+            <Pressable disabled={storeBusy || !online} onPress={() => { setDest('shop'); setDestStoreId(''); setPricingOpen(true); openShopFace(); }} accessibilityRole="button" style={({ pressed }) => ({ minHeight: 48, borderRadius: 16, borderWidth: 1.5, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center', opacity: storeBusy || !online ? 0.55 : pressed ? 0.8 : 1 })}><Text style={{ color: color.text, fontSize: 15, fontWeight: '900' }}>ابعتو لمحل تاني</Text></Pressable>
             <Pressable disabled={storeBusy || cancelling || !online} onPress={() => setCancelOpen(true)} accessibilityRole="button" style={({ pressed }) => ({ minHeight: 48, borderRadius: 16, borderWidth: 1.5, borderColor: alertTone.bad.fg, alignItems: 'center', justifyContent: 'center', opacity: storeBusy || cancelling || !online ? 0.55 : pressed ? 0.8 : 1 })}><Text style={{ color: alertTone.bad.fg, fontSize: 15, fontWeight: '900' }}>ألغِ الطلب مع سبب</Text></Pressable>
           </View> : storeInfo?.status === 'rejected' ? alert('bad', `${shopName} رفض الطلب. السبب: ${storeInfo.reason ?? 'ما انكتب سبب'}`) : null}
           {atStore && storeInfo ? <View style={[card, { padding: 14, gap: 10, borderColor: storeLate ? alertTone.warn.line : color.border }]}>
@@ -4550,6 +4582,38 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
           <View style={{ alignSelf: 'center', width: 42, height: 4, borderRadius: 2, backgroundColor: color.border, marginTop: 10 }} />
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 6 }}><View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 19, fontWeight: '900' }}>سعّر وأرسل</Text><Text numberOfLines={1} style={{ color: color.muted, fontSize: 13 }}>طلب #{sheet.id.slice(0, 6)} · {customerTitle(sheet)}{addressLine ? ` · ${addressLine.split(' · ')[0]}` : ''}</Text></View><Pressable onPress={() => setPricingOpen(false)} accessibilityRole="button" accessibilityLabel="إغلاق" style={{ width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 18 }}>✕</Text></Pressable></View>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 10 }}>
+            {shopFace ? <>
+              <Text style={{ color: color.text, fontSize: 15.5, fontWeight: '900', textAlign: 'left' }}>اختار المحل</Text>
+              <TextInput value={shopQuery} onChangeText={setShopQuery} placeholder="ابحث باسم المحل" placeholderTextColor={color.muted} accessibilityLabel="ابحث باسم المحل" style={{ minHeight: 48, borderRadius: 13, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, fontSize: 15, paddingHorizontal: 13, textAlign: 'right', writingDirection: 'rtl' }} />
+              {shopChoices === 'loading' || shopChoices === null ? <ActivityIndicator color={color.primary} style={{ marginVertical: 18 }} />
+                : shopChoices === 'missing' ? alert('warn', 'تحويل الطلب لمحل بدو تحديث لقاعدة البيانات أول (admin_sends_order_to_store).')
+                : shopChoices === 'failed' ? <View style={{ gap: 8 }}>{alert('bad', 'ما قدرنا نجيب المحلات. تأكد من الاتصال.')}<Pressable onPress={() => { setShopChoices(null); void loadShopChoices(); }} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 14, fontWeight: '800' }}>جرّب مرة تانية</Text></Pressable></View>
+                : (() => {
+                  const query = shopQuery.trim();
+                  const refusedBy = storeRefused ? sheetShop?.storeId : null;
+                  const list = shopChoices.filter((shop) => !query || shop.name.includes(query) || shop.area.includes(query));
+                  if (!list.length) return <Text style={{ color: color.muted, fontSize: 13.5, textAlign: 'left', paddingVertical: 10 }}>{shopChoices.length ? 'ما في محل بهالاسم.' : 'ما في محلات ظاهرة هلق.'}</Text>;
+                  return <View style={{ gap: 7 }}>{list.map((shop) => {
+                    const refused = shop.id === refusedBy; const usable = shop.open && !refused; const on = shop.id === destStoreId;
+                    return <Pressable key={shop.id} disabled={!usable} onPress={() => { setDestStoreId(shop.id); setShopFace(false); }} accessibilityRole="button" accessibilityLabel={`اختار ${shop.name}`} accessibilityState={{ disabled: !usable, selected: on }} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 60, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 13, borderWidth: 1, borderColor: on ? color.primary : color.border, backgroundColor: on ? color.raised : color.surface, opacity: !usable ? 0.5 : pressed ? 0.8 : 1 })}>
+                      <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-start' }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 15, fontWeight: '900' }}>{shop.name}</Text><Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5 }}>{refused ? 'رفض هالطلب' : shop.owner_answers ? 'صاحبو بيستقبل الطلبات' : 'بيروح للسائقين دغري'}{shop.area ? ` · ${shop.area}` : ''}</Text></View>
+                      <View style={{ paddingHorizontal: 10, minHeight: 26, borderRadius: 9, justifyContent: 'center', backgroundColor: shop.open ? adminTone.ok.bg : adminTone.bad.bg }}><Text style={{ color: shop.open ? adminTone.ok.fg : adminTone.bad.fg, fontSize: 12, fontWeight: '900' }}>{shop.open ? 'مفتوح' : 'مسكّر'}</Text></View>
+                    </Pressable>; })}</View>;
+                })()}
+              <Pressable onPress={() => setShopFace(false)} accessibilityRole="button" style={{ minHeight: 46, borderRadius: 13, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 14.5, fontWeight: '800' }}>رجوع</Text></Pressable>
+            </> : <>
+            {canPickShop ? <>
+              <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'left' }}>{storeRefused ? 'ابعتو لمحل تاني' : 'وين يروح الطلب؟'}</Text>
+              {storeRefused ? null : <View style={{ flexDirection: 'row', gap: 7 }}>
+                <Pressable onPress={() => setDest('plain')} accessibilityRole="radio" accessibilityState={{ selected: dest === 'plain' }} style={segment(dest === 'plain')}><Text style={{ color: dest === 'plain' ? color.background : color.text, fontSize: 13.5, fontWeight: '800' }}>طلب عادي</Text></Pressable>
+                <Pressable onPress={() => { setDest('shop'); if (!destStoreId) openShopFace(); }} accessibilityRole="radio" accessibilityState={{ selected: dest === 'shop' }} style={segment(dest === 'shop')}><Text style={{ color: dest === 'shop' ? color.background : color.text, fontSize: 13.5, fontWeight: '800' }}>من محل معيّن</Text></Pressable>
+              </View>}
+              {viaShop ? <Pressable onPress={openShopFace} accessibilityRole="button" accessibilityLabel={pickedShop ? `المحل: ${pickedShop.name}، تغيير` : 'اختار المحل'} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, minHeight: 52, paddingHorizontal: 13, borderRadius: 13, borderWidth: 1, borderColor: pickedShop ? color.primary : color.border, backgroundColor: color.raised, opacity: pressed ? 0.8 : 1 })}>
+                <Text numberOfLines={1} style={{ flex: 1, color: pickedShop ? color.text : color.muted, fontSize: 15, fontWeight: '900', textAlign: 'left' }}>{pickedShop ? `🏪 ${pickedShop.name}` : 'اختار المحل'}</Text>
+                <Text style={{ color: color.muted, fontSize: 13, fontWeight: '800' }}>{pickedShop ? 'تغيير' : 'اختيار'}</Text>
+              </Pressable> : null}
+              <View style={{ height: 1, backgroundColor: color.border, marginVertical: 2 }} />
+            </> : null}
             <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'left' }}>أجرة التوصيل</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, borderRadius: 13, paddingHorizontal: 8 }}>
               <Pressable onPress={() => setFee(String(Math.min(100000000, (Number(fee) || 0) + 1000)))} accessibilityRole="button" accessibilityLabel="زِد ألف" style={{ width: 44, height: 44, borderRadius: 12, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 22, fontWeight: '900' }}>+</Text></Pressable>
@@ -4559,19 +4623,20 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
             </View>
             <View style={{ flexDirection: 'row', gap: 6 }}>{[10000, 15000, 20000, 25000].map((amount) => <Pressable key={amount} onPress={() => setFee(String(amount))} accessibilityRole="button" style={{ flex: 1, minHeight: 38, borderRadius: 10, borderWidth: 1, borderColor: fee === String(amount) ? color.primary : color.border, backgroundColor: fee === String(amount) ? color.raised : color.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: fee === String(amount) ? color.primary : color.muted, fontSize: 12.5, fontWeight: '800' }}>{numberFormatter.format(amount)}</Text></Pressable>)}</View>
             <View style={{ height: 1, backgroundColor: color.border, marginVertical: 2 }} />
-            {toStore ? alert('warn', `صاحب ${shopName} بيقبل الطلبات: بعد التسعير بيروح الطلب لصاحب المحل ليقبلو أو يرفضو، وبس يقبل بيروح للسائقين.`) : <>
+            {toStore ? alert('warn', `صاحب ${shopName} بيقبل الطلبات: بعد التسعير بيروح الطلب لصاحب المحل ليقبلو أو يرفضو، وبس يقبل بيروح للسائق يلي بتختارو هون.`) : null}
+            {viaShop && pickedShop ? alert('warn', pickedShop.owner_answers ? `صاحب ${pickedShop.name} بيقبل الطلبات: الطلب بيروح لعندو أول وبيرن جوالو، وبس يقبل ويحط السعر بيروح للسائق يلي بتختارو هون.` : `صاحب ${pickedShop.name} ما بيستقبل طلبات: الطلب بيروح للسائقين دغري كطلب من هالمحل.`) : null}
             <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'left' }}>لمين نبعتو؟</Text>
             <View style={{ flexDirection: 'row', gap: 7 }}>
               <Pressable onPress={() => setMode('all')} accessibilityRole="radio" accessibilityState={{ selected: mode === 'all' }} style={segment(mode === 'all')}><Text style={{ color: mode === 'all' ? color.background : color.text, fontSize: 13.5, fontWeight: '800' }}>كل المتاحين · {drivers.length}</Text></Pressable>
               <Pressable onPress={() => setMode('driver')} accessibilityRole="radio" accessibilityState={{ selected: mode === 'driver' }} style={segment(mode === 'driver')}><Text style={{ color: mode === 'driver' ? color.background : color.text, fontSize: 13.5, fontWeight: '800' }}>سائق محدد</Text></Pressable>
             </View>
             {mode === 'driver' && (drivers.length ? <View style={{ gap: 6 }}>{drivers.map((driver) => { const on = driverId === driver.user_id; return <Pressable key={driver.user_id} onPress={() => setDriverId(driver.user_id)} accessibilityRole="radio" accessibilityState={{ selected: on }} style={{ flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 46, paddingHorizontal: 11, borderRadius: 12, borderWidth: 1, borderColor: on ? color.primary : color.border, backgroundColor: on ? color.raised : color.surface }}><View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: on ? color.primary : color.border, alignItems: 'center', justifyContent: 'center' }}>{on ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: color.primary }} /> : null}</View><View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 14, fontWeight: '900' }}>{nameOf(driver.user_id)}</Text><Text style={{ color: color.muted, fontSize: 12 }}>{driver.vehicle_description || 'بدون وصف'} · متصل</Text></View></Pressable>; })}</View> : <Text style={{ color: '#F0CC83', fontSize: 13, textAlign: 'left' }}>ما في سائق متاح حالياً. فيك ترسل للجميع لما يتوفر سائق.</Text>)}
+          <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'left' }}>{(() => { const f = Number(fee) || 0; const ownerFirst = viaShop ? !!pickedShop?.owner_answers : toStore; const lead = ownerFirst ? 'بس يقبل صاحب المحل، ' : ''; const who = mode === 'driver' ? (chosenDriver ? `${lead}بيوصل العرض لـ${nameOf(chosenDriver.user_id)} بس، وعنده 10 دقايق يرد.` : 'اختار السائق اللي بدك تبعتلو.') : `${lead}بيوصل العرض لكل السائقين المتاحين، وأول واحد بيقبل بياخدو.`; return (sheetWelcome ? `هدية الترحيب: توصيل هالطلب ببلاش للزبون، بيدفع ثمن المشتريات بس، وإنت بتتفاهم مع السائق يدوياً.` : `الزبون بيدفع ثمن المشتريات + ${f > 0 ? `${numberFormatter.format(f)} ل.س ` : ''}أجرة توصيل.`) + '\n' + who; })()}</Text>
             </>}
-          <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'left' }}>{(() => { const f = Number(fee) || 0; const who = mode === 'driver' ? (chosenDriver ? `بيوصل العرض لـ${nameOf(chosenDriver.user_id)} بس، وعنده 10 دقايق يرد.` : 'اختار السائق اللي بدك تبعتلو.') : 'بيوصل العرض لكل السائقين المتاحين، وأول واحد بيقبل بياخدو.'; return (sheetWelcome ? `هدية الترحيب: توصيل هالطلب ببلاش للزبون، بيدفع ثمن المشتريات بس، وإنت بتتفاهم مع السائق يدوياً.` : `الزبون بيدفع ثمن المشتريات + ${f > 0 ? `${numberFormatter.format(f)} ل.س ` : ''}أجرة توصيل.`) + (toStore ? '' : '\n' + who); })()}</Text>
           </ScrollView>
-          <View style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 18 + insets.bottom, borderTopWidth: 1, borderTopColor: color.border }}>
-            <Pressable disabled={busy || !online} onPress={() => void priceAndRoute()} accessibilityRole="button" style={{ minHeight: 54, borderRadius: 17, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy || !online ? 0.55 : 1 }}>{busy ? <ActivityIndicator size="small" color={color.background} /> : null}<Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>{busy ? 'عم نحفظ ونرسل…' : toStore ? 'سعّر وابعت للمحل' : mode === 'driver' ? (chosenDriver ? `سعّر وأسند لـ${nameOf(chosenDriver.user_id)}` : 'سعّر وأسند للسائق') : 'سعّر وأرسل للكل'}</Text></Pressable>
-          </View>
+          {shopFace ? null : <View style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 18 + insets.bottom, borderTopWidth: 1, borderTopColor: color.border }}>
+            <Pressable disabled={busy || !online} onPress={() => void priceAndRoute()} accessibilityRole="button" style={{ minHeight: 54, borderRadius: 17, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: busy || !online ? 0.55 : 1 }}>{busy ? <ActivityIndicator size="small" color={color.background} /> : null}<Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>{busy ? 'عم نحفظ ونرسل…' : viaShop ? (pickedShop ? `سعّر وابعت لـ${pickedShop.name}` : 'اختار المحل أول') : toStore ? 'سعّر وابعت للمحل' : mode === 'driver' ? (chosenDriver ? `سعّر وأسند لـ${nameOf(chosenDriver.user_id)}` : 'سعّر وأسند للسائق') : 'سعّر وأرسل للكل'}</Text></Pressable>
+          </View>}
           </View>
           </KeyboardAvoidingView>
           </Modal>
