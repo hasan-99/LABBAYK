@@ -55,9 +55,8 @@ import { AppText as Text } from '@/components/AppText';
 import { DeliveryArrivalCard, DeliveryCountdownCard, DeliveryCountdownChip } from '@/components/DeliveryCountdown';
 import { hasCountdown } from '@/lib/delivery-countdown';
 import { HomeGreeting } from '@/components/HomeGreeting';
-import { AdminLookRow } from '@/components/AdminLookRow';
 import { FlyLayer, TabHop, TabPill, useShake, Wiggle } from '@/components/Motion';
-import { useAppLookSync, useLivingLook } from '@/lib/app-look';
+import { useLivingLook } from '@/lib/app-look';
 import { ToastProvider, useAppToast, useToastMessage } from '@/components/Toast';
 import { OnboardingFlow } from '@/components/Onboarding';
 import { StoreBasket, StoreCelebration, StoreCirclesRow, StoreLogoBadge, StoresFlow, type Celebration } from '@/components/Stores';
@@ -3767,7 +3766,6 @@ function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnre
       {hours ? <AdminListRow title="أوقات التوصيل" hint={hours.hint} symbol={{ ios: 'clock', android: 'schedule', web: 'schedule' }} onPress={() => onOpen('hours')} trailing={<AdminPill label={hours.open ? 'مفتوح هلق' : 'مسكّر هلق'} tone={hours.open ? 'ok' : 'bad'} />} /> : null}
       <AdminListRow title="إشعار للزباين" hint="اكتب عنوان ونص وابعتو لكل الزباين" symbol={{ ios: 'megaphone', android: 'campaign', web: 'campaign' }} onPress={() => onOpen('announce')} />
       <AdminListRow title="حظر زبون من الطلب" hint="ابحث بالرقم أو الإيميل وامنعو يبعت طلبات" symbol={{ ios: 'person.crop.circle.badge.xmark', android: 'person_off', web: 'person_off' }} onPress={() => onOpen('blocks')} />
-      <AdminLookRow palette={color} />
       <AdminListRow title="عروض لَبّيك" hint="هدية الترحيب: أول الطلبات توصيلها ببلاش" symbol={{ ios: 'gift', android: 'redeem', web: 'redeem' }} onPress={() => onOpen('offers')} trailing={welcomeOn === null ? undefined : <AdminPill label={welcomeOn ? 'شغّال' : 'موقوف'} tone={welcomeOn ? 'ok' : 'mute'} />} />
     </AdminGroup>
     <AdminGroup title="التطبيق">
@@ -4792,7 +4790,6 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   // The check-before-sending window: 'ask' before the order goes, 'done' once it has arrived.
   const [confirm, setConfirm] = useState<'ask' | 'done' | null>(null);
   const delivery = useDeliveryStatus(true);
-  useAppLookSync(true);
   const living = useLivingLook();
   const [shakeX, shakeOrderField] = useShake();
   // «تغيير» in that window opens the address page; coming back from it reopens the window.
