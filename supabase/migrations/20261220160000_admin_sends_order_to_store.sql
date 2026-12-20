@@ -24,6 +24,10 @@
 
 alter table public.orders add column if not exists store_driver_id uuid;
 alter table public.orders add column if not exists store_assigned_by uuid;
+-- the offer to the chosen driver: when it went out, how many times he was rung again, and when
+alter table public.orders add column if not exists store_driver_offered_at timestamptz;
+alter table public.orders add column if not exists store_driver_rings integer;
+alter table public.orders add column if not exists store_driver_rung_at timestamptz;
 -- already there after «store_order_followups»; repeated so this file never depends on it
 alter table public.orders add column if not exists store_reject_nag_at timestamptz;
 alter table public.orders add column if not exists store_prep_nag_at timestamptz;
@@ -31,7 +35,7 @@ alter table public.orders add column if not exists store_prep_nag_at timestamptz
 -- ---------------------------------------------------------------- 1. the offer after the shop accepts
 create or replace function private.offer_store_order_to_drivers(p_order_id uuid)
 returns integer language plpgsql security definer set search_path = '' as $$
-declare v_count integer; v_driver uuid;
+declare v_count integer; v_driver uuid; v_event bigint; v_name text; v_store text; v_no text;
 begin
   select o.store_driver_id into v_driver from public.orders o where o.id = p_order_id;
   if v_driver is not null and exists (
@@ -48,7 +52,9 @@ begin
       values (p_order_id, v_driver, now() + interval '10 minutes')
       on conflict (order_id, driver_id) do update set status = 'pending', expires_at = excluded.expires_at, created_at = now(), responded_at = null
         where public.order_offers.status <> 'accepted';
-    update public.orders set status = 'searching', offers_widen_at = null where id = p_order_id;
+    update public.orders set status = 'searching', offers_widen_at = null,
+      store_driver_offered_at = now(), store_driver_rings = 0, store_driver_rung_at = null
+      where id = p_order_id;
     return 1;
   end if;
 
@@ -62,7 +68,26 @@ begin
     on conflict (order_id, driver_id) do update set status = 'pending', expires_at = excluded.expires_at, created_at = now(), responded_at = null
       where public.order_offers.status <> 'accepted';
   get diagnostics v_count = row_count;
-  update public.orders set status = 'searching', offers_widen_at = null where id = p_order_id;
+  update public.orders set status = 'searching', offers_widen_at = null,
+    store_driver_id = null, store_driver_offered_at = null, store_driver_rings = null, store_driver_rung_at = null
+    where id = p_order_id;
+
+  if v_driver is not null then
+    -- the picked driver went offline or is full: the order went to everyone, and the administration is told
+    select coalesce(nullif(btrim(p.display_name), ''), 'السائق') into v_name from public.profiles p where p.id = v_driver;
+    select s.name into v_store from public.orders o join public.stores s on s.id = o.store_id where o.id = p_order_id;
+    v_no := left(p_order_id::text, 6);
+    insert into public.order_events(order_id, event_type, details)
+      values (p_order_id, 'no_driver_response', jsonb_build_object('reason', 'chosen_driver_unavailable', 'driver_id', v_driver, 'offered_driver_count', v_count))
+      returning id into v_event;
+    insert into public.notifications(recipient_id, order_id, source_event_id, event_type, title, body)
+      select ur.user_id, p_order_id, v_event, 'no_driver_response', '🔔 السائق يلي اخترتو مو متاح',
+        coalesce(v_name, 'السائق') || ' مو متاح هلق، ' || case when v_count > 0
+          then 'فالطلب #' || v_no || coalesce(' من ' || v_store, '') || ' راح لكل السائقين المتاحين (' || v_count || ').'
+          else 'وما في ولا سائق متاح للطلب #' || v_no || coalesce(' من ' || v_store, '') || '. أسندو لسائق بس يتوفر.' end
+      from public.user_roles ur where ur.role = 'super_admin'
+      on conflict (recipient_id, source_event_id) where source_event_id is not null do nothing;
+  end if;
   return v_count;
 end;
 $$;
@@ -92,10 +117,13 @@ begin
         join public.user_roles ur on ur.user_id = dp.user_id and ur.role = 'driver'
         where dp.user_id = p_driver_id and dp.review_status = 'approved' and dp.is_online
       ) then raise exception 'Selected driver is not available'; end if;
-      update public.orders set store_driver_id = p_driver_id where id = p_order_id;
+      update public.orders set store_driver_id = p_driver_id, store_driver_offered_at = null, store_driver_rings = null, store_driver_rung_at = null
+        where id = p_order_id;
       return private.send_order_to_store(p_order_id, p_fee_minor, p_reason);
     end if;
   end if;
+  -- a fresh dispatch by the administration: the earlier single-driver offer is no longer followed
+  update public.orders set store_driver_offered_at = null where id = p_order_id and store_driver_offered_at is not null;
   return private.admin_price_and_dispatch_order(p_order_id, p_fee_minor, p_driver_id, p_reason);
 end;
 $checked$;
@@ -166,6 +194,7 @@ begin
     store_last_nag_at = null, store_admin_alerted_at = null, store_no_driver_alerted_at = null,
     store_reject_nag_at = null, store_prep_nag_at = null, store_accepted_by_admin = false,
     store_assigned_by = v_actor, store_driver_id = p_driver_id,
+    store_driver_offered_at = null, store_driver_rings = null, store_driver_rung_at = null,
     request_text = coalesce(v_text, request_text)
     where id = p_order_id;
   insert into public.admin_audit_log(actor_id, action, entity_type, entity_id, reason, before_data, after_data)
@@ -181,5 +210,134 @@ end;
 $$;
 revoke all on function public.admin_send_order_to_store(uuid,uuid,bigint,uuid,text,timestamptz,text) from public, anon;
 grant execute on function public.admin_send_order_to_store(uuid,uuid,bigint,uuid,text,timestamptz,text) to authenticated;
+
+-- ---------------------------------------------------------------- the per-minute job, with the chosen driver
+-- Same as «store_owner_accepts_orders», plus: (b) leaves alone an order waiting on the picked driver, and (c) follows it.
+create or replace function private.nag_store_orders()
+returns integer language plpgsql security definer set search_path = '' as $$
+declare v_order record; v_event bigint; v_count integer := 0; v_minutes integer; v_no text;
+begin
+  -- a. the shop has not answered: ring its owners again; after 5 minutes tell the administrators once
+  for v_order in
+    select o.id, o.store_id, o.store_sent_at, o.store_admin_alerted_at, coalesce(s.name, 'المحل') as store_name
+    from public.orders o left join public.stores s on s.id = o.store_id
+    where o.store_status = 'new' and o.status = 'quoted' and o.driver_id is null and o.store_id is not null
+      and o.store_sent_at is not null and o.store_sent_at > now() - interval '60 minutes'
+      and coalesce(o.store_last_nag_at, o.store_sent_at) <= now() - interval '55 seconds'
+    order by o.store_sent_at
+    for update of o skip locked
+  loop
+    v_minutes := greatest(1, floor(extract(epoch from now() - v_order.store_sent_at) / 60)::integer);
+    v_no := left(v_order.id::text, 6);
+    insert into public.order_events(order_id, event_type, details)
+      values (v_order.id, 'store_unanswered', jsonb_build_object('store_id', v_order.store_id, 'minutes', v_minutes))
+      returning id into v_event;
+    insert into public.notifications(recipient_id, order_id, source_event_id, event_type, title, body)
+      select m.user_id, v_order.id, v_event, 'store_unanswered', '🔔 طلب ناطر ردّك',
+        'الطلب #' || v_no || ' ناطر ردّك من ' || v_minutes || ' دقيقة. اقبلو أو ارفضو.'
+      from public.store_managers m where m.store_id = v_order.store_id
+      on conflict (recipient_id, source_event_id) where source_event_id is not null do nothing;
+    if v_order.store_admin_alerted_at is null and v_order.store_sent_at <= now() - interval '5 minutes' then
+      insert into public.notifications(recipient_id, order_id, source_event_id, event_type, title, body)
+        select ur.user_id, v_order.id, v_event, 'store_unanswered_admin', '🔔 المحل ما رد عالطلب',
+          v_order.store_name || ' ما رد عالطلب #' || v_no || ' من 5 دقايق. تواصل معو، أو اقبل الطلب عنو.'
+        from public.user_roles ur where ur.role = 'super_admin'
+        on conflict (recipient_id, source_event_id) where source_event_id is not null do nothing;
+      update public.orders set store_admin_alerted_at = now(), store_last_nag_at = now() where id = v_order.id;
+    else
+      update public.orders set store_last_nag_at = now() where id = v_order.id;
+    end if;
+    v_count := v_count + 1;
+  end loop;
+
+  -- b. the shop accepted but no driver took the order for 3 minutes: ring the drivers again, tell the administrators
+  for v_order in
+    select o.id, coalesce(s.name, 'المحل') as store_name
+    from public.orders o left join public.stores s on s.id = o.store_id
+    where o.store_status in ('preparing', 'ready') and o.status = 'searching' and o.driver_id is null
+      and o.store_responded_at is not null and o.store_responded_at <= now() - interval '3 minutes'
+      and o.store_responded_at > now() - interval '60 minutes'
+      and o.store_no_driver_alerted_at is null
+      -- an order waiting on the one driver the administration picked is handled in (c)
+      and not (o.store_driver_offered_at is not null and exists (
+        select 1 from public.order_offers oo where oo.order_id = o.id and oo.driver_id = o.store_driver_id
+          and oo.status = 'pending' and oo.expires_at > now()))
+    for update of o skip locked
+  loop
+    v_no := left(v_order.id::text, 6);
+    insert into public.order_events(order_id, event_type, details)
+      values (v_order.id, 'no_driver_response', jsonb_build_object('reason', 'store_order_three_minutes'))
+      returning id into v_event;
+    -- drivers who already have the offer: a second ring, and more time to answer
+    insert into public.notifications(recipient_id, order_id, source_event_id, event_type, title, body)
+      select oo.driver_id, v_order.id, v_event, 'offer_received', '🔔 طلب لسا بلا سائق',
+        'الطلب من ' || v_order.store_name || ' لسا ناطر سائق. افتح العروض واقبلو.'
+      from public.order_offers oo where oo.order_id = v_order.id and oo.status = 'pending' and oo.expires_at > now()
+      on conflict (recipient_id, source_event_id) where source_event_id is not null do nothing;
+    update public.order_offers set expires_at = now() + interval '10 minutes'
+      where order_id = v_order.id and status = 'pending' and expires_at > now();
+    -- drivers who came online since, or whose offer ran out (a driver who said no is left alone)
+    insert into public.order_offers(order_id, driver_id, expires_at)
+      select v_order.id, dp.user_id, now() + interval '10 minutes'
+      from public.driver_profiles dp
+      join public.user_roles ur on ur.user_id = dp.user_id and ur.role = 'driver'
+      where dp.review_status = 'approved' and dp.is_online
+        and (select count(*) from public.orders b where b.driver_id = dp.user_id
+              and b.status in ('accepted','assigned','shopping','awaiting_approval','purchased','delivering')) < 2
+      on conflict (order_id, driver_id) do update set status = 'pending', expires_at = excluded.expires_at, created_at = now(), responded_at = null
+        where public.order_offers.status = 'expired'
+          or (public.order_offers.status = 'pending' and public.order_offers.expires_at <= now());
+    insert into public.notifications(recipient_id, order_id, source_event_id, event_type, title, body)
+      select ur.user_id, v_order.id, v_event, 'no_driver_response', 'طلب محل ما حدا قبلو',
+        'ما حدا من السائقين قبل الطلب #' || v_no || ' من ' || v_order.store_name || ' من 3 دقايق. رنّينا عليهن مرة تانية. أسندو لسائق إذا لزم.'
+      from public.user_roles ur where ur.role = 'super_admin'
+      on conflict (recipient_id, source_event_id) where source_event_id is not null do nothing;
+    update public.orders set store_no_driver_alerted_at = now() where id = v_order.id;
+    v_count := v_count + 1;
+  end loop;
+
+  -- c. the offer is with the one driver the administration picked and he has not accepted:
+  --    after 3 minutes the administration is told and he is rung again; 3 minutes later he is rung once more.
+  --    The order stays his alone: the administration decides whether to give it to someone else.
+  for v_order in
+    select o.id, o.store_driver_id, coalesce(o.store_driver_rings, 0) as rings, coalesce(s.name, 'المحل') as store_name,
+      coalesce(nullif(btrim(p.display_name), ''), 'السائق') as driver_name
+    from public.orders o left join public.stores s on s.id = o.store_id left join public.profiles p on p.id = o.store_driver_id
+    where o.store_status in ('preparing', 'ready') and o.status = 'searching' and o.driver_id is null
+      and o.store_driver_id is not null and o.store_driver_offered_at is not null
+      and o.store_driver_offered_at > now() - interval '60 minutes'
+      and coalesce(o.store_driver_rings, 0) < 2
+      and ((coalesce(o.store_driver_rings, 0) = 0 and o.store_driver_offered_at <= now() - interval '3 minutes')
+        or (coalesce(o.store_driver_rings, 0) > 0 and o.store_driver_rung_at <= now() - interval '175 seconds'))
+      and exists (select 1 from public.order_offers oo where oo.order_id = o.id and oo.driver_id = o.store_driver_id
+        and oo.status = 'pending' and oo.expires_at > now())
+    for update of o skip locked
+  loop
+    v_no := left(v_order.id::text, 6);
+    insert into public.order_events(order_id, event_type, details)
+      values (v_order.id, 'no_driver_response', jsonb_build_object('reason', 'chosen_driver_no_answer', 'driver_id', v_order.store_driver_id, 'ring', v_order.rings + 1))
+      returning id into v_event;
+    insert into public.notifications(recipient_id, order_id, source_event_id, event_type, title, body)
+      values (v_order.store_driver_id, v_order.id, v_event, 'offer_received', '🔔 طلب لسا بلا سائق',
+        'الطلب من ' || v_order.store_name || ' لسا ناطر سائق. افتح العروض واقبلو.')
+      on conflict (recipient_id, source_event_id) where source_event_id is not null do nothing;
+    update public.order_offers set expires_at = now() + interval '10 minutes'
+      where order_id = v_order.id and driver_id = v_order.store_driver_id and status = 'pending' and expires_at > now();
+    if v_order.rings = 0 then
+      insert into public.notifications(recipient_id, order_id, source_event_id, event_type, title, body)
+        select ur.user_id, v_order.id, v_event, 'no_driver_response', '🔔 السائق ما قبل الطلب',
+          v_order.driver_name || ' ما قبل الطلب #' || v_no || ' من ' || v_order.store_name || ' من 3 دقايق. رنّينا عليه مرة تانية. اتصل فيه أو أسند الطلب لغيرو.'
+        from public.user_roles ur where ur.role = 'super_admin'
+        on conflict (recipient_id, source_event_id) where source_event_id is not null do nothing;
+    end if;
+    update public.orders set store_driver_rings = v_order.rings + 1, store_driver_rung_at = now(),
+      store_no_driver_alerted_at = coalesce(store_no_driver_alerted_at, now())
+      where id = v_order.id;
+    v_count := v_count + 1;
+  end loop;
+  return v_count;
+end;
+$$;
+revoke all on function private.nag_store_orders() from public, anon, authenticated;
 
 notify pgrst, 'reload schema';
