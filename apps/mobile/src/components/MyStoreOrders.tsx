@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText as Text } from '@/components/AppText';
-import { Label, SaveBtn, SheetError, Sheet_, Sym, palettes, rtl, type Palette } from '@/components/AdminStores';
+import { Label, SaveBtn, Sheet_, palettes, rtl, type Palette } from '@/components/AdminStores';
 import { useAppToast } from '@/components/Toast';
 import { asciiDigits } from '@/lib/driver-application';
 import { isSchemaError } from '@/lib/postgrest-errors';
@@ -131,14 +132,12 @@ function Items({ p, body }: { p: Palette; body: string }) {
         {item.note ? <Text selectable style={{ color: p.goldFg, fontSize: 13, fontWeight: '800', lineHeight: 20, textAlign: 'right' }}>📝 {item.note}</Text> : null}
       </View>
     </View>)}
-    {extra ? <View style={{ marginTop: 6, padding: 10, borderRadius: 12, backgroundColor: p.raised }}><Text style={{ color: p.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>ملاحظة الزبون</Text><Text selectable style={{ color: p.text, fontSize: 14, lineHeight: 22, textAlign: 'right' }}>{extra}</Text></View> : null}
+    {extra ? <View style={{ marginTop: 6, padding: 10, borderRadius: 12, backgroundColor: p.raised }}><Text style={{ color: p.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>ملاحظة الزبون للمحل</Text><Text selectable style={{ color: p.text, fontSize: 14, lineHeight: 22, textAlign: 'right' }}>{extra}</Text></View> : null}
   </View>;
 }
 
 const menuPrice = (body: string): number | null => { const total = orderTextTotal(parseOrderText(body).items); return total && total.complete ? total.total : null; };
 const minutesSince = (iso: string | null, now: number) => (iso ? Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000)) : 0);
-
-type Sheet = { kind: 'price'; id: string } | { kind: 'reject'; id: string } | null;
 
 /** The whole «طلبات المحل» page; it covers the customer screens and closes with «رجوع». */
 export function MyStoreOrdersPage({ state, theme, onClose, bottomInset = 0 }: { state: MyStoreOrdersState; theme: 'dark' | 'light'; onClose: () => void; bottomInset?: number }) {
@@ -148,9 +147,9 @@ export function MyStoreOrdersPage({ state, theme, onClose, bottomInset = 0 }: { 
   const [first, setFirst] = useState(!feed);
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [prep, setPrep] = useState<Record<string, number>>({});
-  const [price, setPrice] = useState<Record<string, number>>({});
-  const [sheet, setSheet] = useState<Sheet>(null);
+  // The new-order sheet: the order the owner tapped, else the first new order he has not put aside yet.
+  const [picked, setPicked] = useState<string | null>(null);
+  const [aside, setAside] = useState<string[]>([]);
   const [sheetError, setSheetError] = useState('');
   const [now, setNow] = useState(() => Date.now());
 
@@ -169,14 +168,6 @@ export function MyStoreOrdersPage({ state, theme, onClose, bottomInset = 0 }: { 
     toast(done);
     return true;
   };
-  // The price starts empty: the owner types what the order costs.
-  const priceOf = (order: ShopOrder): number | null => price[order.id] ?? null;
-  const accept = (order: ShopOrder) => {
-    const amount = priceOf(order);
-    if (!amount) { setSheetError(''); setSheet({ kind: 'price', id: order.id }); return; }
-    void call(order.id, 'my_store_respond_order', { p_accept: true, p_prep_minutes: prep[order.id] ?? 10, p_price_minor: amount }, 'قبلت الطلب. عم ندوّر على سائق.');
-  };
-
   const box = { borderRadius: 19, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, padding: 14, gap: 11 } as const;
   const chip = (text: string, bg: string, fg: string) => <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: bg }}><Text style={{ color: fg, fontSize: 11.5, fontWeight: '900' }}>{text}</Text></View>;
   const head = (order: ShopOrder, tag: ReactNode) => <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -210,24 +201,11 @@ export function MyStoreOrdersPage({ state, theme, onClose, bottomInset = 0 }: { 
       {orders.length === 0 || fresh.length + preparing.length + ready.length === 0 ? <View style={[box, { alignItems: 'center', paddingVertical: 26 }]}><Text style={{ fontSize: 30 }}>🛎️</Text><Text style={{ color: p.text, fontSize: 15.5, fontWeight: '900', textAlign: 'center' }}>ما في طلبات هلق</Text><Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'center' }}>بس يجي طلب جديد بيرن جوالك وبيطلع هون.</Text></View> : null}
 
       {fresh.length ? section(`طلبات جديدة (${fresh.length})`) : null}
-      {fresh.map((order) => {
-        const amount = priceOf(order);
-        const chosen = prep[order.id] ?? 10;
-        return <View key={order.id} style={[box, { borderColor: p.goldFg, borderWidth: 1.5 }]}>
-          {head(order, chip(`ناطر من ${minutesSince(order.sent_at, serverNow)} د`, p.goldBg, p.goldFg))}
-          <Items p={p} body={order.request_text} />
-          <Pressable onPress={() => { setSheetError(''); setSheet({ kind: 'price', id: order.id }); }} accessibilityRole="button" accessibilityLabel="تعديل سعر الطلب" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 14, minHeight: 64, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.raised, opacity: pressed ? 0.8 : 1 })}>
-            <Text style={{ color: p.text, fontSize: 18, fontWeight: '900' }}>سعر الطلبية</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Text style={{ color: amount ? p.accent : p.muted, fontSize: amount ? 24 : 18, fontWeight: '900' }}>{amount ? amountLabel(amount) : 'اكتب السعر'}</Text><Sym name="edit" size={18} color={p.muted} /></View>
-          </Pressable>
-          <View style={{ gap: 7 }}>
-            <Text style={{ color: p.muted, fontSize: 13, fontWeight: '800', textAlign: 'right' }}>جاهز خلال</Text>
-            <View style={{ flexDirection: 'row', gap: 8 }}>{PREP_CHOICES.map((minutes) => { const on = minutes === chosen; return <Pressable key={minutes} onPress={() => setPrep((current) => ({ ...current, [order.id]: minutes }))} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={`${minutes} دقيقة`} style={{ flex: 1, minHeight: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? p.accent : p.bg, borderWidth: 1, borderColor: on ? p.accent : p.border }}><Text style={{ color: on ? p.onAccent : p.text, fontSize: 15, fontWeight: '900' }}>{minutes} د</Text></Pressable>; })}</View>
-          </View>
-          {bigButton('قبول الطلب', () => accept(order), order.id)}
-          <Pressable disabled={!!busy} onPress={() => { setSheetError(''); setSheet({ kind: 'reject', id: order.id }); }} accessibilityRole="button" style={({ pressed }) => ({ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: p.danger, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : pressed ? 0.75 : 1 })}><Text style={{ color: p.danger, fontSize: 14.5, fontWeight: '900' }}>رفض الطلب</Text></Pressable>
-        </View>;
-      })}
+      {fresh.map((order) => <View key={order.id} style={[box, { borderColor: p.goldFg, borderWidth: 1.5 }]}>
+        {head(order, chip(`ناطر من ${minutesSince(order.sent_at, serverNow)} د`, p.goldBg, p.goldFg))}
+        <Items p={p} body={order.request_text} />
+        {bigButton('ردّ عالطلب', () => { setSheetError(''); setPicked(order.id); }, order.id)}
+      </View>)}
 
       {preparing.length ? section(`قيد التحضير (${preparing.length})`) : null}
       {preparing.map((order) => {
@@ -267,7 +245,8 @@ export function MyStoreOrdersPage({ state, theme, onClose, bottomInset = 0 }: { 
     </>;
   }
 
-  const sheetOrder = sheet ? orders.find((order) => order.id === sheet.id) ?? null : null;
+  const sheetOrder = fresh.find((order) => order.id === picked) ?? fresh.find((order) => !aside.includes(order.id)) ?? null;
+  const closeSheet = () => { setPicked(null); setAside(fresh.map((order) => order.id)); };
   // The bottom bar stays visible under the page (bottomInset is its height).
   return <View style={[StyleSheet.absoluteFill, rtl, { bottom: bottomInset, zIndex: 61, elevation: 61, backgroundColor: p.bg }]} accessibilityViewIsModal={bottomInset === 0}>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 18, paddingTop: 12, paddingBottom: 10 }}>
@@ -277,39 +256,81 @@ export function MyStoreOrdersPage({ state, theme, onClose, bottomInset = 0 }: { 
     <ScrollView contentContainerStyle={{ width: '100%', maxWidth: 520, alignSelf: 'center', gap: 12, paddingHorizontal: 18, paddingTop: 4, paddingBottom: 40 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={p.accent} colors={[p.accent]} />}>
       {body}
     </ScrollView>
-    <SheetError.Provider value={sheetError}>
-      {sheet?.kind === 'price' && sheetOrder ? <PriceSheet key={sheetOrder.id} p={p} title="سعر الطلبية" initial={priceOf(sheetOrder)} onClose={() => setSheet(null)} onSave={(amount) => { setPrice((current) => ({ ...current, [sheetOrder.id]: amount })); setSheet(null); }} /> : null}
-      {sheet?.kind === 'reject' && sheetOrder ? <RejectSheet key={sheetOrder.id} p={p} busy={busy === sheetOrder.id} onClose={() => setSheet(null)} onSend={(reason) => void call(sheetOrder.id, 'my_store_respond_order', { p_accept: false, p_reason: reason }, 'رفضت الطلب. خبّرنا الإدارة والزبون.').then((ok) => { if (ok) setSheet(null); })} /> : null}
-    </SheetError.Provider>
+    {sheetOrder ? <NewOrderSheet key={sheetOrder.id} p={p} order={sheetOrder} waited={minutesSince(sheetOrder.sent_at, serverNow)} busy={busy === sheetOrder.id} error={sheetError} onClose={closeSheet}
+      onAccept={(minutes, amount) => void call(sheetOrder.id, 'my_store_respond_order', { p_accept: true, p_prep_minutes: minutes, p_price_minor: amount }, 'قبلت الطلب. عم ندوّر على سائق.')}
+      onReject={(reason) => void call(sheetOrder.id, 'my_store_respond_order', { p_accept: false, p_reason: reason }, 'رفضت الطلب. خبّرنا الإدارة والزبون.')} /> : null}
   </View>;
 }
 
-/** The whole price of the order, in Latin digits whatever the keyboard writes. Also used by the administrators. */
-export function PriceSheet({ p, initial, title = 'سعر الطلب', hint = 'السعر الكامل يلي بيدفعو السائق للمحل.', saveLabel = 'تم', onSave, onClose }: { p: Palette; initial: number | null; title?: string; hint?: string; saveLabel?: string; onSave: (amount: number) => void; onClose: () => void }) {
-  const [text, setText] = useState(initial ? String(initial) : '');
+/**
+ * A new order for the shop, as a sheet from the bottom (like a new offer for a driver): what was ordered, an empty
+ * «سعر الطلبية» field, the preparation time, then accept or refuse. The refusal reasons are a second face of the same
+ * sheet, never a second window.
+ */
+function NewOrderSheet({ p, order, waited, busy, error, onAccept, onReject, onClose }: { p: Palette; order: ShopOrder; waited: number; busy: boolean; error: string; onAccept: (prepMinutes: number, priceMinor: number) => void; onReject: (reason: string) => void; onClose: () => void }) {
+  const insets = useSafeAreaInsets();
+  const scroll = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const priceY = useRef(0);
+  const typing = useRef<'price' | 'reason' | null>(null);
+  const [text, setText] = useState('');
+  const [prep, setPrep] = useState(10);
+  const [refusing, setRefusing] = useState(false);
+  const [picked, setPicked] = useState('');
+  const [reasonText, setReasonText] = useState('');
   const amount = Number(text);
   const valid = Number.isSafeInteger(amount) && amount > 0 && amount <= 100_000_000;
-  return <Sheet_ p={p} title={title} onClose={onClose}>
-    <View style={{ gap: 7 }}><Label p={p}>المبلغ (ل.س)</Label>
-      <TextInput autoFocus value={text} onChangeText={(value) => setText(asciiDigits(value).replace(/\D/g, '').replace(/^0+/, '').slice(0, 9))} keyboardType="number-pad" inputMode="numeric" maxLength={9} placeholder="مثال: 43000" placeholderTextColor={p.muted} accessibilityLabel="سعر الطلب" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 20, fontWeight: '900', minHeight: 56, textAlign: 'right' }} />
-      <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{valid ? amountLabel(amount) + ' · ' : ''}{hint}</Text>
-    </View>
-    <SaveBtn p={p} label={saveLabel} disabled={!valid} busy={false} onPress={() => onSave(amount)} />
-  </Sheet_>;
-}
+  const reason = (reasonText.trim() || picked).slice(0, 300);
+  // The field being typed in stays above the keyboard: the price row goes to the top of what is left of the sheet.
+  const reveal = useCallback(() => {
+    if (typing.current === 'price') scroll.current?.scrollTo({ y: Math.max(0, priceY.current - 8), animated: true });
+    else if (typing.current === 'reason') scroll.current?.scrollToEnd({ animated: true });
+  }, []);
+  useEffect(() => { const shown = Keyboard.addListener('keyboardDidShow', reveal); return () => shown.remove(); }, [reveal]);
+  const focus = (field: 'price' | 'reason') => { typing.current = field; setTimeout(reveal, 300); };
+  const close = busy ? () => {} : onClose;
+  const tag = (label: string, bg: string, fg: string) => <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: bg }}><Text style={{ color: fg, fontSize: 12, fontWeight: '900' }}>{label}</Text></View>;
 
-function RejectSheet({ p, busy, onSend, onClose }: { p: Palette; busy: boolean; onSend: (reason: string) => void; onClose: () => void }) {
-  const [picked, setPicked] = useState('');
-  const [text, setText] = useState('');
-  const reason = (text.trim() || picked).slice(0, 300);
-  return <Sheet_ p={p} title="ليش رفضت الطلب؟" onClose={onClose}>
-    <View style={{ gap: 8 }}>{REJECT_REASONS.map((item) => { const on = !text.trim() && picked === item; return <Pressable key={item} onPress={() => { setPicked(item); setText(''); }} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ minHeight: 48, borderRadius: 14, paddingHorizontal: 14, justifyContent: 'center', backgroundColor: on ? p.dangerBg : p.bg, borderWidth: 1, borderColor: on ? p.danger : p.border }}><Text style={{ color: on ? p.danger : p.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>{item}</Text></Pressable>; })}</View>
-    <View style={{ gap: 7 }}><Label p={p}>أو اكتب السبب</Label>
-      <TextInput value={text} onChangeText={(value) => setText(value.slice(0, 300))} maxLength={300} placeholder="سبب تاني…" placeholderTextColor={p.muted} accessibilityLabel="سبب الرفض" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'right', writingDirection: 'rtl' }} />
-    </View>
-    <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>السبب بيوصل للإدارة وللزبون.</Text>
-    <Pressable disabled={reason.length < 3 || busy} onPress={() => onSend(reason)} accessibilityRole="button" style={{ minHeight: 54, borderRadius: 18, backgroundColor: p.danger, alignItems: 'center', justifyContent: 'center', opacity: reason.length < 3 || busy ? 0.45 : 1 }}>{busy ? <ActivityIndicator color={p.bg} /> : <Text style={{ color: p.bg, fontSize: 16, fontWeight: '900' }}>ارفض الطلب</Text>}</Pressable>
-  </Sheet_>;
+  return <Modal transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={refusing && !busy ? () => setRefusing(false) : close}>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined} style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: p.scrim }}>
+      <Pressable onPress={close} accessibilityLabel="إغلاق" style={{ flex: 1 }} />
+      <View style={{ ...rtl, maxHeight: '92%', backgroundColor: p.sheet, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: p.border, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 16 + insets.bottom, gap: 12 }}>
+        <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: p.border }} />
+        <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, paddingBottom: 4 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <Text accessibilityRole="header" style={{ color: p.text, fontSize: 21, fontWeight: '900' }}>{refusing ? 'ليش رفضت الطلب؟' : '🔔 طلب جديد'}</Text>
+            {refusing ? null : tag(`ناطر من ${waited} د`, p.goldBg, p.goldFg)}
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}><Text style={{ color: p.muted, fontSize: 13.5, fontWeight: '800' }}>طلب {code(order.id)}</Text>{order.is_urgent ? tag('مستعجل', p.dangerBg, p.danger) : null}</View>
+          {error ? <View accessibilityLiveRegion="polite" style={{ padding: 11, borderRadius: 14, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg }}><Text style={{ color: p.danger, fontSize: 13.5, fontWeight: '800', lineHeight: 21, textAlign: 'right' }}>{error}</Text></View> : null}
+          {refusing ? <>
+            <View style={{ gap: 8 }}>{REJECT_REASONS.map((item) => { const on = !reasonText.trim() && picked === item; return <Pressable key={item} onPress={() => { setPicked(item); setReasonText(''); }} accessibilityRole="button" accessibilityState={{ selected: on }} style={{ minHeight: 48, borderRadius: 14, paddingHorizontal: 14, justifyContent: 'center', backgroundColor: on ? p.dangerBg : p.bg, borderWidth: 1, borderColor: on ? p.danger : p.border }}><Text style={{ color: on ? p.danger : p.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>{item}</Text></Pressable>; })}</View>
+            <View style={{ gap: 7 }}><Label p={p}>أو اكتب السبب</Label>
+              <TextInput value={reasonText} onChangeText={(value) => setReasonText(value.slice(0, 300))} onFocus={() => focus('reason')} maxLength={300} placeholder="سبب تاني…" placeholderTextColor={p.muted} accessibilityLabel="سبب الرفض" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, minHeight: 52, textAlign: 'right', writingDirection: 'rtl' }} />
+            </View>
+            <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>السبب بيوصل للإدارة وللزبون.</Text>
+          </> : <>
+            <View style={{ borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.bg, paddingHorizontal: 12, paddingVertical: 5 }}><Items p={p} body={order.request_text} /></View>
+            <View onLayout={(event) => { priceY.current = event.nativeEvent.layout.y; }} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 66, paddingHorizontal: 14, borderRadius: 18, borderWidth: 1.5, borderColor: valid ? p.accent : p.border, backgroundColor: p.bg }}>
+              <Text style={{ color: p.text, fontSize: 18, fontWeight: '900' }}>سعر الطلبية</Text>
+              <TextInput value={text ? Number(text).toLocaleString('en-US') : ''} onChangeText={(value) => setText(asciiDigits(value).replace(/\D/g, '').replace(/^0+/, '').slice(0, 9))} onFocus={() => focus('price')} keyboardType="number-pad" inputMode="numeric" maxLength={11} placeholder="0" placeholderTextColor={p.border} accessibilityLabel="سعر الطلبية" style={{ flex: 1, minWidth: 0, color: p.text, fontSize: 28, fontWeight: '900', paddingVertical: 8, textAlign: 'left', writingDirection: 'ltr' }} />
+              <Text style={{ color: p.muted, fontSize: 14, fontWeight: '800' }}>ل.س</Text>
+            </View>
+            <View style={{ gap: 7 }}>
+              <Text style={{ color: p.muted, fontSize: 13.5, fontWeight: '800', textAlign: 'right' }}>جاهز خلال</Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>{PREP_CHOICES.map((minutes) => { const on = minutes === prep; return <Pressable key={minutes} onPress={() => setPrep(minutes)} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={`${minutes} دقيقة`} style={{ flex: 1, minHeight: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? p.accent : p.bg, borderWidth: 1, borderColor: on ? p.accent : p.border }}><Text style={{ color: on ? p.onAccent : p.text, fontSize: 15, fontWeight: '900' }}>{minutes} د</Text></Pressable>; })}</View>
+            </View>
+          </>}
+        </ScrollView>
+        {refusing ? <>
+          <Pressable disabled={reason.length < 3 || busy} onPress={() => onReject(reason)} accessibilityRole="button" style={{ minHeight: 54, borderRadius: 18, backgroundColor: p.danger, alignItems: 'center', justifyContent: 'center', opacity: reason.length < 3 || busy ? 0.45 : 1 }}>{busy ? <ActivityIndicator color={p.bg} /> : <Text style={{ color: p.bg, fontSize: 16, fontWeight: '900' }}>ارفض الطلب</Text>}</Pressable>
+          <Pressable disabled={busy} onPress={() => setRefusing(false)} accessibilityRole="button" style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : 1 }}><Text style={{ color: p.muted, fontSize: 14.5, fontWeight: '800' }}>رجوع للطلب</Text></Pressable>
+        </> : <>
+          <SaveBtn p={p} label="قبول الطلب" disabled={!valid} busy={busy} onPress={() => onAccept(prep, amount)} />
+          <Pressable disabled={busy} onPress={() => { Keyboard.dismiss(); setRefusing(true); }} accessibilityRole="button" style={({ pressed }) => ({ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: p.danger, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : pressed ? 0.75 : 1 })}><Text style={{ color: p.danger, fontSize: 14.5, fontWeight: '900' }}>رفض الطلب</Text></Pressable>
+        </>}
+      </View>
+    </KeyboardAvoidingView>
+  </Modal>;
 }
 
 /** The administrators accept a waiting order for the shop, after reaching its owner: his price and his time. */
