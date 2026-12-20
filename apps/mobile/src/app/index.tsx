@@ -4711,11 +4711,11 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   // «محلّي»: the page of the shop this account was linked to by the administrators (covers the customer screens).
   const [myStoreOpen, setMyStoreOpen] = useState(false);
   // «طلبات المحل»: only for the owner of a shop whose orders the administrators route to the shop first.
-  const shopOrders = useMyStoreOrders(userId);
   const [shopOrdersOpen, setShopOrdersOpen] = useState(false);
   const openShopOrders = useCallback(() => setShopOrdersOpen(true), []);
   const closeShopOrders = useCallback(() => setShopOrdersOpen(false), []);
   const [footerHeight, setFooterHeight] = useState(0);
+  const shopOrders = useMyStoreOrders(userId, openShopOrders);
   const pokeShopOrders = shopOrders.poke;
   const pokeShopOrdersRef = useRef(pokeShopOrders);
   useEffect(() => { pokeShopOrdersRef.current = pokeShopOrders; }, [pokeShopOrders]);

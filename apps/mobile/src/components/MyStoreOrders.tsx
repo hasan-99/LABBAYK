@@ -36,7 +36,11 @@ export const shopStage = (order: Pick<ShopOrder, 'status' | 'store_status'>): 'n
 const code = (id: string) => `#${id.slice(0, 6)}`;
 
 /** The shop's orders for the signed-in owner. Asks nothing for an account that has no shop. */
-export function useMyStoreOrders(userId: string) {
+export function useMyStoreOrders(userId: string, onNewOrder?: () => void) {
+  // A new order that waits for the shop's answer opens by itself (like a new offer does for a driver).
+  const seenNew = useRef(new Set<string>());
+  const onNew = useRef(onNewOrder);
+  useEffect(() => { onNew.current = onNewOrder; }, [onNewOrder]);
   const [feed, setFeed] = useState<ShopFeed | null>(null);
   const [owner, setOwner] = useState(false);
   const off = useRef(false);
@@ -55,7 +59,13 @@ export function useMyStoreOrders(userId: string) {
     if (!raw) { setFeed(null); setOwner(false); return true; }
     const serverNow = Date.parse(raw.now);
     setOwner(true);
-    setFeed({ storeId: raw.store_id, enabled: !!raw.enabled, orders: Array.isArray(raw.orders) ? raw.orders : [], skewMs: Number.isFinite(serverNow) ? serverNow - Date.now() : 0 });
+    const list = Array.isArray(raw.orders) ? raw.orders : [];
+    setFeed({ storeId: raw.store_id, enabled: !!raw.enabled, orders: list, skewMs: Number.isFinite(serverNow) ? serverNow - Date.now() : 0 });
+    if (raw.enabled) {
+      const fresh = list.filter((order) => shopStage(order) === 'new' && !seenNew.current.has(order.id));
+      fresh.forEach((order) => seenNew.current.add(order.id));
+      if (fresh.length) onNew.current?.();
+    }
     return true;
   }, []);
 
@@ -159,7 +169,8 @@ export function MyStoreOrdersPage({ state, theme, onClose, bottomInset = 0 }: { 
     toast(done);
     return true;
   };
-  const priceOf = (order: ShopOrder) => price[order.id] ?? menuPrice(order.request_text);
+  // The price starts empty: the owner types what the order costs.
+  const priceOf = (order: ShopOrder): number | null => price[order.id] ?? null;
   const accept = (order: ShopOrder) => {
     const amount = priceOf(order);
     if (!amount) { setSheetError(''); setSheet({ kind: 'price', id: order.id }); return; }
@@ -205,9 +216,9 @@ export function MyStoreOrdersPage({ state, theme, onClose, bottomInset = 0 }: { 
         return <View key={order.id} style={[box, { borderColor: p.goldFg, borderWidth: 1.5 }]}>
           {head(order, chip(`ناطر من ${minutesSince(order.sent_at, serverNow)} د`, p.goldBg, p.goldFg))}
           <Items p={p} body={order.request_text} />
-          <Pressable onPress={() => { setSheetError(''); setSheet({ kind: 'price', id: order.id }); }} accessibilityRole="button" accessibilityLabel="تعديل سعر الطلب" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 12, minHeight: 52, borderRadius: 14, borderWidth: 1, borderColor: amount ? p.border : p.danger, backgroundColor: p.raised, opacity: pressed ? 0.8 : 1 })}>
+          <Pressable onPress={() => { setSheetError(''); setSheet({ kind: 'price', id: order.id }); }} accessibilityRole="button" accessibilityLabel="تعديل سعر الطلب" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 12, minHeight: 52, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.raised, opacity: pressed ? 0.8 : 1 })}>
             <Text style={{ color: p.muted, fontSize: 13.5, fontWeight: '800' }}>سعر الطلب</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Text style={{ color: amount ? p.text : p.danger, fontSize: 17, fontWeight: '900' }}>{amount ? amountLabel(amount) : 'اكتب السعر'}</Text><Sym name="edit" size={16} color={p.muted} /></View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Text style={{ color: amount ? p.text : p.muted, fontSize: 17, fontWeight: '900' }}>{amount ? amountLabel(amount) : 'اكتب السعر'}</Text><Sym name="edit" size={16} color={p.muted} /></View>
           </Pressable>
           <View style={{ gap: 7 }}>
             <Text style={{ color: p.muted, fontSize: 13, fontWeight: '800', textAlign: 'right' }}>جاهز خلال</Text>
