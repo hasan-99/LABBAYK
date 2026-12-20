@@ -3192,7 +3192,8 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
 // Money page: the delivery fees each driver's delivered orders brought in, in full (a gift delivery counts as 0).
 // No commission and no split are shown; the administration settles that with drivers outside the app.
 type FeePeriod = 'today' | 'week' | 'all';
-type DriverFees = { id: string; name: string; orders: Record<FeePeriod, number>; gifts: Record<FeePeriod, number>; fee: Record<FeePeriod, number> };
+type DriverFees = { id: string; name: string; orders: Record<FeePeriod, number>; gifts: Record<FeePeriod, number>; fee: Record<FeePeriod, number>; paid: number; payments: number };
+type DriverPayment = { id: number; amount_minor: number; reason: string | null; created_at: string };
 type AdminFeesData = { todayStart: string; weekStart: string; drivers: DriverFees[] };
 type DriverFeeOrder = { id: string; delivered_at: string | null; delivery_fee_minor: number | null; loyalty_discount_minor: number | null };
 const FEE_ORDERS_PAGE = 30;
@@ -3205,11 +3206,12 @@ const readAdminFees = (value: unknown): AdminFeesData | null => {
     id: item.driver_id as string, name: typeof item.name === 'string' && item.name.trim() ? item.name : 'سائق',
     orders: { today: n(item, 'today_orders'), week: n(item, 'week_orders'), all: n(item, 'all_orders') },
     gifts: { today: n(item, 'today_gifts'), week: n(item, 'week_gifts'), all: n(item, 'all_gifts') },
-    fee: { today: n(item, 'today_fee'), week: n(item, 'week_fee'), all: n(item, 'all_fee') },
+    fee: { today: n(item, 'today_fee'), week: n(item, 'week_fee'), all: n(item, 'all_fee') }, paid: n(item, 'paid'), payments: n(item, 'payments'),
   })) };
 };
 const ordersCountLabel = (count: number) => count === 1 ? 'طلب واحد' : count === 2 ? 'طلبين' : count <= 10 ? `${numberFormatter.format(count)} طلبات` : `${numberFormatter.format(count)} طلب`;
 function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: string; active: boolean; onBadge?: AdminBadgeSetter; onOpenOrder: (orderId: string) => void; onDetail?: (open: boolean, close?: () => void) => void }) {
+  const insets = useSafeAreaInsets();
   const { colors: color } = useMobileTheme();
   const adminTone = useAdminTone();
   const online = useInternetAvailable();
@@ -3248,6 +3250,7 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
   // ----- One driver's delivered orders -----
   const [driverId, setDriverId] = useState<string | null>(null);
   useEffect(() => { onDetail?.(!!driverId, () => setDriverId(null)); }, [driverId, onDetail]);
+  const openDriver = (id: string) => { setView('orders'); setDriverId(id); };
   // The loaded list remembers which driver and period it belongs to, so a stale answer is never shown for another one.
   const [loaded, setLoaded] = useState<{ key: string; rows: DriverFeeOrder[]; more: boolean; failed: boolean } | null>(null);
   const [ordersBusy, setOrdersBusy] = useState(false);
@@ -3280,11 +3283,49 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
     if (!page) { setMessage('ما قدرنا نحمّل الطلبات الأقدم. جرّب مرة تانية.'); return; }
     setLoaded((value) => value && value.key === key ? { ...value, rows: [...value.rows, ...page.rows], more: page.more } : value);
   };
+  // ----- The driver's account: all delivery fees, what was received from the driver, and what is left -----
+  const [view, setView] = useState<'orders' | 'payments'>('orders');
+  const [payments, setPayments] = useState<{ key: string; rows: DriverPayment[]; failed: boolean } | null>(null);
+  const [payTick, setPayTick] = useState(0);
+  const paymentsKey = driverId && view === 'payments' ? `${driverId}|${payTick}` : '';
+  useEffect(() => {
+    if (!paymentsKey || !driverId || !supabase) return;
+    let alive = true;
+    void supabase.from('driver_wallet_ledger').select('id,amount_minor,reason,created_at').eq('driver_id', driverId).eq('entry_type', 'cash_top_up').order('created_at', { ascending: false }).limit(100)
+      .then(({ data, error }) => { if (alive) setPayments({ key: paymentsKey, rows: (data ?? []) as DriverPayment[], failed: !!error }); });
+    return () => { alive = false; };
+  }, [paymentsKey, driverId]);
+  const paymentRows = payments && payments.key === paymentsKey ? payments : null;
+  const [payOpen, setPayOpen] = useState(false);
+  const [amount, setAmount] = useState('');
+  const [note, setNote] = useState('');
+  const [paying, setPaying] = useState(false);
+  const payKey = useRef<{ print: string; key: string } | null>(null);
+  const submitPayment = async () => {
+    if (!supabase || !driverId) return;
+    const value = Number(amount);
+    if (!Number.isSafeInteger(value) || value < 1) { setMessage('اكتب المبلغ اللي استلمتو.'); return; }
+    if (!(await confirmPositive('تسجيل الدفعة؟', `استلمت ${numberFormatter.format(value)} ل.س من السائق؟ بتنخصم من الباقي عليه.`, 'سجّل'))) return;
+    const reason = 'دفعة أجور توصيل' + (note.trim() ? ' — ' + note.trim() : '');
+    // The same payment tried again (weak connection) reuses its key, so it is never recorded twice.
+    const print = `${driverId}|${value}|${reason}`;
+    if (payKey.current?.print !== print) payKey.current = { print, key: newRequestKey() };
+    setPaying(true);
+    const { error } = await supabase.rpc('top_up_driver_wallet', { p_driver_id: driverId, p_amount_minor: value, p_reason: reason, p_idempotency_key: payKey.current.key });
+    setPaying(false);
+    if (error) { setMessage('ما تسجّلت الدفعة. جرّب مرة تانية بنفس المبلغ حتى ما تتكرر.'); return; }
+    payKey.current = null; setPayOpen(false); setAmount(''); setNote(''); setMessage('تسجّلت الدفعة.'); setPayTick((tick) => tick + 1); await refreshNow();
+  };
   const manualRefresh = async () => { if (!online && !(await recheckBackend())) { setMessage('التحديث يحتاج اتصالاً بالإنترنت.'); return; } setRefreshing(true); await refreshNow(); setRefreshing(false); };
-  const listed = (fees?.drivers ?? []).filter((driver) => driver.orders[period] > 0).sort((a, b) => b.fee[period] - a.fee[period] || b.orders[period] - a.orders[period]);
+  const listed = (fees?.drivers ?? []).filter((driver) => driver.orders[period] > 0 || (period === 'all' && driver.paid > 0)).sort((a, b) => b.fee[period] - a.fee[period] || b.orders[period] - a.orders[period]);
   const totalFee = listed.reduce((sum, driver) => sum + driver.fee[period], 0);
   const totalOrders = listed.reduce((sum, driver) => sum + driver.orders[period], 0);
   const picked = driverId ? fees?.drivers.find((driver) => driver.id === driverId) ?? null : null;
+  const left = (driver: DriverFees | null) => (driver?.fee.all ?? 0) - (driver?.paid ?? 0);
+  const leftTotal = (fees?.drivers ?? []).reduce((sum, driver) => sum + Math.max(0, left(driver)), 0);
+  const pickedLeft = left(picked);
+  const cell = (label: string, value: number, tint?: string) => <View key={label} style={{ flex: 1, alignItems: 'center', gap: 3 }}><Text style={{ color: color.muted, fontSize: 12.5 }}>{label}</Text><Text numberOfLines={1} adjustsFontSizeToFit style={{ color: tint ?? color.text, fontSize: 19, fontWeight: '900', writingDirection: 'ltr' }}>{numberFormatter.format(value)}</Text></View>;
+  const input = { minHeight: 50, paddingHorizontal: 14, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, textAlign: 'right', fontSize: 15 } as const;
   const periodLabel = FEE_PERIODS.find((item) => item.key === period)!.label;
   const countLine = (count: number, gifts: number) => `${ordersCountLabel(count)}${gifts ? ` · منها ${numberFormatter.format(gifts)} هدية` : ''}`;
   const card = { backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18, overflow: 'hidden' } as const;
@@ -3298,8 +3339,25 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
   </View>;
   const skeleton = <View style={{ gap: 10 }}>{[0, 1, 2].map((index) => <View key={index} style={{ padding: 14, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, gap: 6 }}>{sk('40%', 14)}{sk('60%', 11)}</View>)}</View>;
   const renderDriver = () => <>
-    {summary(`أجور التوصيل · ${periodLabel}`, picked?.fee[period] ?? 0, `ل.س · ${countLine(picked?.orders[period] ?? 0, picked?.gifts[period] ?? 0)}`)}
+    <View style={{ backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 22, padding: 14, gap: 12 }}>
+      <View style={{ direction: 'rtl', flexDirection: 'row', gap: 6 }}>
+        {cell('الكلي', picked?.fee.all ?? 0)}{cell('المدفوع', picked?.paid ?? 0, adminTone.ok.fg)}{cell(pickedLeft < 0 ? 'مدفوع زيادة' : 'الباقي', Math.abs(pickedLeft), pickedLeft > 0 ? adminTone.bad.fg : undefined)}
+      </View>
+      <Text style={{ color: color.muted, fontSize: 12, textAlign: 'center', writingDirection: 'rtl' }}>الكلي = كل أجور التوصيل ({ordersCountLabel(picked?.orders.all ?? 0)}) · ل.س</Text>
+      <Pressable onPress={() => { setAmount(''); setNote(''); setPayOpen(true); }} accessibilityRole="button" accessibilityLabel="تسجيل دفعة" style={({ pressed }) => ({ minHeight: 46, borderRadius: 14, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1 })}><Text style={{ color: color.background, fontSize: 15, fontWeight: '900' }}>دفعة</Text></Pressable>
+    </View>
+    <AdminSegment items={[{ key: 'orders', label: 'الطلبات' }, { key: 'payments', label: `الدفعات${picked?.payments ? ` ${picked.payments}` : ''}` }]} value={view} onChange={setView} />
+    {view === 'payments' ? (paymentRows === null ? skeleton : paymentRows.failed ? <AdminEmpty title="ما قدرنا نحمّل الدفعات" hint="تأكد من الاتصال واسحب للتحديث." /> : paymentRows.rows.length ? <View style={card}>
+      {paymentRows.rows.map((row, index) => <View key={row.id} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 56, paddingHorizontal: 14, paddingVertical: 10, borderTopWidth: index ? 1 : 0, borderTopColor: color.border }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text style={{ color: color.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{row.reason || 'دفعة'}</Text>
+          <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{shortDateTimeFormatter.format(new Date(row.created_at))}</Text>
+        </View>
+        <Text style={{ color: adminTone.ok.fg, fontSize: 15, fontWeight: '900', writingDirection: 'ltr', textAlign: 'left' }}>{numberFormatter.format(row.amount_minor)}</Text>
+      </View>)}
+    </View> : <AdminEmpty title="ما في دفعات مسجّلة" hint="كل مبلغ بتستلمو من السائق سجّلو بكبسة «دفعة»." />) : <>
     <AdminSegment items={FEE_PERIODS} value={period} onChange={setPeriod} />
+    <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl', paddingHorizontal: 4 }}>{periodLabel}: {numberFormatter.format(picked?.fee[period] ?? 0)} ل.س · {countLine(picked?.orders[period] ?? 0, picked?.gifts[period] ?? 0)}</Text>
     {orders === null ? skeleton : ordersFailed ? <AdminEmpty title="ما قدرنا نحمّل الطلبات" hint="تأكد من الاتصال واسحب للتحديث أو غيّر المدة." /> : orders.length ? <View style={card}>
       {orders.map((order, index) => { const gift = isFreeDelivery(order.delivery_fee_minor ?? 0, order.loyalty_discount_minor ?? 0); const fee = Math.max(0, (order.delivery_fee_minor ?? 0) - Math.max(0, order.loyalty_discount_minor ?? 0)); return <Pressable key={order.id} onPress={() => onOpenOrder(order.id)} accessibilityRole="button" accessibilityLabel={`فتح الطلب ${order.id.slice(0, 4)}`} style={({ pressed }) => ({ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 56, paddingHorizontal: 14, paddingVertical: 10, borderTopWidth: index ? 1 : 0, borderTopColor: color.border, opacity: pressed ? 0.7 : 1 })}>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -3312,23 +3370,38 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
       </Pressable>; })}
     </View> : <AdminEmpty title="ما في طلبات بهالمدة" hint="الطلبات اللي وصّلها السائق بتظهر هون مع أجرة توصيل كل طلب." />}
     {ordersMore ? <Pressable disabled={ordersBusy} onPress={() => void moreOrders()} accessibilityRole="button" accessibilityState={{ busy: ordersBusy }} style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}>{ordersBusy ? <ActivityIndicator size="small" color={color.primary} /> : <Text style={{ color: color.primary, fontSize: 13.5, fontWeight: '800' }}>عرض الطلبات الأقدم</Text>}</Pressable> : null}
+    </>}
   </>;
   return <AdminTabShell title={driverId ? picked?.name ?? 'سائق' : 'المال'} subtitle={driverId ? 'الطلبات اللي وصّلها' : 'أجور التوصيل عند السائقين'} onRefresh={() => void manualRefresh()} refreshing={refreshing} onBack={driverId ? () => setDriverId(null) : undefined}>
     {driverId ? renderDriver() : setupNeeded && !fees ? <AdminEmpty title="الصفحة بدها تحديث لقاعدة البيانات" hint="طبّق ملف «driver_delivery_fee_totals» بقاعدة البيانات، وبعدها اسحب للتحديث." /> : <>
-      {summary(`أجور التوصيل · ${periodLabel}`, totalFee, `ل.س · ${ordersCountLabel(totalOrders)} · ${listed.length === 1 ? 'سائق واحد' : listed.length === 2 ? 'سائقين' : listed.length <= 10 ? `${numberFormatter.format(listed.length)} سائقين` : `${numberFormatter.format(listed.length)} سائق`}`)}
+      {summary(`أجور التوصيل · ${periodLabel}`, totalFee, `الباقي عند السائقين ${numberFormatter.format(leftTotal)} · ${ordersCountLabel(totalOrders)} · ${listed.length === 1 ? 'سائق واحد' : listed.length === 2 ? 'سائقين' : listed.length <= 10 ? `${numberFormatter.format(listed.length)} سائقين` : `${numberFormatter.format(listed.length)} سائق`}`)}
       <AdminSegment items={FEE_PERIODS} value={period} onChange={setPeriod} />
       {loading ? skeleton : listed.length ? <View style={card}>
-        {listed.map((driver, index) => <Pressable key={driver.id} onPress={() => setDriverId(driver.id)} accessibilityRole="button" accessibilityLabel={`طلبات ${driver.name}`} style={({ pressed }) => ({ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 58, paddingHorizontal: 14, paddingVertical: 11, borderTopWidth: index ? 1 : 0, borderTopColor: color.border, opacity: pressed ? 0.7 : 1 })}>
+        {listed.map((driver, index) => <Pressable key={driver.id} onPress={() => openDriver(driver.id)} accessibilityRole="button" accessibilityLabel={`طلبات ${driver.name}`} style={({ pressed }) => ({ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 58, paddingHorizontal: 14, paddingVertical: 11, borderTopWidth: index ? 1 : 0, borderTopColor: color.border, opacity: pressed ? 0.7 : 1 })}>
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
             <Text numberOfLines={1} style={{ color: color.text, fontSize: 15, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{driver.name}</Text>
-            <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{countLine(driver.orders[period], driver.gifts[period])}</Text>
+            <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{countLine(driver.orders[period], driver.gifts[period])} · {left(driver) < 0 ? 'مدفوع زيادة' : 'الباقي'} {numberFormatter.format(Math.abs(left(driver)))}</Text>
           </View>
           <Text style={{ color: color.text, fontSize: 16, fontWeight: '900', writingDirection: 'ltr', textAlign: 'left' }}>{numberFormatter.format(driver.fee[period])}</Text>
           <Text style={{ color: color.muted, fontSize: 20, fontWeight: '700' }}>‹</Text>
         </Pressable>)}
       </View> : <AdminEmpty title="ما في طلبات موصّلة بهالمدة" hint="كل سائق وصّل طلب بيظهر هون مع مجموع أجور التوصيل." />}
-      <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right', writingDirection: 'rtl', paddingHorizontal: 4 }}>الرقم = أجرة التوصيل كاملة متل ما دفعها الزبون. توصيل الهدية بينحسب 0.</Text>
+      <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right', writingDirection: 'rtl', paddingHorizontal: 4 }}>الرقم = أجرة التوصيل كاملة متل ما دفعها الزبون. توصيل الهدية بينحسب 0. الباقي = كل الأجور ناقص الدفعات المسجّلة.</Text>
     </>}
+    <Modal visible={payOpen && !!driverId} transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => setPayOpen(false)}>
+      <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end' }} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
+        <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' }} onPress={() => setPayOpen(false)} accessibilityRole="button" accessibilityLabel="إغلاق" />
+        <View style={{ backgroundColor: color.surface, borderTopLeftRadius: 26, borderTopRightRadius: 26, borderTopWidth: 1, borderColor: color.border, padding: 16, paddingBottom: 24 + insets.bottom, gap: 10 }}>
+          <View style={{ alignSelf: 'center', width: 42, height: 4, borderRadius: 2, backgroundColor: color.border }} />
+          <Text style={{ color: color.text, fontSize: 19, fontWeight: '900', textAlign: 'right' }}>دفعة من {picked?.name ?? 'السائق'}</Text>
+          <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>الباقي عليه {numberFormatter.format(Math.max(0, pickedLeft))} ل.س</Text>
+          <TextInput value={amount} onChangeText={(value) => setAmount(normalizeDigits(value).replace(/[^0-9]/g, '').slice(0, 9))} keyboardType="number-pad" placeholder="المبلغ اللي استلمتو · ل.س" placeholderTextColor={color.muted} style={[input, { fontSize: 20, fontWeight: '900', color: color.primary }]} accessibilityLabel="مبلغ الدفعة" />
+          {pickedLeft > 0 ? <Pressable onPress={() => setAmount(String(pickedLeft))} accessibilityRole="button" style={{ alignSelf: 'flex-end', minHeight: 36, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 13, fontWeight: '800' }}>كامل الباقي · {numberFormatter.format(pickedLeft)}</Text></Pressable> : null}
+          <TextInput value={note} onChangeText={(value) => setNote(value.slice(0, 200))} placeholder="ملاحظة (اختياري)" placeholderTextColor={color.muted} style={input} accessibilityLabel="ملاحظة الدفعة" />
+          <Pressable disabled={paying || !online || !amount} onPress={() => void submitPayment()} accessibilityRole="button" style={{ minHeight: 52, borderRadius: 16, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: paying || !online || !amount ? 0.5 : 1 }}>{paying ? <ActivityIndicator size="small" color={color.background} /> : null}<Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>{paying ? 'لحظة…' : 'تسجيل الدفعة'}</Text></Pressable>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
   </AdminTabShell>;
 }
 
