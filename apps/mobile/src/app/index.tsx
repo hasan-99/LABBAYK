@@ -2220,7 +2220,7 @@ function SignedInHome({ bootShell, userId, email, accountCreatedAt, inviteToken,
   return <><DriverWorkspace userId={userId} email={email} onSignOut={onSignOut} theme={theme} onToggleTheme={onToggleTheme} onShowGuide={() => setGuideRole('driver')}/>{guide}</>;
 }
 
-type AdminMobileOrder = Pick<Database['public']['Tables']['orders']['Row'], 'accepted_at'|'id'|'customer_id'|'address_id'|'delivered_at'|'delivery_proof_path'|'purchase_amount_minor'|'request_text'|'status'|'delivery_fee_minor'|'delivery_quote_set_at'|'driver_id'|'created_at'|'cash_collected_minor'|'delivery_note'|'loyalty_discount_minor'|'shopping_admin_alerted_at'|'delivery_admin_alerted_at'> & { is_urgent?: boolean };
+type AdminMobileOrder = Pick<Database['public']['Tables']['orders']['Row'], 'accepted_at'|'id'|'customer_id'|'address_id'|'delivered_at'|'delivery_proof_path'|'purchase_amount_minor'|'request_text'|'status'|'delivery_fee_minor'|'delivery_quote_set_at'|'driver_id'|'created_at'|'cash_collected_minor'|'delivery_note'|'loyalty_discount_minor'|'shopping_admin_alerted_at'|'delivery_admin_alerted_at'> & { is_urgent?: boolean; archived?: boolean };
 type AdminMobileDriver = Pick<Database['public']['Tables']['driver_profiles']['Row'], 'user_id'|'vehicle_description'>;
 
 // Strip the old optional shop preference from historical orders without showing it again.
@@ -2626,7 +2626,6 @@ function dayLabel(iso: string) {
 
 const eventLabels: Record<string, string> = { order_requested: 'أُرسل الطلب', delivery_quote_set: 'حُددت الأجرة', offers_dispatched: 'أُرسل للسائقين', driver_assigned: 'عُيّن سائق', order_accepted: 'قبل السائق الطلب', driver_accepted: 'قبل السائق الطلب', no_driver_response: 'ما رد أي سائق', order_waiting_price: 'تذكير: الطلب ناطر تسعير', store_order_sent: 'انبعت لصاحب المحل', store_order_continued: 'كمّل كطلب عادي', store_accepted: 'قبل المحل الطلب', store_rejected: 'رفض المحل الطلب', store_unanswered: 'المحل ما رد', store_ready: 'الطلب جاهز بالمحل', store_picked: 'استلم السائق من المحل', delivery_quote_approved: 'وافق الزبون على الأجرة', delivery_quote_rejected: 'رفض الزبون الأجرة', delivery_code_issued: 'انبعت رمز التسليم', delivery_code_rejected: 'رمز التسليم غلط', customer_wait_notice: 'انبعت تنبيه انتظار للزبون', driver_declined_offer: 'اعتذر سائق', shopping_started: 'بدأ التسوق', purchase_amount_proposed_within_budget: 'سُجل مبلغ المشتريات', purchase_completed: 'تأكد الشراء', delivery_started: 'بدأ التوصيل', delivery_confirmed: 'تم تأكيد التسليم', order_disputed: 'وصل بلاغ', dispute_resolved: 'حُل البلاغ', order_driver_transferred: 'تحوّل لسائق تاني', order_paused_by_admin: 'أوقفه الأدمن مؤقتاً', admin_cancelled: 'ألغاه الأدمن', customer_cancelled: 'ألغاه العميل', cash_settled: 'تمت التسوية' };
 
-const ADMIN_ORDER_LIST_COLUMNS = 'id,is_urgent,customer_id,address_id,accepted_at,delivered_at,delivery_proof_path,purchase_amount_minor,request_text,status,delivery_fee_minor,delivery_quote_set_at,driver_id,created_at,cash_collected_minor,delivery_note,loyalty_discount_minor,shopping_admin_alerted_at,delivery_admin_alerted_at,store_id,store_status';
 const ADMIN_OPEN_STATUSES = ['requested', 'quoted', 'searching', 'accepted', 'assigned', 'shopping', 'awaiting_approval', 'purchased', 'delivering', 'disputed'] as const;
 const ADMIN_FINISHED_STATUSES = ['delivered', 'settled', 'cancelled'] as const;
 const ADMIN_FINISHED_PAGE = 100;
@@ -3779,7 +3778,13 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const adminTone = useAdminTone();
   const online = useInternetAvailable();
   const [, setMessage] = useToastMessage();
-  const [orders, setOrders] = useState<AdminMobileOrder[]>([]);
+  const [allOrders, setOrders] = useState<AdminMobileOrder[]>([]);
+  const [canArchive, setCanArchive] = useState(false);
+  const [archiving, setArchiving] = useState(false);
+  const [archiveTotal, setArchiveTotal] = useState(0);
+  const [finishedTotal, setFinishedTotal] = useState(0);
+  const archiveEpoch = useRef(0);
+  const orders = useMemo(() => allOrders.filter((order) => !order.archived), [allOrders]);
   const [drivers, setDrivers] = useState<AdminMobileDriver[]>([]);
   const [names, setNames] = useState<Record<string, string>>({});
   const [addresses, setAddresses] = useState<Record<string, AdminAddress>>({});
@@ -3832,7 +3837,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const [storePhones, setStorePhones] = useState<Record<string, string>>({});
   const [storeAreas, setStoreAreas] = useState<Record<string, string>>({});
   const [openFilter, setOpenFilter] = useState<'driver' | 'period' | 'source' | null>(null);
-  const [laneChoice, setLaneChoice] = useState<'q' | 'live' | 'done' | null>(null);
+  const [laneChoice, setLaneChoice] = useState<'q' | 'live' | 'done' | 'archive' | null>(null);
   const [visible, setVisible] = useState(25);
   // Settled and cancelled orders show as one compact row; tapping opens the full card (one at a time).
   const [sheet, setSheet] = useState<AdminMobileOrder | null>(null);
@@ -3843,6 +3848,8 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const [storeAcceptOpen, setStoreAcceptOpen] = useState(false);
   const [storeBusy, setStoreBusy] = useState(false);
   const sheetOrderId = sheet?.id ?? null;
+  const openId = useRef(sheetOrderId);
+  useEffect(() => { openId.current = sheetOrderId; }, [sheetOrderId]);
   // Whether the open order is a welcome order (first orders delivered for free). Read apart from the
   // orders list, so a database that does not have the offer yet only loses this hint.
   const [sheetWelcomeFor, setSheetWelcomeFor] = useState<string | null>(null);
@@ -3863,6 +3870,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       const full = await db.from('orders').select('status,driver_id,store_id,store_status,store_reject_reason,store_prep_minutes,store_price_minor,store_sent_at,store_accepted_by_admin').eq('id', sheetOrderId).maybeSingle();
       const row = full.error ? (await db.from('orders').select('store_id,store_status,store_reject_reason').eq('id', sheetOrderId).maybeSingle()).data : full.data;
       if (!active) return;
+      if (!full.error && !row) { setSheet(null); return; }
       const flow = full.error ? null : full.data;
       if (!row?.store_id) { setSheetStore(null); return; }
       const storeId = row.store_id;
@@ -3902,27 +3910,15 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const initialised = useRef(false);
   const lastUnansweredOrderCheck = useRef(0);
 
-  // Last known screen data: shown instantly on open (also after an app restart), then refreshed.
+  // Never hydrate orders from disk: access can change while this device is offline.
   type AdminOrdersSnapshot = { orders: AdminMobileOrder[]; drivers: AdminMobileDriver[]; names: Record<string, string>; addresses: Record<string, AdminAddress>; driverPhones: Record<string, string>; declines: Record<string, string[]>; pending: Record<string, { driver_id: string; expires_at: string }[]>; openDisputes: Record<string, boolean> };
-  const snapshotKey = cacheKey(userId, 'admin-orders');
-  const hasServerData = useRef(false);
+  const snapshotKey = cacheKey(userId, 'admin-order-contacts');
   const applySnapshot = useCallback((snapshot: AdminOrdersSnapshot) => {
     setOrders(snapshot.orders); setDrivers(snapshot.drivers); setNames(snapshot.names); namesRef.current = snapshot.names;
     setAddresses((current) => ({ ...current, ...snapshot.addresses })); setDriverPhones((current) => ({ ...current, ...snapshot.driverPhones })); setDeclines(snapshot.declines); setPending(snapshot.pending); setOpenDisputes(snapshot.openDisputes);
     setCashCollected((current) => ({ ...current, ...Object.fromEntries(snapshot.orders.map((order) => [order.id, order.cash_collected_minor])) }));
     setDeliveryNotes((current) => ({ ...current, ...Object.fromEntries(snapshot.orders.flatMap((order) => order.delivery_note ? [[order.id, order.delivery_note]] : [])) }));
   }, []);
-  useEffect(() => {
-    let active = true;
-    void readPersisted<AdminOrdersSnapshot>(snapshotKey, 3 * 24 * 60 * 60 * 1000).then((entry) => {
-      if (!active || !entry || hasServerData.current) return;
-      applySnapshot(entry.value);
-      previousStatuses.current = Object.fromEntries(entry.value.orders.map((order) => [order.id, order.status]));
-      setLoading(false);
-    });
-    return () => { active = false; };
-  }, [snapshotKey, applySnapshot]);
-
   // Two waves instead of six sequential round trips: on a slow connection each wave costs seconds.
   const refresh = useCallback(async () => {
     if (!supabase) return;
@@ -3934,25 +3930,42 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
         void supabase.rpc('flag_unanswered_orders').then(() => undefined, () => undefined);
       }
       const wantedFinished = finishedLimit.current;
-      const [openResult, finishedResult, driverResult, disputeResult] = await Promise.all([
+      const epoch = archiveEpoch.current;
+      const [openResult, finishedResult, driverResult, disputeResult, access, archiveResult] = await Promise.all([
         // Every order still in progress, however old it is, plus the newest finished ones (more on request).
         // The old "newest 150 of any kind" let an order still in progress drop off once 150 newer ones existed.
-        supabase.from('orders').select(ADMIN_ORDER_LIST_COLUMNS).in('status', ADMIN_OPEN_STATUSES).order('created_at', { ascending: false }).limit(500),
-        supabase.from('orders').select(ADMIN_ORDER_LIST_COLUMNS).in('status', ADMIN_FINISHED_STATUSES).order('created_at', { ascending: false }).limit(finishedLimit.current),
+        supabase.from('admin_order_list').select('*').eq('archived', false).in('status', ADMIN_OPEN_STATUSES).order('created_at', { ascending: false }).limit(500),
+        supabase.from('admin_order_list').select('*', { count: 'exact' }).eq('archived', false).in('status', ADMIN_FINISHED_STATUSES).order('created_at', { ascending: false }).limit(finishedLimit.current),
         supabase.from('driver_profiles').select('user_id,vehicle_description').eq('review_status', 'approved').eq('is_online', true).order('created_at'),
         supabase.from('order_disputes').select('order_id').is('resolved_at', null),
+        supabase.rpc('can_manage_order_archive'),
+        supabase.from('admin_order_list').select('*', { count: 'exact' }).eq('archived', true).order('created_at', { ascending: false }).limit(wantedFinished),
       ]);
-      if (openResult.error || finishedResult.error || driverResult.error) { setListFailed(true); setMessage('تعذر تحميل الطلبات أو السائقين. عم نعيد المحاولة.'); return; }
-      const rows = [...(openResult.data ?? []), ...(finishedResult.data ?? [])];
+      if (epoch !== archiveEpoch.current) return;
+      const allowed = access.data === true;
+      setCanArchive(allowed);
+      if (!allowed) {
+        setSheet((current) => current?.archived ? null : current);
+        setLaneChoice((current) => current === 'archive' ? 'done' : current);
+      }
+      if (openResult.error || finishedResult.error || driverResult.error || access.error || archiveResult.error) { setListFailed(true); setMessage('تعذر تحميل الطلبات أو السائقين. عم نعيد المحاولة.'); return; }
+      const rows = [...(openResult.data ?? []), ...(finishedResult.data ?? []), ...(allowed ? archiveResult.data ?? [] : [])];
       // A finished order with a dispute still open needs the administrator: bring it in even when it is older than the finished page.
       const loadedIds = new Set(rows.map((order) => order.id));
       const disputedMissing = [...new Set((disputeResult.data ?? []).map((row) => row.order_id))].filter((id) => !loadedIds.has(id)).slice(0, 50);
       if (disputedMissing.length) {
-        const extra = await supabase.from('orders').select(ADMIN_ORDER_LIST_COLUMNS).in('id', disputedMissing);
+        const extra = await supabase.from('admin_order_list').select('*').eq('archived', false).in('id', disputedMissing);
         if (!extra.error) rows.push(...(extra.data ?? []));
       }
       rows.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-      setFinishedHasMore((finishedResult.data ?? []).length >= wantedFinished);
+      // A detail from a report may be outside the page. Verify it directly before closing it.
+      const currentId = openId.current;
+      let currentOrder = rows.find((row) => row.id === currentId);
+      if (currentId && !currentOrder) {
+        const detail = await supabase.from('admin_order_list').select('*').eq('id', currentId).maybeSingle();
+        if (!detail.error) currentOrder = detail.data ?? undefined;
+        else if (epoch === archiveEpoch.current) setSheet((current) => current?.id === currentId ? null : current);
+      }
       const searchingIds = rows.filter((order) => order.status === 'searching').map((order) => order.id);
       const driverIds = [...new Set(rows.flatMap((order) => order.driver_id ? [order.driver_id] : []))];
       const addressIds = [...new Set(rows.flatMap((order) => order.address_id ? [order.address_id] : []))];
@@ -3966,6 +3979,12 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
         loadAdminStoreMeta(),
         loadAdminNames(shownPeople),
       ]);
+      if (epoch !== archiveEpoch.current) return;
+      if (currentId) setSheet((current) => {
+        if (current?.id !== currentId) return current;
+        if (!currentOrder || (currentOrder.archived && !allowed)) return null;
+        return current.archived === currentOrder.archived ? current : { ...current, archived: currentOrder.archived };
+      });
       // The shop of each order comes with the list itself (it used to be a separate request).
       setStoreOrders(Object.fromEntries(rows.flatMap((row) => row.store_id ? [[row.id, { storeId: row.store_id, status: row.store_status ?? null }]] : [])));
       if (storeMeta.phones) setStorePhones(storeMeta.phones);
@@ -3977,7 +3996,9 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       // Drivers who declined or hold an offer are nearly always known already; then this returns at once.
       const extraPeople = [...Object.values(declineMap).flat(), ...Object.values(pendingMap).flat().map((offer) => offer.driver_id)];
       const nameMap = extraPeople.some((id) => !(id in firstNames)) ? await loadAdminNames(extraPeople) : firstNames;
+      if (epoch !== archiveEpoch.current) return;
       for (const order of rows) {
+        if (order.archived) continue;
         const before = previousStatuses.current[order.id];
         if (before === 'searching' && ['accepted', 'assigned'].includes(order.status) && order.driver_id) showToast(`قبل ${nameMap[order.driver_id] ?? 'سائق'} الطلب #${order.id.slice(0, 6)}`, 'success');
       }
@@ -3987,17 +4008,20 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
         drivers: driverResult.data ?? [],
         names: nameMap,
         // Keep the previous values when a secondary request fails so the screen never loses data.
-        addresses: addressResult?.error ? readMemory<AdminOrdersSnapshot>(snapshotKey)?.value.addresses ?? {} : Object.fromEntries((addressResult?.data ?? []).map((address) => [address.id, address])),
-        driverPhones: phoneResult?.error ? readMemory<AdminOrdersSnapshot>(snapshotKey)?.value.driverPhones ?? {} : Object.fromEntries((phoneResult?.data ?? []).flatMap((row) => row.phone_e164 ? [[row.user_id, row.phone_e164]] : [])),
+        addresses: addressResult?.error ? readMemory<Pick<AdminOrdersSnapshot, 'addresses' | 'driverPhones' | 'openDisputes'>>(snapshotKey)?.value.addresses ?? {} : Object.fromEntries((addressResult?.data ?? []).map((address) => [address.id, address])),
+        driverPhones: phoneResult?.error ? readMemory<Pick<AdminOrdersSnapshot, 'addresses' | 'driverPhones' | 'openDisputes'>>(snapshotKey)?.value.driverPhones ?? {} : Object.fromEntries((phoneResult?.data ?? []).flatMap((row) => row.phone_e164 ? [[row.user_id, row.phone_e164]] : [])),
         declines: declineMap,
         pending: pendingMap,
-        openDisputes: disputeResult.error ? readMemory<AdminOrdersSnapshot>(snapshotKey)?.value.openDisputes ?? {} : Object.fromEntries((disputeResult.data ?? []).map((row) => [row.order_id, true])),
+        openDisputes: disputeResult.error ? readMemory<Pick<AdminOrdersSnapshot, 'addresses' | 'driverPhones' | 'openDisputes'>>(snapshotKey)?.value.openDisputes ?? {} : Object.fromEntries((disputeResult.data ?? []).map((row) => [row.order_id, true])),
       };
-      hasServerData.current = true;
+      const finishedDisputes = rows.filter((order) => !order.archived && snapshot.openDisputes[order.id] && ADMIN_FINISHED_STATUSES.some((status) => status === order.status)).length;
+      setFinishedTotal(Math.max(0, (finishedResult.count ?? finishedResult.data.length) - finishedDisputes));
+      setFinishedHasMore((finishedResult.count ?? 0) > wantedFinished);
+      setArchiveTotal(allowed ? archiveResult.count ?? archiveResult.data.length : 0);
       setListFailed(false);
       applySnapshot(snapshot);
-      writePersisted(snapshotKey, snapshot);
-      if (!initialised.current) { initialised.current = true; if (!rows.some((order) => adminStatusGroup(order.status) === 'action' || (order.status === 'searching'))) setFilter('all'); }
+      writeMemory(snapshotKey, { addresses: snapshot.addresses, driverPhones: snapshot.driverPhones, openDisputes: snapshot.openDisputes });
+      if (!initialised.current) { initialised.current = true; if (!rows.some((order) => !order.archived && (adminStatusGroup(order.status) === 'action' || order.status === 'searching'))) setFilter('all'); }
     } catch {
       setListFailed(true);
       setMessage('تعذر تحميل الطلبات. عم نعيد المحاولة.');
@@ -4027,7 +4051,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   useEffect(() => {
     if (!supabase || !online || !active) return;
     let dropped = false;
-    const channel = supabase.channel(`admin-mobile-orders-${userId}`).on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, scheduleRefresh).on('postgres_changes', { event: '*', schema: 'public', table: 'driver_profiles' }, scheduleRefresh).on('postgres_changes', { event: '*', schema: 'public', table: 'order_offers' }, scheduleRefresh).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'order_events' }, (payload) => { const row = payload.new as { event_type?: string; order_id?: string; actor_id?: string | null }; scheduleRefresh(); if (row.event_type === 'driver_declined_offer') { showToast(`اعتذر ${row.actor_id ? namesRef.current[row.actor_id] ?? 'سائق' : 'سائق'} عن الطلب #${(row.order_id ?? '').slice(0, 6)}. ما زال عند باقي السائقين.`, 'warning'); } else if (row.event_type === 'no_driver_response') { showToast(`ما حدا رد على الطلب #${(row.order_id ?? '').slice(0, 6)}. أعد إرساله أو أسنده لسائق.`, 'warning'); } else if (row.event_type === 'order_waiting_price') { showToast(`الطلب #${(row.order_id ?? '').slice(0, 6)} ناطر تسعير من أكتر من 5 دقايق.`, 'warning'); } else if (row.event_type === 'customer_cancelled' || row.event_type === 'admin_cancelled') { showToast(`تم إلغاء الطلب #${(row.order_id ?? '').slice(0, 6)}. تم تحديث قائمة الإدارة.`, 'warning'); } }).subscribe((status) => {
+    const channel = supabase.channel(`admin-mobile-orders-${userId}`).on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, scheduleRefresh).on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'admin_order_revision' }, scheduleRefresh).on('postgres_changes', { event: '*', schema: 'public', table: 'driver_profiles' }, scheduleRefresh).on('postgres_changes', { event: '*', schema: 'public', table: 'order_offers' }, scheduleRefresh).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'order_events' }, (payload) => { const row = payload.new as { event_type?: string; order_id?: string; actor_id?: string | null }; scheduleRefresh(); if (row.event_type === 'driver_declined_offer') { showToast(`اعتذر ${row.actor_id ? namesRef.current[row.actor_id] ?? 'سائق' : 'سائق'} عن الطلب #${(row.order_id ?? '').slice(0, 6)}. ما زال عند باقي السائقين.`, 'warning'); } else if (row.event_type === 'no_driver_response') { showToast(`ما حدا رد على الطلب #${(row.order_id ?? '').slice(0, 6)}. أعد إرساله أو أسنده لسائق.`, 'warning'); } else if (row.event_type === 'order_waiting_price') { showToast(`الطلب #${(row.order_id ?? '').slice(0, 6)} ناطر تسعير من أكتر من 5 دقايق.`, 'warning'); } else if (row.event_type === 'customer_cancelled' || row.event_type === 'admin_cancelled') { showToast(`تم إلغاء الطلب #${(row.order_id ?? '').slice(0, 6)}. تم تحديث قائمة الإدارة.`, 'warning'); } }).subscribe((status) => {
       // Events sent while the connection was down are lost: re-read once it is back.
       if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') dropped = true;
       else if (status === 'SUBSCRIBED' && dropped) { dropped = false; scheduleRefresh(); }
@@ -4078,20 +4102,52 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     for (const order of orders) { const group = groupOf(order); if (group in result) result[group] += 1; }
     return result;
   }, [orders, groupOf]);
-  const list = useMemo(() => {
+  const filteredOrders = useMemo(() => {
     const term = search.trim().toLowerCase();
     const matchesStatus = (order: AdminMobileOrder) => { const group = groupOf(order); return filter === 'all' || (filter === 'action' ? group === 'action' : filter === 'active' ? group === 'active' || group === 'searching' : filter === 'done' ? adminStatusGroup(order.status) === 'done' : order.status === 'cancelled'); };
-    return orders.filter((order) => matchesStatus(order) && (!filterDriver || order.driver_id === filterDriver) && (filterSource === 'all' || (filterSource === 'normal' ? !storeOrders[order.id] : filterSource === 'stores' ? !!storeOrders[order.id] : storeOrders[order.id]?.storeId === filterSource)) && inAdminPeriod(order.created_at, filterPeriod) && (!term || order.id.toLowerCase().includes(term) || order.request_text.toLowerCase().includes(term) || (names[order.customer_id ?? ''] ?? '').toLowerCase().includes(term)));
-  }, [orders, filter, filterDriver, filterPeriod, filterSource, storeOrders, search, names, groupOf]);
+    return allOrders.filter((order) => (order.archived ? canArchive : matchesStatus(order)) && (!filterDriver || order.driver_id === filterDriver) && (filterSource === 'all' || (filterSource === 'normal' ? !storeOrders[order.id] : filterSource === 'stores' ? !!storeOrders[order.id] : storeOrders[order.id]?.storeId === filterSource)) && inAdminPeriod(order.created_at, filterPeriod) && (!term || order.id.toLowerCase().includes(term) || order.request_text.toLowerCase().includes(term) || (names[order.customer_id ?? ''] ?? '').toLowerCase().includes(term)));
+  }, [allOrders, canArchive, filter, filterDriver, filterPeriod, filterSource, storeOrders, search, names, groupOf]);
+  const list = useMemo(() => filteredOrders.filter((order) => !order.archived), [filteredOrders]);
+  const archivedList = useMemo(() => filteredOrders.filter((order) => order.archived), [filteredOrders]);
+  const filterOrders = useMemo(() => laneChoice === 'archive' && canArchive ? allOrders.filter((order) => order.archived) : orders, [laneChoice, canArchive, allOrders, orders]);
   const sourceChips = useMemo(() => {
     const perStore: Record<string, number> = {}; let normal = 0;
-    for (const order of orders) { const info = storeOrders[order.id]; if (info) perStore[info.storeId] = (perStore[info.storeId] ?? 0) + 1; else normal += 1; }
+    for (const order of filterOrders) { const info = storeOrders[order.id]; if (info) perStore[info.storeId] = (perStore[info.storeId] ?? 0) + 1; else normal += 1; }
     return { normal, stores: Object.entries(perStore).sort((a, b) => b[1] - a[1]) };
-  }, [orders, storeOrders]);
-  const driverCounts = useMemo(() => { const map: Record<string, number> = {}; for (const order of orders) if (order.driver_id) map[order.driver_id] = (map[order.driver_id] ?? 0) + 1; return map; }, [orders]);
+  }, [filterOrders, storeOrders]);
+  const driverCounts = useMemo(() => { const map: Record<string, number> = {}; for (const order of filterOrders) if (order.driver_id) map[order.driver_id] = (map[order.driver_id] ?? 0) + 1; return map; }, [filterOrders]);
   const isFinished = useCallback((order: AdminMobileOrder) => (adminStatusGroup(order.status) === 'done' || order.status === 'cancelled') && !openDisputes[order.id] && order.status !== 'disputed', [openDisputes]);
   const activeList = useMemo(() => list.filter((order) => !isFinished(order)).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)), [list, isFinished]);
   const finishedList = useMemo(() => list.filter(isFinished).sort((a, b) => Date.parse(b.status === 'cancelled' ? b.created_at : b.delivered_at ?? b.created_at) - Date.parse(a.status === 'cancelled' ? a.created_at : a.delivered_at ?? a.created_at)), [list, isFinished]);
+
+  const toggleArchive = async () => {
+    if (!sheet || !supabase || !online || !canArchive || archiving) return;
+    const next = !sheet.archived;
+    const confirmed = await confirmPositive(
+      next ? 'إرسال الطلب إلى الأرشيف؟' : 'استعادة الطلب؟',
+      'طلب #' + sheet.id.slice(0, 6) + (next
+        ? ' رح يختفي من قوائم الإدارة. بتقدر ترجّعه بأي وقت.' + (isFinished(sheet) ? '' : ' الطلب رح يضلّ شغّال.')
+        : ' رح يرجع لقائمته حسب حالته الحالية.'),
+      next ? 'إرسال إلى الأرشيف' : 'استعادة',
+    );
+    if (!confirmed || openId.current !== sheet.id) return;
+    setArchiving(true);
+    try {
+      const result = await supabase.rpc('admin_set_order_archived', { p_order_id: sheet.id, p_archived: next });
+      if (result.error || result.data !== next) throw new Error('archive');
+      archiveEpoch.current += 1;
+      setOrders((prev) => prev.map((order) => order.id === sheet.id ? { ...order, archived: next } : order));
+      setArchiveTotal((n) => Math.max(0, n + (next ? 1 : -1)));
+      if (isFinished(sheet)) setFinishedTotal((n) => Math.max(0, n + (next ? -1 : 1)));
+      setSheet((current) => current?.id === sheet.id ? null : current);
+      showToast(next ? 'تم إرسال الطلب إلى الأرشيف' : 'تمت استعادة الطلب', 'success');
+    } catch {
+      setMessage('تعذّر تحديث الأرشيف. تأكد من الاتصال وحاول مرة تانية.');
+    } finally {
+      setArchiving(false);
+      void refreshNow();
+    }
+  };
 
   useEffect(() => { onBadge('orders', counts.action); }, [counts.action, onBadge]);
   useEffect(() => { if (counts.action === 0 && filter === 'action') setFilter('all'); }, [counts.action, filter]);
@@ -4111,7 +4167,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   useEffect(() => { onDetail(!!sheet, () => setSheet(null)); }, [sheet, onDetail]);
   useEffect(() => {
     if (!focusOrderId) return;
-    const target = orders.find((order) => order.id === focusOrderId);
+    const target = allOrders.find((order) => order.id === focusOrderId && (!order.archived || canArchive));
     if (target) { openSheet(target); onFocusHandled(); return; }
     // An older order (outside the latest 150 in the list), opened from a driver's account history or a
     // report: fetch it on its own so the full order still opens instead of nothing happening.
@@ -4119,7 +4175,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     const client = supabase;
     let alive = true;
     void (async () => {
-      const { data, error } = await client.from('orders').select('id,is_urgent,customer_id,address_id,accepted_at,delivered_at,delivery_proof_path,purchase_amount_minor,request_text,status,delivery_fee_minor,delivery_quote_set_at,driver_id,created_at,cash_collected_minor,delivery_note,loyalty_discount_minor,shopping_admin_alerted_at,delivery_admin_alerted_at').eq('id', focusOrderId).maybeSingle();
+      const { data, error } = await client.from('admin_order_list').select('*').eq('id', focusOrderId).maybeSingle();
       if (!alive) return;
       if (error || !data) { onFocusHandled(); setMessage('ما قدرنا نفتح هالطلب. تأكد من الاتصال وجرّب مرة ثانية.'); return; }
       const [addressResult, phoneResult] = await Promise.all([
@@ -4136,7 +4192,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       openSheet(data); onFocusHandled();
     })();
     return () => { alive = false; };
-  }, [focusOrderId, orders, loading, openSheet, onFocusHandled, setMessage]);
+  }, [focusOrderId, allOrders, canArchive, loading, openSheet, onFocusHandled, setMessage]);
   useEffect(() => {
     setDispute(null);
     if (!sheet || !(sheet.status === 'disputed' || openDisputes[sheet.id]) || !supabase) return;
@@ -4471,7 +4527,17 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
             {sheet.status === 'searching' ? liveOffers(sheet.id).map((offer) => <Text key={offer.driver_id} style={{ color: alertTone.warn.fg, fontSize: 13, fontWeight: '800', ...rtlText }}>بانتظار رد {nameOf(offer.driver_id)}</Text>) : null}
             {sheet.status === 'searching' ? (declines[sheet.id] ?? []).map((id) => <Text key={id} style={{ color: alertTone.bad.fg, fontSize: 13, fontWeight: '800', ...rtlText }}>{nameOf(id)} اعتذر</Text>) : null}
           </View> : null}
-          {sec('الأطراف')}
+          {sec('الأطراف', canArchive ? (
+            <Pressable onPress={() => void toggleArchive()} disabled={archiving || !online || busy}
+              accessibilityRole="button" hitSlop={5} style={({ pressed }) => ({
+                flexDirection: 'row', direction: 'rtl', alignItems: 'center', gap: 6, minHeight: 34,
+                paddingHorizontal: 10, borderRadius: 12, backgroundColor: color.raised,
+                opacity: archiving || !online || busy || pressed ? 0.55 : 1,
+              })}>
+              <SymbolView name={sheet.archived ? { ios: 'arrow.uturn.backward', android: 'unarchive', web: 'unarchive' } : { ios: 'archivebox', android: 'archive', web: 'archive' }} size={17} tintColor={color.primary} />
+              <Text style={{ color: color.primary, fontSize: 13, fontWeight: '800', ...rtlText }}>{sheet.archived ? 'استعادة من الأرشيف' : 'أرشفة الطلب'}</Text>
+            </Pressable>
+          ) : null)}
           <View style={card}>
             {party({ ios: 'person.crop.circle.fill', android: 'person', web: 'person' }, 'الزبون', customerTitle(sheet), <>
               {addressLine ? subLine(addressLine) : null}
@@ -4680,7 +4746,9 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const shortStatus = (order: AdminMobileOrder) => order.status === 'quoted' && !order.driver_id && storeOrders[order.id]?.status === 'new' ? 'عند صاحب المحل' : order.status === 'quoted' && !order.driver_id && storeOrders[order.id]?.status === 'rejected' ? 'المحل رفض' : order.status === 'searching' && liveOffers(order.id).length === 1 ? 'بانتظار رد السائق' : adminShortStatus[order.status] ?? statusLabel(order);
   const queue = activeList.filter((order) => groupOf(order) === 'action').sort((x, y) => Date.parse(x.created_at) - Date.parse(y.created_at));
   const running = activeList.filter((order) => groupOf(order) !== 'action');
-  const lane = laneChoice ?? (queue.length ? 'q' : 'live');
+  const lane = laneChoice === 'archive' && !canArchive ? 'done' : laneChoice ?? (queue.length ? 'q' : 'live');
+  const historyList = lane === 'archive' ? archivedList : finishedList;
+  const moreHistory = lane === 'archive' ? archiveTotal > finishedLimit.current : finishedHasMore;
   const act = (order: AdminMobileOrder, kind: ReturnType<typeof decisionOf>['act']) => {
     openSheet(order);
     if (kind === 'price' || kind === 'send' || kind === 'resend') setPricingOpen(true);
@@ -4695,9 +4763,9 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     </View>
     {end}
   </Pressable>;
-  const laneButton = (key: 'q' | 'live' | 'done', label: string, n: number) => { const on = lane === key; const hot = key === 'q' && n > 0; return <Pressable key={key} onPress={() => { setLaneChoice(key); setVisible(25); setFinishedShown(12); }} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={`${label}، ${n}`} style={{ flex: 1, gap: 2, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 18, borderWidth: on ? 2 : 1, borderColor: on ? (color.primary === '#343A32' ? '#3D6B12' : '#B7FF30') : color.border, backgroundColor: color.surface }}>
-    <Text style={{ color: hot ? adminTone.warn.fg : color.text, fontSize: 28, lineHeight: 32, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{n}</Text>
-    <Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{label}</Text>
+  const laneButton = (key: 'q' | 'live' | 'done' | 'archive', label: string, n: number) => { const on = lane === key; const hot = key === 'q' && n > 0; return <Pressable key={key} onPress={() => { setLaneChoice(key); setVisible(25); setFinishedShown(12); }} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={`${label}، ${n}`} style={{ flex: 1, gap: 2, minWidth: 0, paddingHorizontal: canArchive ? 5 : 12, paddingVertical: 10, borderRadius: 18, borderWidth: on ? 2 : 1, borderColor: on ? (color.primary === '#343A32' ? '#3D6B12' : '#B7FF30') : color.border, backgroundColor: color.surface }}>
+    <Text numberOfLines={1} adjustsFontSizeToFit style={{ color: hot ? adminTone.warn.fg : color.text, fontSize: 28, lineHeight: 32, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{n}</Text>
+    <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{label}</Text>
   </Pressable>; };
   const filtersOn = !!filterDriver || filterPeriod !== 'all' || filterSource !== 'all';
   const clearFilters = () => { setFilterDriver(''); setFilterPeriod('all'); setFilterSource('all'); setVisible(25); setFinishedShown(12); };
@@ -4719,13 +4787,13 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     return line(order, index, firstItem(order), sub, <Text numberOfLines={1} style={{ maxWidth: 120, color: tone.fg, fontSize: 12.5, fontWeight: '900' }}>{shortStatus(order)}</Text>, tone.fg);
   })}</View> : <AdminEmpty title="ما في طلبات ماشية" hint={search || filtersOn ? 'ما لقينا نتيجة. جرّب تمسح البحث أو الفلاتر.' : 'الطلبات اللي عند السائقين بتطلع هون.'} />;
   else {
-    const shown = finishedList.slice(0, finishedShown);
+    const shown = historyList.slice(0, finishedShown);
     const groups: { label: string; items: AdminMobileOrder[] }[] = [];
-    for (const order of shown) { const label = dayLabel(order.status === 'cancelled' ? order.created_at : order.delivered_at ?? order.created_at); const last = groups[groups.length - 1]; if (last && last.label === label) last.items.push(order); else groups.push({ label, items: [order] }); }
+    for (const order of shown) { const label = dayLabel(lane === 'archive' || order.status === 'cancelled' ? order.created_at : order.delivered_at ?? order.created_at); const last = groups[groups.length - 1]; if (last && last.label === label) last.items.push(order); else groups.push({ label, items: [order] }); }
     body = shown.length ? <>{groups.map((group) => <View key={group.label} style={{ gap: 6 }}>
       <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl', paddingHorizontal: 4 }}>{group.label}</Text>
-      <View style={box}>{group.items.map((order, index) => { const cancelled = order.status === 'cancelled'; const total = totalOf(order); return line(order, index, firstItem(order), `${shortStatus(order)} · ${timeAgo(cancelled ? order.created_at : order.delivered_at ?? order.created_at)}`, <Text style={{ color: color.text, fontSize: 14, fontWeight: '900', writingDirection: 'ltr' }}>{total === null ? '—' : numberFormatter.format(total)}</Text>, cancelled ? adminTone.bad.fg : adminTone.ok.fg); })}</View>
-    </View>)}</> : <AdminEmpty title="ما في طلبات خلصت" hint={search || filtersOn ? 'ما لقينا نتيجة. جرّب تمسح البحث أو الفلاتر.' : 'الطلبات المسلّمة والملغية بتطلع هون، مقسومة حسب اليوم.'} />;
+      <View style={box}>{group.items.map((order, index) => { const cancelled = order.status === 'cancelled'; const total = totalOf(order); return line(order, index, firstItem(order), `${shortStatus(order)} · ${timeAgo(cancelled ? order.created_at : order.delivered_at ?? order.created_at)}`, <Text style={{ color: color.text, fontSize: 14, fontWeight: '900', writingDirection: 'ltr' }}>{total === null ? '—' : numberFormatter.format(total)}</Text>, lane === 'archive' ? toneForOrder(order).fg : cancelled ? adminTone.bad.fg : adminTone.ok.fg); })}</View>
+    </View>)}</> : lane === 'archive' ? <AdminEmpty title="ما في طلبات بالأرشيف" hint={search || filtersOn ? 'جرّب تمسح البحث أو الفلاتر.' : 'الطلبات اللي بتأرشفها بتطلع هون.'} /> : <AdminEmpty title="ما في طلبات خلصت"  hint={search || filtersOn ? 'ما لقينا نتيجة. جرّب تمسح البحث أو الفلاتر.' : 'الطلبات المسلّمة والملغية بتطلع هون، مقسومة حسب اليوم.'} />;
   }
   const laneSize = lane === 'q' ? queue.length : lane === 'live' ? running.length : 0;
   return <SafeAreaView edges={['top']} style={[style.safe, { flex: 1 }]}>
@@ -4743,15 +4811,16 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       <View accessibilityRole="tablist" style={{ direction: 'rtl', flexDirection: 'row', gap: 8 }}>
         {laneButton('q', 'بدها قرارك', queue.length)}
         {laneButton('live', 'ماشية', running.length)}
-        {laneButton('done', 'خلصت', finishedList.length)}
+        {laneButton('done', 'خلصت', search.trim() || filtersOn ? finishedList.length : finishedTotal)}
+        {canArchive ? laneButton('archive', 'الأرشيف', search.trim() || filtersOn ? archivedList.length : archiveTotal) : null}
       </View>
       {body}
       {lane !== 'done' && laneSize > visible ? <Pressable onPress={() => setVisible((value) => value + 25)} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>عرض المزيد ({laneSize - visible})</Text></Pressable> : null}
-      {lane === 'done' && finishedList.length > finishedShown ? <Pressable onPress={() => setFinishedShown((value) => value + 25)} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>عرض المزيد ({finishedList.length - finishedShown})</Text></Pressable> : null}
-      {lane === 'done' && finishedList.length <= finishedShown && finishedHasMore ? <Pressable disabled={loadingOlder} onPress={() => { void loadOlderFinished(); }} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>{loadingOlder ? 'عم نحمّل…' : 'تحميل طلبات أقدم'}</Text></Pressable> : null}
-      {openFilter === 'driver' ? <FilterSheet title="السائق" value={filterDriver} options={[{ key: '', label: 'كل السائقين', sub: String(orders.filter((order) => order.driver_id).length) }, ...Object.keys(driverCounts).map((id) => ({ key: id, label: nameOf(id), sub: String(driverCounts[id]), initial: nameOf(id).slice(0, 1) }))]} onSelect={(key) => { setFilterDriver(key); setVisible(25); setFinishedShown(12); }} onClose={() => setOpenFilter(null)} /> : null}
+      {(lane === 'done' || lane === 'archive') && historyList.length > finishedShown ? <Pressable onPress={() => setFinishedShown((value) => value + 25)} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>عرض المزيد ({historyList.length - finishedShown})</Text></Pressable> : null}
+      {(lane === 'done' || lane === 'archive') && historyList.length <= finishedShown && moreHistory ? <Pressable disabled={loadingOlder} onPress={() => { void loadOlderFinished(); }} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>{loadingOlder ? 'عم نحمّل…' : 'تحميل طلبات أقدم'}</Text></Pressable> : null}
+      {openFilter === 'driver' ? <FilterSheet title="السائق" value={filterDriver} options={[{ key: '', label: 'كل السائقين', sub: String(filterOrders.filter((order) => order.driver_id).length) }, ...Object.keys(driverCounts).map((id) => ({ key: id, label: nameOf(id), sub: String(driverCounts[id]), initial: nameOf(id).slice(0, 1) }))]} onSelect={(key) => { setFilterDriver(key); setVisible(25); setFinishedShown(12); }} onClose={() => setOpenFilter(null)} /> : null}
       {openFilter === 'period' ? <FilterSheet title="الفترة" value={filterPeriod} options={(Object.keys(adminPeriodLabels) as AdminPeriod[]).map((key) => ({ key, label: adminPeriodLabels[key] }))} onSelect={(key) => { setFilterPeriod(key as AdminPeriod); setVisible(25); setFinishedShown(12); }} onClose={() => setOpenFilter(null)} /> : null}
-      {openFilter === 'source' ? <FilterSheet title="المصدر" value={filterSource} options={[{ key: 'all', label: 'كل الطلبات', sub: String(orders.length) }, { key: 'normal', label: 'طلبات عادية', sub: String(sourceChips.normal) }, { key: 'stores', label: 'كل المحلات', sub: String(orders.length - sourceChips.normal) }, ...sourceChips.stores.map(([id, n]) => ({ key: id, label: storeNames[id] ?? 'محل', sub: String(n) }))]} onSelect={(key) => { setFilterSource(key); setVisible(25); setFinishedShown(12); }} onClose={() => setOpenFilter(null)} /> : null}
+      {openFilter === 'source' ? <FilterSheet title="المصدر" value={filterSource} options={[{ key: 'all', label: 'كل الطلبات', sub: String(filterOrders.length) }, { key: 'normal', label: 'طلبات عادية', sub: String(sourceChips.normal) }, { key: 'stores', label: 'كل المحلات', sub: String(filterOrders.length - sourceChips.normal) }, ...sourceChips.stores.map(([id, n]) => ({ key: id, label: storeNames[id] ?? 'محل', sub: String(n) }))]} onSelect={(key) => { setFilterSource(key); setVisible(25); setFinishedShown(12); }} onClose={() => setOpenFilter(null)} /> : null}
     </KeyboardScroll>
   </SafeAreaView>;
 }

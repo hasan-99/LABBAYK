@@ -1218,9 +1218,15 @@ export type Database = {
       }
     }
     Views: {
-      [_ in never]: never
+      admin_order_list: {
+        Row: Pick<Database['public']['Tables']['orders']['Row'],
+          'id' | 'is_urgent' | 'customer_id' | 'address_id' | 'accepted_at' | 'delivered_at' | 'delivery_proof_path' | 'purchase_amount_minor' | 'request_text' | 'status' | 'delivery_fee_minor' | 'delivery_quote_set_at' | 'driver_id' | 'created_at' | 'cash_collected_minor' | 'delivery_note' | 'loyalty_discount_minor' | 'shopping_admin_alerted_at' | 'delivery_admin_alerted_at' | 'store_id' | 'store_status'> & { archived: boolean }
+        Relationships: []
+      }
     }
     Functions: {
+      can_manage_order_archive: { Args: never; Returns: boolean }
+      admin_set_order_archived: { Args: { p_order_id: string; p_archived: boolean }; Returns: boolean }
       admin_create_store_invite: { Args: { p_store_id: string }; Returns: string }
       redeem_store_invite: { Args: { p_code: string }; Returns: string }
       create_store_order: {

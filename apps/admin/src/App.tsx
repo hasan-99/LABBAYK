@@ -847,13 +847,13 @@ function OverviewPanel({ onOpen }: { onOpen: (section: string) => void }) {
     if (!hasLoaded.current) setLoading(true)
     setMessage('')
     const [requested, quoted, searching, drivers, toSettle, disputes, recentOrders] = await Promise.all([
-      supabase.from('orders').select('id', { count: 'exact', head: true }).eq('status', 'requested'),
-      supabase.from('orders').select('id', { count: 'exact', head: true }).eq('status', 'quoted'),
-      supabase.from('orders').select('id', { count: 'exact', head: true }).eq('status', 'searching'),
+      supabase.from('admin_order_list').select('id', { count: 'exact', head: true }).eq('archived', false).eq('status', 'requested'),
+      supabase.from('admin_order_list').select('id', { count: 'exact', head: true }).eq('archived', false).eq('status', 'quoted'),
+      supabase.from('admin_order_list').select('id', { count: 'exact', head: true }).eq('archived', false).eq('status', 'searching'),
       supabase.from('driver_profiles').select('user_id', { count: 'exact', head: true }).eq('review_status', 'approved').eq('is_online', true),
-      supabase.from('orders').select('id', { count: 'exact', head: true }).eq('status', 'delivered'),
+      supabase.from('admin_order_list').select('id', { count: 'exact', head: true }).eq('archived', false).eq('status', 'delivered'),
       supabase.from('order_disputes').select('id', { count: 'exact', head: true }).is('resolved_at', null),
-      supabase.from('orders').select('id,status,created_at').order('created_at', { ascending: false }).limit(5),
+      supabase.from('admin_order_list').select('id,status,created_at').eq('archived', false).order('created_at', { ascending: false }).limit(5),
     ])
     const error = requested.error || quoted.error || searching.error || drivers.error || toSettle.error || disputes.error || recentOrders.error
     if (error) setMessage('تعذر تحميل ملخص التشغيل. حدّث الصفحة أو أعد المحاولة.')
@@ -954,7 +954,7 @@ function AdminShell({ active, setActive, user, theme, onToggleTheme }: { active:
     let data: AdminOrder[] | null = null
     let error: unknown = null
     try {
-      const result = await supabase.from('orders').select('id,customer_id,address_id,request_text,status,delivery_fee_minor,loyalty_discount_minor,delivery_quote_set_at,driver_id,purchase_amount_minor,created_at,shopping_admin_alerted_at,delivery_admin_alerted_at').order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + 29)
+      const result = await supabase.from('admin_order_list').select('id,customer_id,address_id,request_text,status,delivery_fee_minor,loyalty_discount_minor,delivery_quote_set_at,driver_id,purchase_amount_minor,created_at,shopping_admin_alerted_at,delivery_admin_alerted_at').eq('archived', false).order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + 29)
       data = result.data
       error = result.error
     } catch {
