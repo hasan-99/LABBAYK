@@ -30,6 +30,7 @@ import { AdminAnnouncement } from '@/components/AdminAnnouncement';
 import { AdminOrderBlocks } from '@/components/AdminOrderBlocks';
 import { DeliveryHoursCard, useDeliveryHoursSummary } from '@/components/DeliveryHoursCard';
 import { closedCopy, useDeliveryStatus } from '@/lib/delivery-hours';
+import { AdminDutyBar } from '@/components/AdminDutyBar';
 import { DownloadCountsCard } from '@/components/DownloadCountsCard';
 import { LoginPhoneCard } from '@/components/LoginPhoneCard';
 import { LoginEmailCard } from '@/components/LoginEmailCard';
@@ -3739,6 +3740,7 @@ function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnre
   };
   const toggle = <View style={{ width: 46, height: 27, borderRadius: 14, backgroundColor: theme === 'dark' ? color.primary : color.border, justifyContent: 'center', paddingHorizontal: 3 }}><View style={{ alignSelf: theme === 'dark' ? 'flex-start' : 'flex-end', width: 21, height: 21, borderRadius: 11, backgroundColor: '#F5F5F5' }} /></View>;
   return <AdminTabShell title="حسابي والإعدادات" subtitle="" onRefresh={() => void refresh()} refreshing={refreshing}>
+    <AdminDutyBar palette={color} light={theme === 'light'} round={countsRound} />
     <AdminAccountCard palette={color} email={email} onEdit={() => onOpen('accountEdit')} />
     <DownloadCountsCard palette={color} round={countsRound} />
     <AdminGroup title="متابعة">

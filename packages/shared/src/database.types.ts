@@ -1594,6 +1594,8 @@ export type Database = {
       my_store_mark_order_ready: { Args: { p_order_id: string }; Returns: string }
       my_store_hand_order: { Args: { p_order_id: string }; Returns: string }
       driver_collect_store_order: { Args: { p_order_id: string; p_amount_minor?: number | null }; Returns: string }
+      my_admin_duty: { Args: never; Returns: boolean }
+      set_my_admin_duty: { Args: { p_available: boolean }; Returns: boolean }
       driver_store_flow: { Args: never; Returns: { order_id: string; store_status: string; prep_minutes: number | null; price_minor: number | null; responded_at: string | null; ready_at: string | null }[] }
       admin_set_store_owner_accepts: { Args: { p_store_id: string; p_on: boolean }; Returns: boolean }
       admin_accept_store_order: { Args: { p_order_id: string; p_prep_minutes: number; p_price_minor: number }; Returns: string }
