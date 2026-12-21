@@ -4748,7 +4748,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const running = activeList.filter((order) => groupOf(order) !== 'action');
   const lane = laneChoice === 'archive' && !canArchive ? 'done' : laneChoice ?? (queue.length ? 'q' : 'live');
   const historyList = lane === 'archive' ? archivedList : finishedList;
-  const moreHistory = lane === 'archive' ? archiveTotal > finishedLimit.current : finishedHasMore;
+  const moreHistory = lane === 'archive' ? archiveTotal > filterOrders.length : finishedHasMore;
   const act = (order: AdminMobileOrder, kind: ReturnType<typeof decisionOf>['act']) => {
     openSheet(order);
     if (kind === 'price' || kind === 'send' || kind === 'resend') setPricingOpen(true);
