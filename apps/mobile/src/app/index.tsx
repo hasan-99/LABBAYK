@@ -31,6 +31,7 @@ import { AdminOrderBlocks } from '@/components/AdminOrderBlocks';
 import { DeliveryHoursCard, useDeliveryHoursSummary } from '@/components/DeliveryHoursCard';
 import { closedCopy, useDeliveryStatus } from '@/lib/delivery-hours';
 import { AdminDutyBar } from '@/components/AdminDutyBar';
+import { AdminTeamPage, removeDriverFromTeam, useAppOwner } from '@/components/AdminTeam';
 import { DownloadCountsCard } from '@/components/DownloadCountsCard';
 import { LoginPhoneCard } from '@/components/LoginPhoneCard';
 import { LoginEmailCard } from '@/components/LoginEmailCard';
@@ -2668,7 +2669,7 @@ function timeAgo(iso: string) {
 type AdminTabKey = 'orders' | 'drivers' | 'money' | 'stores';
 type AdminBadgeKey = AdminTabKey | 'account';
 type AdminBadgeSetter = (key: AdminBadgeKey, count: number) => void;
-type AdminPage = 'account' | 'accountEdit' | 'feedback' | 'reports' | 'offers' | 'announce' | 'blocks' | 'hours';
+type AdminPage = 'account' | 'accountEdit' | 'feedback' | 'reports' | 'offers' | 'announce' | 'blocks' | 'hours' | 'team';
 // What every admin screen needs from the workspace: whether the bottom bar covers the bottom of the screen.
 type AdminChrome = { tabBar: boolean };
 const AdminChromeContext = createContext<AdminChrome | null>(null);
@@ -3004,7 +3005,7 @@ type AdminDriversData = { rows: AdminDriverRow[]; names: Record<string, string>;
 type AdminApplicantDetails = { first_name?: string | null; last_name?: string | null; age: number | null; phone_e164: string | null; vehicle_type?: string | null; vehicle_description: string | null; created_at: string; review_status: string };
 const APPLICANT_VEHICLE: Record<string, string> = { none: 'ما عنده وسيلة توصيل', bicycle: 'بسكليت', motorcycle: 'موتور', car: 'سيارة' };
 // One applicant's details, opened from «طلبات الانضمام». Loaded on open only (the list stays light).
-function AdminApplicantSheet({ applicantId, name, avatar, working, online, onReview, onClose }: { applicantId: string; name: string; avatar: ReactNode; working: boolean; online: boolean; onReview: (approved: boolean) => Promise<boolean>; onClose: () => void }) {
+function AdminApplicantSheet({ applicantId, name, avatar, working, online, onReview, onClose, onRemove }: { applicantId: string; name: string; avatar: ReactNode; working: boolean; online: boolean; onReview: (approved: boolean) => Promise<boolean>; onClose: () => void; /** the owner only: takes an approved driver off the team; resolves true when done */ onRemove?: () => Promise<boolean> }) {
   const { colors: color } = useMobileTheme();
   const adminTone = useAdminTone();
   const insets = useSafeAreaInsets();
@@ -3039,6 +3040,15 @@ function AdminApplicantSheet({ applicantId, name, avatar, working, online, onRev
   const emailValue: ReactNode = account === undefined ? '…' : 'error' in account ? `ما قدرنا نجيبه (${account.error})` : account.email ? <Text selectable numberOfLines={1} style={{ flexShrink: 1, color: color.text, fontSize: 14.5, fontWeight: '800', writingDirection: 'ltr' }}>{account.email}</Text> : 'ما في إيميل (دخل بالرقم)';
   const vehicle = details?.vehicle_type ? (details.vehicle_type === 'none' ? APPLICANT_VEHICLE.none : (APPLICANT_VEHICLE[details.vehicle_type] ?? details.vehicle_description ?? '—')) : (details?.vehicle_description || 'غير محدد');
   const decide = async (approved: boolean) => { if (await onReview(approved)) onClose(); };
+  const [removing, setRemoving] = useState(false);
+  const removeDriver = async () => {
+    if (!onRemove || removing) return;
+    if (!(await confirmAction(`تشيل ${fullName} من السائقين؟`, 'رح يرجع حساب زبون عادي وما عاد توصلو طلبات. طلباتو القديمة وحساب المصاري بيضلوا متل ما هني. إذا معو طلب شغّال لازم يتحوّل أول.', 'إي، شيلو'))) return;
+    setRemoving(true);
+    const done = await onRemove();
+    setRemoving(false);
+    if (done) onClose();
+  };
   const row = (label: string, value: ReactNode, last = false) => <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 12, borderBottomWidth: last ? 0 : 1, borderBottomColor: color.border }}>
     <Text style={{ color: color.muted, fontSize: 13, fontWeight: '700' }}>{label}</Text>
     {typeof value === 'string' ? <Text style={{ flexShrink: 1, color: color.text, fontSize: 15, fontWeight: '800', textAlign: 'left', writingDirection: 'rtl' }}>{value}</Text> : value}
@@ -3075,13 +3085,14 @@ function AdminApplicantSheet({ applicantId, name, avatar, working, online, onRev
               <Pressable disabled={working || !online} onPress={() => void decide(true)} accessibilityRole="button" accessibilityState={{ busy: working }} style={{ flex: 1, minHeight: 50, borderRadius: 15, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: working || !online ? 0.55 : 1 }}>{working ? <ActivityIndicator size="small" color={color.background} /> : null}<Text style={{ color: color.background, fontSize: 15, fontWeight: '900' }}>{working ? 'لحظة…' : 'قبول'}</Text></Pressable>
               <Pressable disabled={working || !online} onPress={() => void decide(false)} accessibilityRole="button" style={{ flex: 1, minHeight: 50, borderRadius: 15, borderWidth: 1, borderColor: adminTone.bad.fg, alignItems: 'center', justifyContent: 'center', opacity: working || !online ? 0.55 : 1 }}><Text style={{ color: adminTone.bad.fg, fontSize: 15, fontWeight: '900' }}>رفض</Text></Pressable>
             </View> : null}
+            {onRemove && (details.review_status === 'approved' || details.review_status === 'suspended') ? <Pressable disabled={removing || !online} onPress={() => void removeDriver()} accessibilityRole="button" accessibilityState={{ busy: removing }} style={{ minHeight: 50, borderRadius: 15, borderWidth: 1.5, borderColor: adminTone.bad.fg, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, marginTop: 4, opacity: removing || !online ? 0.55 : 1 }}>{removing ? <ActivityIndicator size="small" color={adminTone.bad.fg} /> : null}<Text style={{ color: adminTone.bad.fg, fontSize: 15, fontWeight: '900' }}>شيل من السائقين</Text></Pressable> : null}
           </> : null}
       </View>
     </View>
   </Modal>;
 }
 
-function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: boolean; onBadge: AdminBadgeSetter }) {
+function AdminDriversTab({ userId, owner, active, onBadge }: { userId: string; /** the app owner: may take a driver off the team */ owner: boolean; active: boolean; onBadge: AdminBadgeSetter }) {
   const { colors: color } = useMobileTheme();
   const online = useInternetAvailable();
   const [, setMessage] = useToastMessage();
@@ -3202,7 +3213,7 @@ function AdminDriversTab({ userId, active, onBadge }: { userId: string; active: 
       <AdminListRow title={invites.creating ? 'لحظة…' : 'دعوة سائق جديد'} hint={invites.online ? 'رابط لمرة وحدة، صالح 7 أيام' : 'اتصل بالإنترنت لإنشاء دعوة'} symbol={{ ios: 'plus', android: 'add', web: 'add' }} tint={color.primary === '#343A32' ? '#365600' : color.primary} onPress={invites.creating || !invites.online ? undefined : () => void invites.createInvite()} />
     </AdminGroup>
     {invites.sheet}
-    {openApplicant ? <AdminApplicantSheet key={openApplicant} applicantId={openApplicant} name={nameOf(openApplicant)} avatar={avatar(openApplicant)} working={working === openApplicant} online={online} onReview={(approved) => review(openApplicant, approved)} onClose={() => setOpenApplicant(null)} /> : null}
+    {openApplicant ? <AdminApplicantSheet key={openApplicant} applicantId={openApplicant} name={nameOf(openApplicant)} avatar={avatar(openApplicant)} working={working === openApplicant} online={online} onReview={(approved) => review(openApplicant, approved)} onClose={() => setOpenApplicant(null)} onRemove={owner ? async () => { const problem = await removeDriverFromTeam(openApplicant); if (problem) { setMessage(problem); return false; } invalidateAdminNames(); setMessage(`انشال ${nameOf(openApplicant)} من السائقين وصار زبون عادي.`); void refreshNow(); return true; } : undefined} /> : null}
   </AdminTabShell>;
 }
 
@@ -3712,7 +3723,7 @@ function AdminGroup({ title, end, children }: { title?: string; end?: ReactNode;
 }
 
 /** «حسابي والإعدادات»: opened from the «م» circle on every tab. */
-function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnread, onOpen }: { email: string; theme: 'dark' | 'light'; onToggleTheme: () => void; onSignOut: () => void; feedbackUnread: number; onOpen: (page: AdminPage) => void }) {
+function AdminAccountPage({ email, owner, theme, onToggleTheme, onSignOut, feedbackUnread, onOpen }: { email: string; /** the app owner: also sees «الأدمنية» */ owner: boolean; theme: 'dark' | 'light'; onToggleTheme: () => void; onSignOut: () => void; feedbackUnread: number; onOpen: (page: AdminPage) => void }) {
   const { colors: color } = useMobileTheme();
   const adminTone = useAdminTone();
   const [welcomeOn, setWelcomeOn] = useState<boolean | null>(null);
@@ -3747,6 +3758,9 @@ function AdminAccountPage({ email, theme, onToggleTheme, onSignOut, feedbackUnre
       <AdminListRow title="ملاحظات المستخدمين" hint="اقتراحات ومشاكل من التطبيق" symbol={{ ios: 'bubble.left', android: 'chat_bubble_outline', web: 'chat_bubble_outline' }} onPress={() => onOpen('feedback')} trailing={feedbackUnread ? <AdminPill label={`${feedbackUnread} جديدة`} tone="warn" /> : undefined} />
       <AdminListRow title="سجل البلاغات" hint="المحلولة · المفتوحة بتطلع بـ«بدها قرارك» بالطلبات" symbol={{ ios: 'flag', android: 'flag', web: 'flag' }} onPress={() => onOpen('reports')} />
     </AdminGroup>
+    {owner ? <AdminGroup title="صاحب التطبيق">
+      <AdminListRow title="الأدمنية" hint="مين أدمن، مين متاح، وإضافة أو شيل أدمن" symbol={{ ios: 'person.2', android: 'group', web: 'group' }} onPress={() => onOpen('team')} />
+    </AdminGroup> : null}
     <AdminGroup title="إعدادات العمل">
       {hours ? <AdminListRow title="أوقات التوصيل" hint={hours.hint} symbol={{ ios: 'clock', android: 'schedule', web: 'schedule' }} onPress={() => onOpen('hours')} trailing={<AdminPill label={hours.open ? 'مفتوح هلق' : 'مسكّر هلق'} tone={hours.open ? 'ok' : 'bad'} />} /> : null}
       <AdminListRow title="إشعار للزباين" hint="اكتب عنوان ونص وابعتو لكل الزباين" symbol={{ ios: 'megaphone', android: 'campaign', web: 'campaign' }} onPress={() => onOpen('announce')} />
@@ -3858,18 +3872,20 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onRegi
   const openOrder = useCallback((id: string) => { setFocusOrderId(id); openTab('orders'); }, [openTab]);
   const pane = (key: AdminTabKey) => ({ flex: 1, display: !page && tab === key ? 'flex' : 'none' } as const);
   const toAccount = () => setPage('account');
+  const owner = useAppOwner(userId);
   return <AdminChromeContext.Provider value={chrome}><View style={{ flex: 1, backgroundColor: color.background }}>
     <View style={pane('orders')}><AdminOrdersTab userId={userId} active={!page && tab === 'orders'} onBadge={setBadge} onDetail={detailSetter.orders} focusOrderId={focusOrderId} onFocusHandled={clearFocus} /></View>
-    {visited.drivers ? <View style={pane('drivers')}><AdminDriversTab userId={userId} active={!page && tab === 'drivers'} onBadge={setBadge} /></View> : null}
+    {visited.drivers ? <View style={pane('drivers')}><AdminDriversTab userId={userId} owner={owner} active={!page && tab === 'drivers'} onBadge={setBadge} /></View> : null}
     {visited.money ? <View style={pane('money')}><AdminMoneyTab userId={userId} active={!page && tab === 'money'} onBadge={setBadge} onOpenOrder={openOrder} onDetail={detailSetter.money} /></View> : null}
     {visited.stores ? <View style={pane('stores')}><AdminStoresPage theme={theme} Shell={AdminTabShell} onDetail={detailSetter.stores} onChanged={invalidateAdminStoreMeta} /></View> : null}
-    {page === 'account' ? <AdminAccountPage email={email} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} feedbackUnread={badges.account ?? 0} onOpen={setPage} /> : null}
+    {page === 'account' ? <AdminAccountPage email={email} owner={owner} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} feedbackUnread={badges.account ?? 0} onOpen={setPage} /> : null}
     {page === 'accountEdit' ? <AdminTabShell title="تعديل الحساب" subtitle="" onBack={toAccount}><LoginPhoneCard palette={color} /></AdminTabShell> : null}
     {page === 'feedback' ? <AdminFeedbackPage onBack={toAccount} onSeen={clearFeedbackBadge} /> : null}
     {page === 'reports' ? <AdminReportsPage userId={userId} onBack={toAccount} /> : null}
     {page === 'offers' ? <AdminOffersPage onBack={toAccount} /> : null}
     {page === 'hours' ? <AdminTabShell title="أوقات التوصيل" subtitle="" onBack={toAccount}><DeliveryHoursCard palette={color} light={theme === 'light'} round={0} showLoading /></AdminTabShell> : null}
     {page === 'announce' ? <AdminTabShell title="إشعار للزباين" subtitle="" onBack={toAccount} keyboard><AdminAnnouncement palette={color} light={theme === 'light'} onSearchFocus={() => revealFocusedField(230)} onSearchBlur={() => { keyboardReveal.extra = 0; }} /></AdminTabShell> : null}
+    {page === 'team' ? <AdminTabShell title="الأدمنية" subtitle="" onBack={toAccount} keyboard><AdminTeamPage palette={color} light={theme === 'light'} onSearchFocus={() => revealFocusedField(230)} onSearchBlur={() => { keyboardReveal.extra = 0; }} /></AdminTabShell> : null}
     {page === 'blocks' ? <AdminTabShell title="حظر زبون من الطلب" subtitle="" onBack={toAccount} keyboard><AdminOrderBlocks palette={color} light={theme === 'light'} onSearchFocus={() => revealFocusedField(230)} onSearchBlur={() => { keyboardReveal.extra = 0; }} /></AdminTabShell> : null}
     {tabBar ? <AdminTabBar current={page === 'account' ? 'account' : tab} badges={badges} theme={theme} onOpen={openBar} /> : null}
   </View></AdminChromeContext.Provider>;
@@ -3893,6 +3909,8 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const [addresses, setAddresses] = useState<Record<string, AdminAddress>>({});
   const [driverPhones, setDriverPhones] = useState<Record<string, string>>({});
   const [declines, setDeclines] = useState<Record<string, string[]>>({});
+  // Which admin priced each order (the actor of its last delivery_quote_set event).
+  const [pricers, setPricers] = useState<Record<string, string>>({});
   const [cashCollected, setCashCollected] = useState<Record<string, number | null>>({});
   const [deliveryNotes, setDeliveryNotes] = useState<Record<string, string>>({});
   const [dispute, setDispute] = useState<{ id: string; reason: string; details: string; opened_by: string; created_at: string; previous_order_status: string | null } | null>(null);
@@ -4014,11 +4032,11 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const lastUnansweredOrderCheck = useRef(0);
 
   // Never hydrate orders from disk: access can change while this device is offline.
-  type AdminOrdersSnapshot = { orders: AdminMobileOrder[]; drivers: AdminMobileDriver[]; names: Record<string, string>; addresses: Record<string, AdminAddress>; driverPhones: Record<string, string>; declines: Record<string, string[]>; pending: Record<string, { driver_id: string; expires_at: string }[]>; openDisputes: Record<string, boolean> };
+  type AdminOrdersSnapshot = { orders: AdminMobileOrder[]; drivers: AdminMobileDriver[]; names: Record<string, string>; addresses: Record<string, AdminAddress>; driverPhones: Record<string, string>; declines: Record<string, string[]>; pricers?: Record<string, string>; pending: Record<string, { driver_id: string; expires_at: string }[]>; openDisputes: Record<string, boolean> };
   const snapshotKey = cacheKey(userId, 'admin-order-contacts');
   const applySnapshot = useCallback((snapshot: AdminOrdersSnapshot) => {
     setOrders(snapshot.orders); setDrivers(snapshot.drivers); setNames(snapshot.names); namesRef.current = snapshot.names;
-    setAddresses((current) => ({ ...current, ...snapshot.addresses })); setDriverPhones((current) => ({ ...current, ...snapshot.driverPhones })); setDeclines(snapshot.declines); setPending(snapshot.pending); setOpenDisputes(snapshot.openDisputes);
+    setAddresses((current) => ({ ...current, ...snapshot.addresses })); setDriverPhones((current) => ({ ...current, ...snapshot.driverPhones })); setDeclines(snapshot.declines); if (snapshot.pricers) setPricers(snapshot.pricers); setPending(snapshot.pending); setOpenDisputes(snapshot.openDisputes);
     setCashCollected((current) => ({ ...current, ...Object.fromEntries(snapshot.orders.map((order) => [order.id, order.cash_collected_minor])) }));
     setDeliveryNotes((current) => ({ ...current, ...Object.fromEntries(snapshot.orders.flatMap((order) => order.delivery_note ? [[order.id, order.delivery_note]] : [])) }));
   }, []);
@@ -4074,13 +4092,15 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       const addressIds = [...new Set(rows.flatMap((order) => order.address_id ? [order.address_id] : []))];
       // Names only for the people on this page: customers and drivers of these orders and the online drivers.
       const shownPeople = [...rows.flatMap((order) => [order.customer_id, order.driver_id]), ...(driverResult.data ?? []).map((driver) => driver.user_id)];
-      const [declineResult, offerResult, phoneResult, addressResult, storeMeta, firstNames] = await Promise.all([
+      const pricedIds = rows.filter((order) => order.delivery_quote_set_at).map((order) => order.id);
+      const [declineResult, offerResult, phoneResult, addressResult, storeMeta, firstNames, pricerResult] = await Promise.all([
         searchingIds.length ? supabase.from('order_events').select('order_id,actor_id').eq('event_type', 'driver_declined_offer').in('order_id', searchingIds) : Promise.resolve(null),
         searchingIds.length ? supabase.from('order_offers').select('order_id,driver_id,expires_at').eq('status', 'pending').in('order_id', searchingIds) : Promise.resolve(null),
         driverIds.length ? supabase.from('driver_profiles').select('user_id,phone_e164').in('user_id', driverIds) : Promise.resolve(null),
         addressIds.length ? supabase.from('addresses').select('id,label,street,city,neighborhood,building,landmark,contact_phone').in('id', addressIds) : Promise.resolve(null),
         loadAdminStoreMeta(),
         loadAdminNames(shownPeople),
+        pricedIds.length ? supabase.from('order_events').select('order_id,actor_id').eq('event_type', 'delivery_quote_set').in('order_id', pricedIds).order('id', { ascending: true }) : Promise.resolve(null),
       ]);
       if (epoch !== archiveEpoch.current) return;
       if (currentId) setSheet((current) => {
@@ -4097,7 +4117,10 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       const pendingMap: Record<string, { driver_id: string; expires_at: string }[]> = {};
       for (const row of offerResult?.data ?? []) pendingMap[row.order_id] = [...(pendingMap[row.order_id] ?? []), { driver_id: row.driver_id, expires_at: row.expires_at }];
       // Drivers who declined or hold an offer are nearly always known already; then this returns at once.
-      const extraPeople = [...Object.values(declineMap).flat(), ...Object.values(pendingMap).flat().map((offer) => offer.driver_id)];
+      // A re-priced order keeps the admin of the last pricing.
+      const pricerMap: Record<string, string> = {};
+      for (const row of pricerResult?.data ?? []) if (row.actor_id) pricerMap[row.order_id] = row.actor_id;
+      const extraPeople = [...Object.values(declineMap).flat(), ...Object.values(pendingMap).flat().map((offer) => offer.driver_id), ...Object.values(pricerMap)];
       const nameMap = extraPeople.some((id) => !(id in firstNames)) ? await loadAdminNames(extraPeople) : firstNames;
       if (epoch !== archiveEpoch.current) return;
       for (const order of rows) {
@@ -4114,6 +4137,8 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
         addresses: addressResult?.error ? readMemory<Pick<AdminOrdersSnapshot, 'addresses' | 'driverPhones' | 'openDisputes'>>(snapshotKey)?.value.addresses ?? {} : Object.fromEntries((addressResult?.data ?? []).map((address) => [address.id, address])),
         driverPhones: phoneResult?.error ? readMemory<Pick<AdminOrdersSnapshot, 'addresses' | 'driverPhones' | 'openDisputes'>>(snapshotKey)?.value.driverPhones ?? {} : Object.fromEntries((phoneResult?.data ?? []).flatMap((row) => row.phone_e164 ? [[row.user_id, row.phone_e164]] : [])),
         declines: declineMap,
+        // A failed request keeps what the screen already shows.
+        pricers: pricerResult?.error ? undefined : pricerMap,
         pending: pendingMap,
         openDisputes: disputeResult.error ? readMemory<Pick<AdminOrdersSnapshot, 'addresses' | 'driverPhones' | 'openDisputes'>>(snapshotKey)?.value.openDisputes ?? {} : Object.fromEntries((disputeResult.data ?? []).map((row) => [row.order_id, true])),
       };
@@ -4567,6 +4592,8 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     const driverPhone = sheet.driver_id ? driverPhones[sheet.driver_id] : undefined;
     const purchase = sheet.purchase_amount_minor;
     const feeAmount = sheet.delivery_quote_set_at || sheet.delivery_fee_minor ? sheet.delivery_fee_minor : null;
+    // The page's own timeline is the freshest (newest first); the list's answer covers the moment before it loads.
+    const pricedBy = timeline?.find((event) => event.event_type === 'delivery_quote_set' && event.actor_id)?.actor_id ?? pricers[sheet.id] ?? null;
     const discount = sheet.loyalty_discount_minor ?? 0;
     const moneyRow = (label: string, value: string, strong = false, first = false) => <View style={{ direction: 'rtl', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 9, borderTopWidth: first ? 0 : 1, borderTopColor: color.border }}><Text style={{ color: strong ? color.text : color.muted, fontSize: strong ? 14.5 : 13.5, fontWeight: strong ? '900' : '600', ...rtlText }}>{label}</Text><Text style={{ color: color.text, fontSize: strong ? 16 : 14, fontWeight: '900', writingDirection: 'ltr' }}>{value}</Text></View>;
     const syp = (amount: number) => `${numberFormatter.format(amount)} ل.س`;
@@ -4674,6 +4701,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
             <View style={[card, { paddingHorizontal: 14, paddingVertical: 4 }]}>
               {purchase !== null ? moneyRow('المشتريات', syp(purchase), false, true) : null}
               {feeAmount !== null ? moneyRow('أجرة التوصيل', syp(feeAmount), false, purchase === null) : null}
+              {pricedBy ? <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', paddingBottom: 8, ...rtlText }}>سعّرها: {nameOf(pricedBy)}</Text> : null}
               {discount > 0 ? moneyRow(sheetWelcome || isFreeDelivery(sheet.delivery_fee_minor, discount) ? 'هدية لَبّيك: توصيل ببلاش' : 'خصم على التوصيل', `− ${syp(discount)}`) : null}
               {purchase !== null ? moneyRow('المطلوب من الزبون', syp(purchase + (feeAmount ?? 0) - discount), true) : null}
               {delivered && cashCollected[sheet.id] != null ? moneyRow('استلم السائق', syp(cashCollected[sheet.id] as number)) : null}
@@ -4872,6 +4900,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     <View style={{ flex: 1, minWidth: 0 }}>
       <Text numberOfLines={1} style={{ color: color.text, fontSize: 14.5, fontWeight: '900', lineHeight: 20, textAlign: 'right', writingDirection: 'rtl' }}>{title}</Text>
       <Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, lineHeight: 17, textAlign: 'right', writingDirection: 'rtl' }}>{sub}</Text>
+      {pricers[order.id] ? <Text numberOfLines={1} style={{ color: color.muted, fontSize: 12, lineHeight: 17, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>سعّرها: {nameOf(pricers[order.id])}</Text> : null}
     </View>
     {end}
   </Pressable>;
