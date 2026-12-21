@@ -3945,7 +3945,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   // A partner-store order shows what the store did (answer, price, and the reason when it rejected).
   // Only for orders from before shops stopped answering orders: one a shop had refused keeps its reason.
   // `sentAt` is set only for a shop whose owner answers its orders first; `routes` says this shop is one of those.
-  const [sheetStore, setSheetStore] = useState<{ orderId: string; storeId: string; status: string | null; reason: string | null; prep: number | null; price: number | null; sentAt: string | null; byAdmin: boolean; routes: boolean; ownerPhone: string | null } | null>(null);
+  const [sheetStore, setSheetStore] = useState<{ orderId: string; storeId: string; status: string | null; reason: string | null; prep: number | null; price: number | null; sentAt: string | null; respondedAt: string | null; byAdmin: boolean; routes: boolean; ownerPhone: string | null } | null>(null);
   const [storeAcceptOpen, setStoreAcceptOpen] = useState(false);
   const [storeBusy, setStoreBusy] = useState(false);
   const sheetOrderId = sheet?.id ?? null;
@@ -3968,7 +3968,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     let extras: { routes: boolean; ownerPhone: string | null } | null = null;
     const read = async () => {
       // The shop-owner flow's own columns come with the rest; a database without them keeps the old three.
-      const full = await db.from('orders').select('status,driver_id,store_id,store_status,store_reject_reason,store_prep_minutes,store_price_minor,store_sent_at,store_accepted_by_admin').eq('id', sheetOrderId).maybeSingle();
+      const full = await db.from('orders').select('status,driver_id,store_id,store_status,store_reject_reason,store_prep_minutes,store_price_minor,store_sent_at,store_responded_at,store_accepted_by_admin').eq('id', sheetOrderId).maybeSingle();
       const row = full.error ? (await db.from('orders').select('store_id,store_status,store_reject_reason').eq('id', sheetOrderId).maybeSingle()).data : full.data;
       if (!active) return;
       if (!full.error && !row) { setSheet(null); return; }
@@ -3986,7 +3986,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
         const phone = list.map((owner) => owner.phone).find((value): value is string => typeof value === 'string' && !!value) ?? null;
         extras = { routes: !!(shop && !shop.error && shop.data?.owner_accepts_orders) && list.length > 0, ownerPhone: phone };
       }
-      setSheetStore({ orderId: sheetOrderId, storeId, status: row.store_status, reason: row.store_reject_reason ?? null, prep: flow?.store_prep_minutes ?? null, price: flow?.store_price_minor ?? null, sentAt: flow?.store_sent_at ?? null, byAdmin: !!flow?.store_accepted_by_admin, routes: extras?.routes ?? false, ownerPhone: extras?.ownerPhone ?? null });
+      setSheetStore({ orderId: sheetOrderId, storeId, status: row.store_status, reason: row.store_reject_reason ?? null, prep: flow?.store_prep_minutes ?? null, price: flow?.store_price_minor ?? null, sentAt: flow?.store_sent_at ?? null, respondedAt: flow?.store_responded_at ?? null, byAdmin: !!flow?.store_accepted_by_admin, routes: extras?.routes ?? false, ownerPhone: extras?.ownerPhone ?? null });
       if (!flow) return;
       // The shop answered while this page was open: the order's own stage moves with it.
       setSheet((current) => current && current.id === sheetOrderId && (current.status !== flow.status || current.driver_id !== flow.driver_id) ? { ...current, status: flow.status, driver_id: flow.driver_id } : current);
@@ -4556,6 +4556,8 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     const shopName = storeNames[sheetStoreId] ?? 'المحل';
     // the shop's own number, else its owner's
     const storeReach = storePhone || storeInfo?.ownerPhone || '';
+    // minutes since the shop accepted, against the preparation time it gave
+    const prepPassed = storeInfo?.respondedAt && storeInfo.status === 'preparing' ? Math.max(0, Math.floor((clock - Date.parse(storeInfo.respondedAt)) / 60_000)) : null;
     const storeWaited = storeInfo?.sentAt ? Math.max(0, Math.floor((clock - Date.parse(storeInfo.sentAt)) / 60_000)) : 0;
     const storeLate = storeWaited >= 5;
     const driverPhone = sheet.driver_id ? driverPhones[sheet.driver_id] : undefined;
@@ -4607,7 +4609,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
             <Pressable disabled={storeBusy || !online} onPress={() => setStoreAcceptOpen(true)} accessibilityRole="button" style={({ pressed }) => ({ minHeight: 50, borderRadius: 16, backgroundColor: storeLate ? color.primary : color.surface, borderWidth: storeLate ? 0 : 1.5, borderColor: color.border, alignItems: 'center', justifyContent: 'center', opacity: storeBusy || !online ? 0.55 : pressed ? 0.8 : 1 })}><Text style={{ color: storeLate ? color.background : color.text, fontSize: 15, fontWeight: '900' }}>اقبل الطلب عن المحل</Text></Pressable>
             <Pressable onPress={() => setPricingOpen(true)} accessibilityRole="button" hitSlop={6} style={{ alignSelf: 'center', minHeight: 34, justifyContent: 'center' }}><Text style={{ color: color.muted, fontSize: 13, fontWeight: '800', textDecorationLine: 'underline' }}>تعديل أجرة التوصيل</Text></Pressable>
           </View> : null}
-          {storeInfo?.sentAt && (storeInfo.status === 'preparing' || storeInfo.status === 'ready') && !delivered && !cancelled ? alert('ok', storeInfo.status === 'ready' ? `الطلب جاهز عند ${shopName}${storeInfo.price ? ` · ${syp(storeInfo.price)}` : ''}. ناطر السائق يستلمو.` : `${shopName} قبل الطلب${storeInfo.price ? `: ${syp(storeInfo.price)}` : ''}${storeInfo.prep ? ` · جاهز خلال ${storeInfo.prep} دقيقة` : ''}${storeInfo.byAdmin ? ' (قبلتو الإدارة عن المحل)' : ''}.`) : null}
+          {storeInfo?.sentAt && (storeInfo.status === 'preparing' || storeInfo.status === 'ready') && !delivered && !cancelled ? alert(storeInfo.status === 'preparing' && prepPassed !== null && storeInfo.prep && prepPassed > storeInfo.prep ? 'warn' : 'ok', storeInfo.status === 'ready' ? `الطلب جاهز عند ${shopName}${storeInfo.price ? ` · ${syp(storeInfo.price)}` : ''}. ناطر السائق يستلمو.` : `${shopName} قبل الطلب${storeInfo.price ? `: ${syp(storeInfo.price)}` : ''}${storeInfo.prep ? ` · جاهز خلال ${storeInfo.prep} دقيقة` : ''}${storeInfo.byAdmin ? ' (قبلتو الإدارة عن المحل)' : ''}.${storeInfo.prep && prepPassed !== null ? `\n⏱ مضى ${prepPassed} د من ${storeInfo.prep} · ${prepPassed > storeInfo.prep ? `متأخر ${prepPassed - storeInfo.prep} د` : prepPassed === storeInfo.prep ? 'خلص الوقت' : `باقي ${storeInfo.prep - prepPassed} د`}` : ''}`) : null}
           {delivered ? alert('ok', 'تم تسليم الطلب') : null}
           {disputedNow ? <View style={[card, { padding: 14, gap: 6, borderColor: alertTone.warn.line }]}>
             <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
