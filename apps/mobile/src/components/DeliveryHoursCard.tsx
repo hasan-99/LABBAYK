@@ -59,7 +59,7 @@ export function useDeliveryHoursSummary(round: number): { open: boolean; hint: s
  * Administrator's «أوقات التوصيل» card: open / close delivery now, and the daily hours.
  * Shows nothing when the database does not have the feature yet (a spinner while loading, with `showLoading`).
  */
-export function DeliveryHoursCard({ palette: c, light, round, showLoading }: { palette: Palette; light: boolean; round: number; showLoading?: boolean }) {
+export function DeliveryHoursCard({ palette: c, light, round, showLoading, readOnly }: { palette: Palette; light: boolean; round: number; showLoading?: boolean; /** shows the state and the hours without the buttons that change them */ readOnly?: boolean }) {
   const [status, setStatus] = useState<DeliveryStatus | null>(null);
   const [busy, setBusy] = useState<'switch' | 'hours' | null>(null);
   const [askClose, setAskClose] = useState(false);
@@ -123,7 +123,7 @@ export function DeliveryHoursCard({ palette: c, light, round, showLoading }: { p
       </View>
       <Text style={[styles.why, { color: c.muted }]}>{reasonLine(status)}</Text>
 
-      {askClose ? (
+      {readOnly ? null : askClose ? (
         <View style={[styles.ask, { backgroundColor: stop.bg }]}>
           <Text style={[styles.askText, { color: stop.fg }]}>متأكد؟ الزباين ما رح يقدروا يبعتوا طلبات لحتى ترجع تفتحو.</Text>
           <View style={styles.askButtons}>
@@ -160,11 +160,12 @@ export function DeliveryHoursCard({ palette: c, light, round, showLoading }: { p
               <View style={[styles.time, { backgroundColor: c.background, borderColor: c.border }]}><Text style={[styles.timeLabel, { color: c.muted }]}>بيسكّر</Text><Text style={[styles.timeValue, { color: c.text }]}>{clockLabel(status.closeMinute ?? 0)}</Text></View>
             </View>
           ) : <Text style={[styles.why, { color: c.muted }]}>ما في ساعات محددة لسا.</Text>}
-          <Pressable accessibilityRole="button" disabled={!!busy} onPress={() => { setMessage(''); setDraft(hasHours ? { open: status.openMinute ?? DEFAULT_HOURS.open, close: status.closeMinute ?? DEFAULT_HOURS.close } : DEFAULT_HOURS); }} style={[styles.edit, { borderColor: c.border }]}>
+          {readOnly ? null : <Pressable accessibilityRole="button" disabled={!!busy} onPress={() => { setMessage(''); setDraft(hasHours ? { open: status.openMinute ?? DEFAULT_HOURS.open, close: status.closeMinute ?? DEFAULT_HOURS.close } : DEFAULT_HOURS); }} style={[styles.edit, { borderColor: c.border }]}>
             <Text style={[styles.editText, { color: c.text }]}>{hasHours ? 'تعديل الساعات' : 'تحديد الساعات'}</Text>
-          </Pressable>
+          </Pressable>}
         </>}
       </View>
+      {readOnly ? <Text style={[styles.why, { color: c.muted }]}>للعرض بس. فتح وتسكير التوصيل وتعديل الساعات عند صاحب التطبيق.</Text> : null}
       {message ? <Text accessibilityRole="alert" style={[styles.error, { color: stop.fg }]}>{message}</Text> : null}
     </View>
   );

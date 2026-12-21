@@ -15,6 +15,7 @@ import { supabase } from '@/lib/supabase';
 import { isSchemaError } from '@/lib/postgrest-errors';
 import { OnScrollEnd } from '@/lib/scroll-end';
 import { storeItemImageUrl } from '@/lib/stores-data';
+import { permissionRefusal } from '@/lib/admin-access';
 import { HOUR_OPTIONS, MAX_FIXED_PRICE, STORE_ICONS, STORE_KINDS, STORE_TONES, STORE_TONE_COLORS, amountLabel, formatHour, hoursLabel, isFixedMenuStore, isPaused, isSoldOut, kindLabel, localItemImage, parseWhole, pauseEndLabel, pauseUntil, untilLabel, type StoreIcon, type StoreKind, type StoreTone } from '@/lib/stores';
 
 // Admin: manage partner stores, items and offers from the phone (the «المتاجر» admin tab). The list is for
@@ -135,7 +136,7 @@ type ShellProps = { title: string; subtitle: string; /** lift the focused field 
 type PageView = { kind: 'list' } | { kind: 'store'; id: string | null; tab: 'info' | 'items' | 'offers' };
 type Sheet = { kind: 'item'; id: string | null } | { kind: 'offer'; id: string | null } | null;
 
-export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: { theme: 'dark' | 'light'; Shell: ComponentType<ShellProps>; onBack?: () => void; onDetail?: (open: boolean, close?: () => void) => void; onChanged?: () => void }) {
+export function AdminStoresPage({ theme, Shell, canEdit = true, canAnnounce = true, onBack, onDetail, onChanged }: { theme: 'dark' | 'light'; Shell: ComponentType<ShellProps>; /** false: no «tell the customers?» after an offer price (announcements need their own permission) */ canAnnounce?: boolean; /** false: the admin may only hide or pause a shop and mark an item «خلص»; nothing is added, changed or deleted */ canEdit?: boolean; onBack?: () => void; onDetail?: (open: boolean, close?: () => void) => void; onChanged?: () => void }) {
   const p = palettes[theme];
   const toast = useAppToast();
   const [data, setData] = useState<{ stores: AStore[]; itemCounts: Record<string, number | null>; offers: AOffer[]; contacts: Record<string, string>; contactsSupported: boolean; coversSupported: boolean; pauseSupported: boolean } | null>(null);
@@ -181,7 +182,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
     if (busy) return false; setBusy(true); setSheetError({ key: '', text: '' });
     try {
       const { error } = await Promise.resolve(action()).then((result) => result, () => ({ error: { message: 'network' } }));
-      if (error) { const text = 'ما انحفظ. تأكد من الاتصال وصلاحية المدير.'; toast(text); setSheetError({ key: sheetKey, text }); return false; }
+      if (error) { const text = permissionRefusal(error) || 'ما انحفظ. تأكد من الاتصال وصلاحية المدير.'; toast(text); setSheetError({ key: sheetKey, text }); return false; }
       toast(ok); onChanged?.(); await load(); after?.(); return true;
     } finally { setBusy(false); }
   };
@@ -191,7 +192,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
     pendingQuick.add(key); apply();
     const { error } = await Promise.resolve(action()).then((result) => result, () => ({ error: { message: 'network' } }));
     pendingQuick.delete(key);
-    if (error) { undo(); toast('ما انحفظ. تأكد من الاتصال وصلاحية المدير.'); return; }
+    if (error) { undo(); toast(permissionRefusal(error) || 'ما انحفظ. تأكد من الاتصال وصلاحية المدير.'); return; }
     toast(ok); onChanged?.();
   };
   const patchStore = (id: string, patch: Partial<AStore>) => setData((current) => current && { ...current, stores: current.stores.map((row) => row.id === id ? { ...row, ...patch } : row) });
@@ -200,7 +201,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
 
   const backBtn = (onPress: () => void) => <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel="رجوع" style={{ width: 44, height: 44, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}><Sym name="arrow_forward" color={p.text} /></Pressable>;
   const addBtn = (label: string, onPress: () => void) => <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={4} style={{ width: 42, height: 42, borderRadius: 14, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}><Sym name="add" color={p.text} /></Pressable>;
-  const listHeader = onBack ? { headerActionLeft: true, headerAction: backBtn(onBack) } : { headerAction: addBtn('إضافة محل', () => setView({ kind: 'store', id: null, tab: 'info' })) };
+  const listHeader = onBack ? { headerActionLeft: true, headerAction: backBtn(onBack) } : canEdit ? { headerAction: addBtn('إضافة محل', () => setView({ kind: 'store', id: null, tab: 'info' })) } : {};
   const bigBtn = (label: string, onPress: () => void, disabled = false) => <Pressable disabled={disabled || busy} onPress={onPress} accessibilityRole="button" style={{ minHeight: 54, borderRadius: 18, backgroundColor: p.accent, alignItems: 'center', justifyContent: 'center', opacity: disabled || busy ? 0.45 : 1 }}>{busy ? <ActivityIndicator color={p.onAccent} /> : <Text style={{ color: p.onAccent, fontSize: 16, fontWeight: '900' }}>{label}</Text>}</Pressable>;
   const outlineAdd = (label: string, onPress: () => void) => <Pressable disabled={busy} onPress={onPress} accessibilityRole="button" style={({ pressed }) => ({ ...rtl, flexDirection: 'row', gap: 7, minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : pressed ? 0.75 : 1 })}><Sym name="add" size={19} color={p.text} /><Text style={{ color: p.text, fontSize: 15, fontWeight: '900' }}>{label}</Text></Pressable>;
   const chip = (label: string, tone: 'ok' | 'gold' | 'mute') => <View style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: tone === 'ok' ? p.okBg : tone === 'gold' ? p.goldBg : p.raised }}><Text style={{ color: tone === 'ok' ? p.okFg : tone === 'gold' ? p.goldFg : p.muted, fontSize: 11.5, fontWeight: '800' }}>{label}</Text></View>;
@@ -219,7 +220,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
   let content: ReactNode;
   if (view.kind === 'list') {
     content = <Shell title="المتاجر" subtitle={`${stores.filter((store) => store.visible).length} ظاهرين للزبائن من ${stores.length}`} {...listHeader} onRefresh={() => void refresh()} refreshing={refreshing}>
-      {onBack ? bigBtn('إضافة محل +', () => setView({ kind: 'store', id: null, tab: 'info' })) : null}
+      {onBack && canEdit ? bigBtn('إضافة محل +', () => setView({ kind: 'store', id: null, tab: 'info' })) : null}
       {stores.length === 0 ? <Text style={{ color: p.muted, textAlign: 'center', marginTop: 16, lineHeight: 22 }}>ما في محلات بعد. أضف أول محل وبعدين أصنافه وعروضه، وبيظهر للزبائن لما تفعّله.</Text> : null}
       {stores.length ? <View style={box}>{stores.map((store, index) => {
         const tone = STORE_TONE_COLORS[store.tone];
@@ -236,7 +237,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
           <Sym name="chevron_left" size={18} color={p.muted} />
         </Pressable>;
       })}</View> : null}
-      {stores.length ? <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right', paddingHorizontal: 4 }}>الإظهار والإخفاء والحذف جوّا صفحة المحل، حتى ما تنكبس بالغلط من القائمة.</Text> : null}
+      {stores.length ? <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right', paddingHorizontal: 4 }}>{canEdit ? 'الإظهار والإخفاء والحذف جوّا صفحة المحل، حتى ما تنكبس بالغلط من القائمة.' : 'بتقدر تخفي المحل أو توقّفو وتعلّم الصنف «خلص». الإضافة والتعديل والحذف عند صاحب التطبيق.'}</Text> : null}
     </Shell>;
   } else {
     // ---------- store page ----------
@@ -291,7 +292,7 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
       setSheet(null);
       // A new or changed offer price on a shop customers can see: the admin may tell them about it.
       const offerNow = v.offer_price_minor ?? null;
-      if (store && store.visible && offerNow !== null && offerNow !== (initial?.offer_price_minor ?? null)) void askOfferNotice(store.name);
+      if (canAnnounce && store && store.visible && offerNow !== null && offerNow !== (initial?.offer_price_minor ?? null)) void askOfferNotice(store.name);
     });
     const saveStore = (v: StoreValues, logo: LogoChange, phone: string, cover: LogoChange, after?: () => void) => void run(async () => {
       // Uploads a picked image to its bucket; undefined = unchanged, null = removed.
@@ -325,9 +326,9 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
       }
       return result;
     }, store ? 'انحفظت التعديلات.' : 'انضاف المحل (مخفي حتى تفعّله).', after);
-    const infoRow = (part: StorePart, title: string, hint: string, first: boolean) => <Pressable key={part} onPress={() => setInfoPart(part)} accessibilityRole="button" style={({ pressed }) => ({ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderTopWidth: first ? 0 : 1, borderTopColor: p.border, opacity: pressed ? 0.75 : 1 })}>
+    const infoRow = (part: StorePart, title: string, hint: string, first: boolean) => <Pressable key={part} disabled={!canEdit} onPress={() => setInfoPart(part)} accessibilityRole={canEdit ? 'button' : 'text'} style={({ pressed }) => ({ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderTopWidth: first ? 0 : 1, borderTopColor: p.border, opacity: pressed ? 0.75 : 1 })}>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}><Text style={{ color: p.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>{title}</Text><Text numberOfLines={1} style={{ color: p.muted, fontSize: 12.5, textAlign: 'right' }}>{hint}</Text></View>
-      <Sym name="chevron_left" size={18} color={p.muted} />
+      {canEdit ? <Sym name="chevron_left" size={18} color={p.muted} /> : null}
     </Pressable>;
     const groupTitle = (title: string) => <Text style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right', marginTop: 4, paddingHorizontal: 2 }}>{title}</Text>;
     content = <Shell keyboard title={store?.name ?? 'محل جديد'} subtitle={store ? `${kindLabel(store.kind)} · ${store.area}` : 'اكتب معلومات المحل وبعدين أضف أصنافه'} onBack={toList} actions={store ? chip(store.visible ? 'ظاهر' : 'مخفي', store.visible ? 'ok' : 'mute') : undefined} onRefresh={() => void refresh()} refreshing={refreshing}>
@@ -352,23 +353,23 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
           {infoRow('hours', contactsSupported ? 'الدوام ورقم المحل' : 'الدوام', `${hoursLabel({ openHour: store.open_hour, closeHour: store.close_hour })}${contacts[store.id] ? ` · ${contacts[store.id]}` : ''}`, false)}
           {infoRow('look', coversSupported ? 'الغلاف والشعار والأيقونة' : 'الشعار والأيقونة وكلمات البحث', store.tags.length ? `${store.tags.length} كلمات` : 'بدون كلمات بحث', false)}
         </View>
-        <StoreOwnerCard key={store.id} p={p} storeId={store.id} />
-        <Pressable onPress={() => void deleteStore()} accessibilityRole="button" accessibilityLabel="حذف المحل" style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg, marginTop: 8 }}><Sym name="delete" size={19} color={p.danger} /><Text style={{ color: p.danger, fontSize: 15, fontWeight: '900' }}>حذف المحل</Text></Pressable>
-        {infoPart ? <Sheet_ p={p} title={infoPart === 'basic' ? 'الاسم والنوع والمنطقة' : infoPart === 'hours' ? (contactsSupported ? 'الدوام ورقم المحل' : 'الدوام') : coversSupported ? 'الغلاف والشعار والأيقونة' : 'الشعار والأيقونة وكلمات البحث'} onClose={() => setInfoPart(null)}>
+        {canEdit ? <StoreOwnerCard key={store.id} p={p} storeId={store.id} /> : null}
+        {canEdit ? <Pressable onPress={() => void deleteStore()} accessibilityRole="button" accessibilityLabel="حذف المحل" style={{ ...rtl, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: p.danger, backgroundColor: p.dangerBg, marginTop: 8 }}><Sym name="delete" size={19} color={p.danger} /><Text style={{ color: p.danger, fontSize: 15, fontWeight: '900' }}>حذف المحل</Text></Pressable> : null}
+        {infoPart && canEdit ? <Sheet_ p={p} title={infoPart === 'basic' ? 'الاسم والنوع والمنطقة' : infoPart === 'hours' ? (contactsSupported ? 'الدوام ورقم المحل' : 'الدوام') : coversSupported ? 'الغلاف والشعار والأيقونة' : 'الشعار والأيقونة وكلمات البحث'} onClose={() => setInfoPart(null)}>
           <StoreForm key={`${store.id}-${infoPart}`} p={p} part={infoPart} busy={busy} initial={store} phoneInitial={contacts[store.id] ?? ''} phoneSupported={contactsSupported} coversSupported={coversSupported} onSave={(v, logo, phone, cover) => saveStore(v, logo, phone, cover, () => setInfoPart(null))} />
         </Sheet_> : null}
       </> : null}
       {!store && tab === 'info' ? <StoreForm key="new" p={p} busy={busy} initial={null} phoneInitial="" phoneSupported={contactsSupported} coversSupported={coversSupported} onSave={(v, logo, phone, cover) => saveStore(v, logo, phone, cover, toList)} /> : null}
 
       {store && tab === 'items' ? <>
-        {outlineAdd('إضافة صنف', () => setSheet({ kind: 'item', id: null }))}
+        {canEdit ? outlineAdd('إضافة صنف', () => setSheet({ kind: 'item', id: null })) : null}
         {itemsLoading ? (itemsFailed === store.id
           ? <Pressable onPress={() => void loadItems(store.id)} accessibilityRole="button" style={{ padding: 14, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface }}><Text style={{ color: p.text, textAlign: 'center', fontWeight: '800' }}>ما قدرنا نحمّل الأصناف. اضغط لإعادة المحاولة</Text></Pressable>
           : <View style={{ alignItems: 'center', padding: 20, gap: 8 }}><ActivityIndicator color={p.accent} /><Text style={{ color: p.muted, fontSize: 12.5 }}>عم نحمّل أصناف المحل…</Text></View>)
-          : groups.length === 0 ? <Text style={{ color: p.muted, textAlign: 'center', lineHeight: 22 }}>ما في أصناف. أضف أول صنف.</Text> : null}
+          : groups.length === 0 ? <Text style={{ color: p.muted, textAlign: 'center', lineHeight: 22 }}>{canEdit ? 'ما في أصناف. أضف أول صنف.' : 'ما في أصناف بهالمحل.'}</Text> : null}
         {groups.map((g) => <View key={g.category} style={{ gap: 8 }}>
           <Text style={{ color: p.text, fontSize: 14, fontWeight: '900', textAlign: 'right' }}>{g.category}</Text>
-          <View style={box}>{g.rows.map((item, index) => { const out = isSoldOut({ soldOutUntil: item.sold_out_until ?? null }); const onOffer = !!item.fixed_price_minor && !!item.offer_price_minor && item.offer_price_minor < item.fixed_price_minor; return <View key={item.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}><Pressable onPress={() => setSheet({ kind: 'item', id: item.id })} accessibilityRole="button" accessibilityLabel={`تعديل ${item.name}`} style={({ pressed }) => ({ flex: 1, minWidth: 0, ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, opacity: pressed ? 0.75 : out ? 0.55 : 1 })}>
+          <View style={box}>{g.rows.map((item, index) => { const out = isSoldOut({ soldOutUntil: item.sold_out_until ?? null }); const onOffer = !!item.fixed_price_minor && !!item.offer_price_minor && item.offer_price_minor < item.fixed_price_minor; return <View key={item.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}><Pressable disabled={!canEdit} onPress={() => setSheet({ kind: 'item', id: item.id })} accessibilityRole={canEdit ? 'button' : 'text'} accessibilityLabel={canEdit ? `تعديل ${item.name}` : item.name} style={({ pressed }) => ({ flex: 1, minWidth: 0, ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, opacity: pressed ? 0.75 : out ? 0.55 : 1 })}>
             {item.image_path || localItemImage(item.name, store.name) ? <Image source={item.image_path ? { uri: storeItemImageUrl(item.image_path) } : localItemImage(item.name, store.name)!} cachePolicy="memory-disk" contentFit="cover" style={{ width: 46, height: 46, borderRadius: 14, backgroundColor: p.raised }} accessibilityLabel={`صورة ${item.name}`} /> : tile(item.emoji)}
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}><Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{item.name}</Text><Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, textAlign: 'right' }}>{item.unit}{item.fixed_price_minor ? ` · ${amountLabel(item.fixed_price_minor)}` : ''}{item.description ? ` · ${item.description}` : ''}</Text>{out || onOffer || myOffers.some((o) => o.item_id === item.id) ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>{out ? chip('خلص · مخفي عن الزباين', 'mute') : null}{onOffer ? chip(`🏷️ سعر العرض ${amountLabel(item.offer_price_minor!)}`, 'gold') : null}{myOffers.some((o) => o.item_id === item.id) ? chip('🎁 عليه عرض', 'gold') : null}</View> : null}</View>
           </Pressable>
@@ -381,25 +382,25 @@ export function AdminStoresPage({ theme, Shell, onBack, onDetail, onChanged }: {
       </> : null}
 
       {store && tab === 'offers' ? <>
-        {outlineAdd('عرض جديد', () => itemsLoading ? toast('لحظة، عم نحمّل أصناف المحل.') : myItems.length ? setSheet({ kind: 'offer', id: null }) : toast('أضف صنف أولاً حتى تربط العرض فيه.'))}
-        {myOffers.length === 0 ? <Text style={{ color: p.muted, textAlign: 'center', lineHeight: 22 }}>ما في عروض. العرض بيرتبط بصنف وكمية، والهدية بتنكتب بنص الطلب.</Text> : null}
+        {!canEdit ? null : outlineAdd('عرض جديد', () => itemsLoading ? toast('لحظة، عم نحمّل أصناف المحل.') : myItems.length ? setSheet({ kind: 'offer', id: null }) : toast('أضف صنف أولاً حتى تربط العرض فيه.'))}
+        {myOffers.length === 0 ? <Text style={{ color: p.muted, textAlign: 'center', lineHeight: 22 }}>{canEdit ? 'ما في عروض. العرض بيرتبط بصنف وكمية، والهدية بتنكتب بنص الطلب.' : 'ما في عروض بهالمحل.'}</Text> : null}
         {myOffers.length ? <View style={box}>{myOffers.map((offer, index) => { const item = myItems.find((i) => i.id === offer.item_id); const ended = isEnded(offer.ends_at); return <View key={offer.id} style={{ ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
-          <Pressable onPress={() => setSheet({ kind: 'offer', id: offer.id })} accessibilityRole="button" accessibilityLabel="تعديل العرض" style={({ pressed }) => ({ flex: 1, minWidth: 0, ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, opacity: pressed ? 0.75 : 1 })}>
+          <Pressable disabled={!canEdit} onPress={() => setSheet({ kind: 'offer', id: offer.id })} accessibilityRole={canEdit ? 'button' : 'text'} accessibilityLabel={canEdit ? 'تعديل العرض' : 'عرض'} style={({ pressed }) => ({ flex: 1, minWidth: 0, ...rtl, flexDirection: 'row', alignItems: 'center', gap: 10, opacity: pressed ? 0.75 : 1 })}>
             {tile(offer.emoji)}
             <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <Text style={{ color: p.text, fontSize: 14.5, fontWeight: '900', lineHeight: 22, textAlign: 'right' }}>اطلب {offer.need > 1 ? `${offer.need} × ` : ''}{item?.name ?? '—'} وخد {offer.reward}</Text>
               <Text style={{ color: ended ? p.danger : p.muted, fontSize: 12, textAlign: 'right' }}>{ended ? 'منتهي' : untilLabel(offer.ends_at)}</Text>
             </View>
           </Pressable>
-          {ended ? chip('منتهي', 'mute') : <Switch value={offer.active} disabled={busy} onValueChange={(v) => void run(() => supabase!.from('store_offers').update({ active: v }).eq('id', offer.id), v ? 'العرض فعّال.' : 'العرض موقوف.')} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={offer.active ? 'إيقاف العرض' : 'تفعيل العرض'} />}
+          {ended ? chip('منتهي', 'mute') : !canEdit ? chip(offer.active ? 'فعّال' : 'موقوف', offer.active ? 'ok' : 'mute') : <Switch value={offer.active} disabled={busy} onValueChange={(v) => void run(() => supabase!.from('store_offers').update({ active: v }).eq('id', offer.id), v ? 'العرض فعّال.' : 'العرض موقوف.')} trackColor={{ false: p.border, true: p.accent }} thumbColor="#FFFFFF" accessibilityLabel={offer.active ? 'إيقاف العرض' : 'تفعيل العرض'} />}
         </View>; })}</View> : null}
       </> : null}
 
       {offerNotice ? <OfferNoticeSheet p={p} store={offerNotice.store} customers={offerNotice.customers} onClose={() => setOfferNotice(null)} onSent={(recipients) => { setOfferNotice(null); toast(`انبعت الإشعار لـ ${recipients.toLocaleString('en-US')} زبون.`); }} /> : null}
-      {store && sheet?.kind === 'item' ? <ItemSheet p={p} busy={busy} fixedPriceRequired={isFixedMenuStore(store.kind)} offerSupported={!itemsLoading && offerPriceSupported === true} photoSupported={!itemsLoading && (myItems.length === 0 ? pauseSupported : 'image_path' in myItems[0])} initial={sheet.id ? myItems.find((i) => i.id === sheet.id) ?? null : null} categories={[...new Set(myItems.map((i) => i.category))]} onClose={() => setSheet(null)}
+      {store && canEdit && sheet?.kind === 'item' ? <ItemSheet p={p} busy={busy} fixedPriceRequired={isFixedMenuStore(store.kind)} offerSupported={!itemsLoading && offerPriceSupported === true} photoSupported={!itemsLoading && (myItems.length === 0 ? pauseSupported : 'image_path' in myItems[0])} initial={sheet.id ? myItems.find((i) => i.id === sheet.id) ?? null : null} categories={[...new Set(myItems.map((i) => i.category))]} onClose={() => setSheet(null)}
         onDelete={sheet.id ? () => { const item = myItems.find((i) => i.id === sheet.id); if (item) void del(`حذف ${item.name}؟`, 'العروض المربوطة بهذا الصنف رح تنحذف كمان.', async () => { const deleted = await supabase!.from('store_items').delete().eq('id', item.id); if (!deleted.error && item.image_path) void supabase!.storage.from('store-item-images').remove([item.image_path]); return deleted; }, 'انحذف الصنف.', () => setSheet(null)); } : undefined}
         onSave={(v, photo) => saveItem(sheet.id ? myItems.find((i) => i.id === sheet.id) ?? null : null, v, photo)} /> : null}
-      {store && sheet?.kind === 'offer' ? <OfferSheet p={p} busy={busy} items={myItems} initial={sheet.id ? offers.find((o) => o.id === sheet.id) ?? null : null} onClose={() => setSheet(null)}
+      {store && canEdit && sheet?.kind === 'offer' ? <OfferSheet p={p} busy={busy} items={myItems} initial={sheet.id ? offers.find((o) => o.id === sheet.id) ?? null : null} onClose={() => setSheet(null)}
         onDelete={sheet.id ? () => { const id = sheet.id as string; void del('حذف العرض؟', 'ما فينا نرجّعه.', () => supabase!.from('store_offers').delete().eq('id', id), 'انحذف العرض.', () => setSheet(null)); } : undefined}
         onSave={(v) => void run(() => sheet.id ? supabase!.from('store_offers').update(v).eq('id', sheet.id) : supabase!.from('store_offers').insert({ ...v, store_id: store.id, active: true }), 'انحفظ العرض.', () => setSheet(null))} /> : null}
     </Shell>;

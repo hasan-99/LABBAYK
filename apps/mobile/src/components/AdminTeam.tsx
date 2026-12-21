@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Linking, Modal, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Linking, Modal, ScrollView, StyleSheet, Switch, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText as Text } from '@/components/AppText';
 import { confirmDialog } from '@/components/ConfirmDialog';
 import { Pressable } from '@/components/PressableFeedback';
+import { ADMIN_PERMISSIONS, type AdminPermission } from '@/lib/admin-access';
 import { agoLabel } from '@/lib/stores';
 import { supabase } from '@/lib/supabase';
 import { ltrPhone, whatsappUrl } from '@/lib/support-contact';
 
 type Palette = { text: string; muted: string; surface: string; raised: string; border: string; primary: string; background: string };
-type Admin = { id: string; name: string; phone: string; email: string; available: boolean; owner: boolean; since: string };
+type Admin = { id: string; name: string; phone: string; email: string; available: boolean; owner: boolean; since: string; /** null on a database without the permissions feature */ permissions: AdminPermission[] | null };
 type Person = { id: string; name: string; phone: string; email: string; kind: 'driver' | 'shop' | null };
 type Loaded = { kind: 'ready'; admins: Admin[] } | { kind: 'missing' } | { kind: 'failed' };
 type Found = { kind: 'idle' } | { kind: 'loading' } | { kind: 'failed' } | { kind: 'ready'; people: Person[]; more: boolean };
@@ -25,7 +26,7 @@ function readAdmins(value: unknown): Admin[] | null {
     if (!entry || typeof entry !== 'object') return [];
     const row = entry as Record<string, unknown>;
     if (typeof row.user_id !== 'string' || !row.user_id) return [];
-    return [{ id: row.user_id, name: text(row.name) || 'بدون اسم', phone: text(row.phone), email: text(row.email), available: row.available !== false, owner: row.owner === true, since: text(row.since) }];
+    return [{ id: row.user_id, name: text(row.name) || 'بدون اسم', phone: text(row.phone), email: text(row.email), available: row.available !== false, owner: row.owner === true, since: text(row.since), permissions: Array.isArray(row.permissions) ? ADMIN_PERMISSIONS.map((entry) => entry.key).filter((key) => (row.permissions as unknown[]).includes(key)) : null }];
   });
 }
 
@@ -88,12 +89,14 @@ async function findAccounts(query: string): Promise<Found> {
   } catch { return { kind: 'failed' }; }
 }
 
-async function changeTeam(change: { add: string } | { remove: string }): Promise<Outcome> {
+type Change = { add: string } | { remove: string } | { permit: string; permission: AdminPermission; allowed: boolean };
+async function changeTeam(change: Change): Promise<Outcome> {
   if (!supabase) return { kind: 'lost' };
   try {
     const { data, error } = 'add' in change
       ? await supabase.rpc('owner_add_admin', { p_user_id: change.add })
-      : await supabase.rpc('owner_remove_admin', { p_user_id: change.remove });
+      : 'remove' in change ? await supabase.rpc('owner_remove_admin', { p_user_id: change.remove })
+        : await supabase.rpc('owner_set_admin_permission', { p_user_id: change.permit, p_permission: change.permission, p_allowed: change.allowed });
     if (error) return error.code ? { kind: 'refused', reason: error.message ?? '' } : { kind: 'lost' };
     const admins = readAdmins(data);
     return admins ? { kind: 'done', admins } : { kind: 'lost' };
@@ -122,6 +125,7 @@ function refusalText(reason: string): string {
   if (reason.includes('Owner cannot be removed')) return 'حساب صاحب التطبيق ما بينشال.';
   if (reason.includes('Admin not found')) return 'هالحساب ما عاد أدمن. حدّث الصفحة.';
   if (reason.includes('Owner access required')) return 'هالصفحة لصاحب التطبيق بس. ما تغيّر شي.';
+  if (reason.includes('Owner has every permission')) return 'صاحب التطبيق عندو كل الصلاحيات.';
   return 'ما قدرنا نحفظ التغيير، وما تغيّر شي. جرّب مرة ثانية.';
 }
 
@@ -131,6 +135,7 @@ function refusalText(reason: string): string {
  */
 export function AdminTeamPage({ palette: c, light, onSearchFocus, onSearchBlur }: { palette: Palette; light: boolean; /** the search field got the keyboard: the page leaves room for the results under it */ onSearchFocus?: () => void; onSearchBlur?: () => void }) {
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [round, setRound] = useState(0);
   const [query, setQuery] = useState('');
@@ -138,6 +143,7 @@ export function AdminTeamPage({ palette: c, light, onSearchFocus, onSearchBlur }
   const [busy, setBusy] = useState('');
   const [note, setNote] = useState<{ good: boolean; text: string } | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [sheetNote, setSheetNote] = useState<{ good: boolean; text: string } | null>(null);
   useEffect(() => {
     let live = true;
     void loadAdmins().then((next) => { if (live) setLoaded((before) => next.kind === 'ready' || before?.kind !== 'ready' ? next : before); });
@@ -169,18 +175,22 @@ export function AdminTeamPage({ palette: c, light, onSearchFocus, onSearchBlur }
 
   const locked = busy !== '';
   const type = (value: string) => { setQuery(value.slice(0, 80)); setFound(value.trim().length >= 2 ? { kind: 'loading' } : { kind: 'idle' }); setNote(null); };
-  const apply = async (key: string, change: { add: string } | { remove: string }, doneText: string) => {
+  const apply = async (key: string, change: Change, doneText: string) => {
     setBusy(key); setNote(null);
     const outcome = await changeTeam(change);
     setBusy('');
     if (outcome.kind === 'done') {
       setLoaded({ kind: 'ready', admins: outcome.admins });
+      // A permission is switched inside the open sheet: it stays open, and says so there.
+      if ('permit' in change) { setSheetNote({ good: true, text: doneText }); return; }
       setOpenId(null);
       if ('add' in change) { setQuery(''); setFound({ kind: 'idle' }); } else setRound((n) => n + 1);
       setNote({ good: true, text: doneText });
       return;
     }
-    setNote({ good: false, text: outcome.kind === 'refused' ? refusalText(outcome.reason) : 'ما وصلنا جواب من السيرفر. حدّث الصفحة وشوف إذا تغيّر شي قبل ما تعيد.' });
+    const problem = outcome.kind === 'refused' ? refusalText(outcome.reason) : 'ما وصلنا جواب من السيرفر. حدّث الصفحة وشوف إذا تغيّر شي قبل ما تعيد.';
+    if ('permit' in change) { setSheetNote({ good: false, text: problem }); if (outcome.kind === 'lost') setRound((n) => n + 1); return; }
+    setNote({ good: false, text: problem });
     setOpenId(null);
     if (outcome.kind === 'lost') setRound((n) => n + 1);
   };
@@ -193,6 +203,15 @@ export function AdminTeamPage({ palette: c, light, onSearchFocus, onSearchBlur }
     if (!(await confirmDialog(`تشيل ${admin.name} من الإدارة؟`, 'رح يرجع حساب زبون عادي، وما عاد يشوف طلبات الإدارة ولا يوصلو إشعاراتها. بتقدر ترجعو أدمن بعدين.', 'إي، شيلو', { danger: true }))) return;
     await apply(`r-${admin.id}`, { remove: admin.id }, `انشال ${admin.name} من الإدارة وصار زبون عادي.`);
   };
+  const permit = async (admin: Admin, entry: (typeof ADMIN_PERMISSIONS)[number], allowed: boolean) => {
+    setSheetNote(null);
+    const agreed = allowed
+      ? await confirmDialog(`تعطي ${admin.name} صلاحية «${entry.title}»؟`, `${entry.hint}. بتقدر تسحبها من هون أي وقت.`, 'إي، عطيه الصلاحية', { danger: true })
+      : await confirmDialog(`تسحب صلاحية «${entry.title}» من ${admin.name}؟`, 'ما عاد يقدر يعمل هالشغلة. بتقدر ترجّعها بعدين.', 'إي، اسحبها', { danger: true });
+    if (!agreed) return;
+    await apply(`p-${admin.id}-${entry.key}`, { permit: admin.id, permission: entry.key, allowed }, allowed ? `صار عند ${admin.name} صلاحية «${entry.title}».` : `انسحبت صلاحية «${entry.title}» من ${admin.name}.`);
+  };
+  const openAdmin = (id: string) => { setSheetNote(null); setOpenId(id); };
   const field = { backgroundColor: c.background, borderColor: c.border, color: c.text };
   const open = loaded.admins.find((admin) => admin.id === openId) ?? null;
   const openDigits = open ? digitsOf(open.phone) : '';
@@ -210,7 +229,7 @@ export function AdminTeamPage({ palette: c, light, onSearchFocus, onSearchBlur }
         <Text style={[styles.title, { color: c.text }]}>الأدمنية ({loaded.admins.length})</Text>
         <Text style={[styles.hint, { color: c.muted }]}>اكبس عأي واحد لتشوف معلوماتو وتتصل فيه. هالصفحة بتطلع عندك إنت بس.</Text>
         {loaded.admins.map((admin) => (
-          <Pressable key={admin.id} accessibilityRole="button" accessibilityLabel={`${admin.name}. شوف المعلومات`} onPress={() => setOpenId(admin.id)} style={[styles.person, { borderColor: c.border, backgroundColor: c.background }]}>
+          <Pressable key={admin.id} accessibilityRole="button" accessibilityLabel={`${admin.name}. شوف المعلومات`} onPress={() => openAdmin(admin.id)} style={[styles.person, { borderColor: c.border, backgroundColor: c.background }]}>
             <View style={styles.personText}>
               <Text style={[styles.name, { color: c.text }]}>{admin.name}{admin.owner ? ' · صاحب التطبيق' : ''}</Text>
               {contactLine(admin.phone, admin.email) ? <Text numberOfLines={1} style={[styles.detail, { color: c.muted }]}>{contactLine(admin.phone, admin.email)}</Text> : null}
@@ -248,7 +267,8 @@ export function AdminTeamPage({ palette: c, light, onSearchFocus, onSearchBlur }
         <Modal visible transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => { if (!locked) setOpenId(null); }}>
           <View style={{ flex: 1, justifyContent: 'flex-end' }}>
             <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' }} onPress={() => { if (!locked) setOpenId(null); }} accessibilityRole="button" accessibilityLabel="إغلاق" />
-            <View style={{ direction: 'rtl', width: '100%', maxWidth: 560, alignSelf: 'center', backgroundColor: c.surface, borderTopLeftRadius: 26, borderTopRightRadius: 26, borderTopWidth: 1, borderColor: c.border, padding: 16, paddingBottom: 24 + insets.bottom, gap: 12 }}>
+            <View style={{ direction: 'rtl', width: '100%', maxWidth: 560, maxHeight: Math.round(windowHeight * 0.88), alignSelf: 'center', backgroundColor: c.surface, borderTopLeftRadius: 26, borderTopRightRadius: 26, borderTopWidth: 1, borderColor: c.border, paddingTop: 16 }}>
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 + insets.bottom, gap: 12 }}>
               <View style={{ alignSelf: 'center', width: 42, height: 4, borderRadius: 2, backgroundColor: c.border }} />
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                 <View style={{ flex: 1, minWidth: 0 }}>
@@ -269,12 +289,35 @@ export function AdminTeamPage({ palette: c, light, onSearchFocus, onSearchBlur }
                   <Pressable onPress={() => void Linking.openURL(whatsappUrl(openDigits)).catch(() => undefined)} accessibilityRole="link" style={{ flex: 1, minHeight: 44, borderRadius: 13, backgroundColor: '#25D366', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#06210F', fontSize: 13.5, fontWeight: '900' }}>واتساب</Text></Pressable>
                 </View>
               ) : null}
-              {open.owner ? <Text style={[styles.hint, { color: c.muted }]}>هاد حسابك. حساب صاحب التطبيق ما بينشال من الإدارة.</Text> : (
+              {!open.owner && open.permissions ? (
+                <View style={{ gap: 8 }}>
+                  <Text style={[styles.title, { color: c.text }]}>الصلاحيات</Text>
+                  <Text style={[styles.hint, { color: c.muted }]}>الطلبات والتسعير والملاحظات والبلاغات وحظر زبون عندو دايماً. الباقي بتفعّلو إنت من هون.</Text>
+                  <View style={{ borderRadius: 16, borderWidth: 1, borderColor: c.border, backgroundColor: c.raised, paddingHorizontal: 14 }}>
+                    {ADMIN_PERMISSIONS.map((entry, index) => {
+                      const on = open.permissions?.includes(entry.key) ?? false;
+                      const saving = busy === `p-${open.id}-${entry.key}`;
+                      return (
+                        <View key={entry.key} style={[styles.permission, { borderBottomColor: c.border, borderBottomWidth: index === ADMIN_PERMISSIONS.length - 1 ? 0 : 1 }]}>
+                          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                            <Text style={{ color: c.text, fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{entry.title}</Text>
+                            <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '700', lineHeight: 19, textAlign: 'right', writingDirection: 'rtl' }}>{entry.hint}</Text>
+                          </View>
+                          {saving ? <ActivityIndicator size="small" color={c.primary} /> : <View style={{ direction: 'ltr' }}><Switch value={on} disabled={locked} onValueChange={(next) => void permit(open, entry, next)} trackColor={{ false: c.border, true: good.fg }} thumbColor="#FFFFFF" accessibilityLabel={`صلاحية ${entry.title}: ${on ? 'مفعّلة' : 'مو مفعّلة'}`} /></View>}
+                        </View>
+                      );
+                    })}
+                  </View>
+                  {sheetNote ? <Text accessibilityRole="alert" style={[styles.note, { backgroundColor: sheetNote.good ? good.bg : stop.bg, color: sheetNote.good ? good.fg : stop.fg }]}>{sheetNote.text}</Text> : null}
+                </View>
+              ) : null}
+              {open.owner ? <Text style={[styles.hint, { color: c.muted }]}>هاد حسابك. حساب صاحب التطبيق ما بينشال من الإدارة، وعندو كل الصلاحيات.</Text> : (
                 <Pressable disabled={locked} onPress={() => void remove(open)} accessibilityRole="button" accessibilityState={{ busy: busy === `r-${open.id}` }} style={{ minHeight: 50, borderRadius: 15, borderWidth: 1.5, borderColor: stop.fg, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: locked ? 0.55 : 1 }}>
                   {busy === `r-${open.id}` ? <ActivityIndicator size="small" color={stop.fg} /> : null}
                   <Text style={{ color: stop.fg, fontSize: 15, fontWeight: '900' }}>شيل من الإدارة</Text>
                 </Pressable>
               )}
+              </ScrollView>
             </View>
           </View>
         </Modal>
@@ -304,4 +347,5 @@ const styles = StyleSheet.create({
   outline: { minHeight: 46, borderRadius: 14, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   outlineText: { fontSize: 15, fontWeight: '900' },
   infoRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 12 },
+  permission: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 11, minHeight: 58 },
 });

@@ -32,6 +32,7 @@ import { DeliveryHoursCard, useDeliveryHoursSummary } from '@/components/Deliver
 import { closedCopy, useDeliveryStatus } from '@/lib/delivery-hours';
 import { AdminDutyBar } from '@/components/AdminDutyBar';
 import { AdminTeamPage, removeDriverFromTeam, useAppOwner } from '@/components/AdminTeam';
+import { permissionRefusal, useAdminAccess } from '@/lib/admin-access';
 import { DownloadCountsTable, downloadCountsHint, useDownloadCounts } from '@/components/DownloadCountsCard';
 import { LoginPhoneCard } from '@/components/LoginPhoneCard';
 import { LoginEmailCard } from '@/components/LoginEmailCard';
@@ -3005,7 +3006,7 @@ type AdminDriversData = { rows: AdminDriverRow[]; names: Record<string, string>;
 type AdminApplicantDetails = { first_name?: string | null; last_name?: string | null; age: number | null; phone_e164: string | null; vehicle_type?: string | null; vehicle_description: string | null; created_at: string; review_status: string };
 const APPLICANT_VEHICLE: Record<string, string> = { none: 'ما عنده وسيلة توصيل', bicycle: 'بسكليت', motorcycle: 'موتور', car: 'سيارة' };
 // One applicant's details, opened from «طلبات الانضمام». Loaded on open only (the list stays light).
-function AdminApplicantSheet({ applicantId, name, avatar, working, online, onReview, onClose, onRemove }: { applicantId: string; name: string; avatar: ReactNode; working: boolean; online: boolean; onReview: (approved: boolean) => Promise<boolean>; onClose: () => void; /** the owner only: takes an approved driver off the team; resolves true when done */ onRemove?: () => Promise<boolean> }) {
+function AdminApplicantSheet({ applicantId, name, avatar, working, online, canReview, onReview, onClose, onRemove }: { applicantId: string; name: string; avatar: ReactNode; working: boolean; online: boolean; /** false: the application is shown without «قبول» and «رفض» */ canReview: boolean; onReview: (approved: boolean) => Promise<boolean>; onClose: () => void; /** the owner only: takes an approved driver off the team; resolves true when done */ onRemove?: () => Promise<boolean> }) {
   const { colors: color } = useMobileTheme();
   const adminTone = useAdminTone();
   const insets = useSafeAreaInsets();
@@ -3081,7 +3082,8 @@ function AdminApplicantSheet({ applicantId, name, avatar, working, online, onRev
               <Pressable onPress={() => void Linking.openURL(`tel:${details.phone_e164}`).catch(() => undefined)} accessibilityRole="link" style={{ flex: 1, minHeight: 44, borderRadius: 13, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800' }}>اتصال</Text></Pressable>
               <Pressable onPress={() => void Linking.openURL(whatsappUrl(details.phone_e164!)).catch(() => undefined)} accessibilityRole="link" style={{ flex: 1, minHeight: 44, borderRadius: 13, backgroundColor: '#25D366', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#06210F', fontSize: 13.5, fontWeight: '900' }}>واتساب</Text></Pressable>
             </View> : null}
-            {pending ? <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8, marginTop: 4 }}>
+            {pending && !canReview ? <Text style={{ color: color.muted, fontSize: 13.5, fontWeight: '700', lineHeight: 21, textAlign: 'right', writingDirection: 'rtl', marginTop: 4 }}>القبول والرفض عند صاحب التطبيق.</Text> : null}
+            {pending && canReview ? <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8, marginTop: 4 }}>
               <Pressable disabled={working || !online} onPress={() => void decide(true)} accessibilityRole="button" accessibilityState={{ busy: working }} style={{ flex: 1, minHeight: 50, borderRadius: 15, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: working || !online ? 0.55 : 1 }}>{working ? <ActivityIndicator size="small" color={color.background} /> : null}<Text style={{ color: color.background, fontSize: 15, fontWeight: '900' }}>{working ? 'لحظة…' : 'قبول'}</Text></Pressable>
               <Pressable disabled={working || !online} onPress={() => void decide(false)} accessibilityRole="button" style={{ flex: 1, minHeight: 50, borderRadius: 15, borderWidth: 1, borderColor: adminTone.bad.fg, alignItems: 'center', justifyContent: 'center', opacity: working || !online ? 0.55 : 1 }}><Text style={{ color: adminTone.bad.fg, fontSize: 15, fontWeight: '900' }}>رفض</Text></Pressable>
             </View> : null}
@@ -3092,7 +3094,7 @@ function AdminApplicantSheet({ applicantId, name, avatar, working, online, onRev
   </Modal>;
 }
 
-function AdminDriversTab({ userId, owner, active, onBadge }: { userId: string; /** the app owner: may take a driver off the team */ owner: boolean; active: boolean; onBadge: AdminBadgeSetter }) {
+function AdminDriversTab({ userId, owner, canReview, active, onBadge }: { userId: string; /** the app owner: may take a driver off the team */ owner: boolean; /** may accept or reject an application and make invite links */ canReview: boolean; active: boolean; onBadge: AdminBadgeSetter }) {
   const { colors: color } = useMobileTheme();
   const online = useInternetAvailable();
   const [, setMessage] = useToastMessage();
@@ -3174,7 +3176,7 @@ function AdminDriversTab({ userId, owner, active, onBadge }: { userId: string; /
     setWorking(id);
     const { error } = await supabase.rpc('review_driver_application', { p_user_id: id, p_approved: approved });
     setWorking('');
-    if (error) { setMessage('ما قدرنا نحفظ قرار المراجعة.'); return false; }
+    if (error) { setMessage(permissionRefusal(error) || 'ما قدرنا نحفظ قرار المراجعة.'); return false; }
     setMessage(approved ? 'تم قبول السائق.' : 'تم رفض الطلب.'); await refreshNow();
     return true;
   };
@@ -3188,7 +3190,7 @@ function AdminDriversTab({ userId, owner, active, onBadge }: { userId: string; /
   const [deciding, setDeciding] = useState<{ id: string; approve: boolean } | null>(null);
   const decide = async (id: string, approve: boolean) => { setDeciding({ id, approve }); try { if (approve) await approveInline(id); else await review(id, false); } finally { setDeciding(null); } };
   const daysLeft = (iso: string) => Math.max(1, Math.ceil((Date.parse(iso) - invites.now) / 86400000));
-  return <AdminTabShell title="السائقون" subtitle={`${onlineCount} متصلين من ${rows.filter((row) => row.review_status === 'approved').length} معتمدين`} onRefresh={() => void manualRefresh()} refreshing={refreshing} actions={<AdminIconButton label="دعوة سائق جديد" symbol={{ ios: 'plus', android: 'add', web: 'add' }} disabled={invites.creating || !invites.online} onPress={() => void invites.createInvite()} />}>
+  return <AdminTabShell title="السائقون" subtitle={`${onlineCount} متصلين من ${rows.filter((row) => row.review_status === 'approved').length} معتمدين`} onRefresh={() => void manualRefresh()} refreshing={refreshing} actions={canReview ? <AdminIconButton label="دعوة سائق جديد" symbol={{ ios: 'plus', android: 'add', web: 'add' }} disabled={invites.creating || !invites.online} onPress={() => void invites.createInvite()} /> : undefined}>
     {loading ? <View style={{ gap: 10 }}>{[0, 1, 2, 3].map((index) => <View key={index} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, padding: 12, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface }}>{sk(40, 40, { borderRadius: 20 })}<View style={{ flex: 1, gap: 6 }}>{sk('45%', 14)}{sk('30%', 11)}</View></View>)}</View> : <>
       {pending.length ? <AdminGroup title="طلبات انضمام" end={String(pending.length)}>
         {pending.map((row) => <View key={row.user_id} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10 }}>
@@ -3196,8 +3198,8 @@ function AdminDriversTab({ userId, owner, active, onBadge }: { userId: string; /
             {avatar(row.user_id)}
             <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: color.text, fontSize: 15, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{nameOf(row.user_id)}</Text><Text numberOfLines={1} style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{row.vehicle_description || 'بدون وسيلة'} · {timeAgo(row.created_at)}</Text></View>
           </Pressable>
-          {smallButton(`رفض، طلب ${nameOf(row.user_id)}`, () => void decide(row.user_id, false), false, !!deciding || !online, deciding?.id === row.user_id && !deciding.approve && working === row.user_id)}
-          {smallButton(`اعتماد، ${nameOf(row.user_id)}`, () => void decide(row.user_id, true), true, !!deciding || !online, deciding?.id === row.user_id && deciding.approve && working === row.user_id)}
+          {canReview ? smallButton(`رفض، طلب ${nameOf(row.user_id)}`, () => void decide(row.user_id, false), false, !!deciding || !online, deciding?.id === row.user_id && !deciding.approve && working === row.user_id) : <AdminPill label="بانتظار القرار" tone="warn" />}
+          {canReview ? smallButton(`اعتماد، ${nameOf(row.user_id)}`, () => void decide(row.user_id, true), true, !!deciding || !online, deciding?.id === row.user_id && deciding.approve && working === row.user_id) : null}
         </View>)}
       </AdminGroup> : null}
       <View style={{ gap: 8 }}>
@@ -3208,12 +3210,12 @@ function AdminDriversTab({ userId, owner, active, onBadge }: { userId: string; /
         </View> : <AdminEmpty title="ما في سائقين هون" hint={segment === 'free' ? 'ما في سائق متاح حالياً.' : segment === 'busy' ? 'ما حدا عنده طلب هلق.' : segment === 'off' ? 'كل السائقين متصلين.' : 'السائقين المسجلين بيظهروا هون.'} />}
       </View>
     </>}
-    <AdminGroup title="روابط الدعوة" end={invites.activeInvites.length ? `${invites.activeInvites.length} فعّال` : undefined}>
+    {canReview ? <AdminGroup title="روابط الدعوة" end={invites.activeInvites.length ? `${invites.activeInvites.length} فعّال` : undefined}>
       {invites.activeInvites.map((invite) => <AdminListRow key={invite.id} title="رابط دعوة" hint={`أُنشئ ${timeAgo(invite.created_at)} · بينتهي بعد ${daysLeft(invite.expires_at)} يوم`} symbol={{ ios: 'link', android: 'link', web: 'link' }} trailing={smallButton('إلغاء، رابط الدعوة', () => void invites.revokeInvite(invite.id), false, !invites.online || !!invites.revoking, invites.revoking === invite.id)} />)}
       <AdminListRow title={invites.creating ? 'لحظة…' : 'دعوة سائق جديد'} hint={invites.online ? 'رابط لمرة وحدة، صالح 7 أيام' : 'اتصل بالإنترنت لإنشاء دعوة'} symbol={{ ios: 'plus', android: 'add', web: 'add' }} tint={color.primary === '#343A32' ? '#365600' : color.primary} onPress={invites.creating || !invites.online ? undefined : () => void invites.createInvite()} />
-    </AdminGroup>
+    </AdminGroup> : null}
     {invites.sheet}
-    {openApplicant ? <AdminApplicantSheet key={openApplicant} applicantId={openApplicant} name={nameOf(openApplicant)} avatar={avatar(openApplicant)} working={working === openApplicant} online={online} onReview={(approved) => review(openApplicant, approved)} onClose={() => setOpenApplicant(null)} onRemove={owner ? async () => { const problem = await removeDriverFromTeam(openApplicant); if (problem) { setMessage(problem); return false; } invalidateAdminNames(); setMessage(`انشال ${nameOf(openApplicant)} من السائقين وصار زبون عادي.`); void refreshNow(); return true; } : undefined} /> : null}
+    {openApplicant ? <AdminApplicantSheet key={openApplicant} applicantId={openApplicant} name={nameOf(openApplicant)} avatar={avatar(openApplicant)} working={working === openApplicant} online={online} canReview={canReview} onReview={(approved) => review(openApplicant, approved)} onClose={() => setOpenApplicant(null)} onRemove={owner ? async () => { const problem = await removeDriverFromTeam(openApplicant); if (problem) { setMessage(problem); return false; } invalidateAdminNames(); setMessage(`انشال ${nameOf(openApplicant)} من السائقين وصار زبون عادي.`); void refreshNow(); return true; } : undefined} /> : null}
   </AdminTabShell>;
 }
 
@@ -3516,7 +3518,7 @@ function useDriverInvites() {
     setCreating(true);
     const { data, error } = await supabase.rpc('admin_create_driver_invite');
     setCreating(false);
-    if (error || !data) { setMessage('ما قدرنا ننشئ الدعوة. جرّب مرة ثانية.'); return; }
+    if (error || !data) { setMessage(permissionRefusal(error) || 'ما قدرنا ننشئ الدعوة. جرّب مرة ثانية.'); return; }
     const base = (process.env.EXPO_PUBLIC_APP_URL?.trim() || 'https://labbayk.expo.app').replace(/\/+$/, '');
     setNewInvite({ token: data, webLink: `${base}/?invite=${data}`, appLink: `labbayk:///?invite=${data}` });
     await load();
@@ -3532,7 +3534,7 @@ function useDriverInvites() {
     setRevoking(id);
     const { error } = await supabase.from('driver_invites').update({ revoked_at: new Date().toISOString() }).eq('id', id);
     setRevoking('');
-    if (error) { setMessage('ما قدرنا نلغي الدعوة.'); return; }
+    if (error) { setMessage(permissionRefusal(error) || 'ما قدرنا نلغي الدعوة.'); return; }
     setMessage('تم إلغاء رابط الدعوة.'); await load();
   };
   const sheet = <>
@@ -3723,7 +3725,7 @@ function AdminGroup({ title, end, children }: { title?: string; end?: ReactNode;
 }
 
 /** «حسابي والإعدادات»: opened from the «م» circle on every tab. */
-function AdminAccountPage({ email, owner, theme, onToggleTheme, onSignOut, feedbackUnread, onOpen }: { email: string; /** the app owner: also sees «الأدمنية» */ owner: boolean; theme: 'dark' | 'light'; onToggleTheme: () => void; onSignOut: () => void; feedbackUnread: number; onOpen: (page: AdminPage) => void }) {
+function AdminAccountPage({ email, owner, canAnnounce, canOffers, theme, onToggleTheme, onSignOut, feedbackUnread, onOpen }: { email: string; /** the app owner: also sees «الأدمنية» */ owner: boolean; /** these two sections show only with the owner's permission */ canAnnounce: boolean; canOffers: boolean; theme: 'dark' | 'light'; onToggleTheme: () => void; onSignOut: () => void; feedbackUnread: number; onOpen: (page: AdminPage) => void }) {
   const { colors: color } = useMobileTheme();
   const adminTone = useAdminTone();
   const [welcomeOn, setWelcomeOn] = useState<boolean | null>(null);
@@ -3760,13 +3762,13 @@ function AdminAccountPage({ email, owner, theme, onToggleTheme, onSignOut, feedb
       <AdminListRow title="سجل البلاغات" hint="المحلولة · المفتوحة بتطلع بـ«بدها قرارك» بالطلبات" symbol={{ ios: 'flag', android: 'flag', web: 'flag' }} onPress={() => onOpen('reports')} />
     </AdminGroup>
     {owner ? <AdminGroup title="صاحب التطبيق">
-      <AdminListRow title="الأدمنية" hint="مين أدمن، مين متاح، وإضافة أو شيل أدمن" symbol={{ ios: 'person.2', android: 'group', web: 'group' }} onPress={() => onOpen('team')} />
+      <AdminListRow title="الأدمنية" hint="مين أدمن، مين متاح، والصلاحيات، وإضافة أو شيل أدمن" symbol={{ ios: 'person.2', android: 'group', web: 'group' }} onPress={() => onOpen('team')} />
     </AdminGroup> : null}
     <AdminGroup title="إعدادات العمل">
       {hours ? <AdminListRow title="أوقات التوصيل" hint={hours.hint} symbol={{ ios: 'clock', android: 'schedule', web: 'schedule' }} onPress={() => onOpen('hours')} trailing={<AdminPill label={hours.open ? 'مفتوح هلق' : 'مسكّر هلق'} tone={hours.open ? 'ok' : 'bad'} />} /> : null}
-      <AdminListRow title="إشعار للزباين" hint="اكتب عنوان ونص وابعتو لكل الزباين" symbol={{ ios: 'megaphone', android: 'campaign', web: 'campaign' }} onPress={() => onOpen('announce')} />
+      {canAnnounce ? <AdminListRow title="إشعار للزباين" hint="اكتب عنوان ونص وابعتو لكل الزباين" symbol={{ ios: 'megaphone', android: 'campaign', web: 'campaign' }} onPress={() => onOpen('announce')} /> : null}
       <AdminListRow title="حظر زبون من الطلب" hint="ابحث بالرقم أو الإيميل وامنعو يبعت طلبات" symbol={{ ios: 'person.crop.circle.badge.xmark', android: 'person_off', web: 'person_off' }} onPress={() => onOpen('blocks')} />
-      <AdminListRow title="عروض لَبّيك" hint="هدية الترحيب وتوصيلة لزبون واحد" symbol={{ ios: 'gift', android: 'redeem', web: 'redeem' }} onPress={() => onOpen('offers')} trailing={welcomeOn === null ? undefined : <AdminPill label={welcomeOn ? 'الترحيب شغّال' : 'الترحيب موقوف'} tone={welcomeOn ? 'ok' : 'mute'} />} />
+      {canOffers ? <AdminListRow title="عروض لَبّيك" hint="هدية الترحيب وتوصيلة لزبون واحد" symbol={{ ios: 'gift', android: 'redeem', web: 'redeem' }} onPress={() => onOpen('offers')} trailing={welcomeOn === null ? undefined : <AdminPill label={welcomeOn ? 'الترحيب شغّال' : 'الترحيب موقوف'} tone={welcomeOn ? 'ok' : 'mute'} />} /> : null}
     </AdminGroup>
     <AdminGroup title="التطبيق">
       <AdminListRow title="المظهر" hint={`الوضع ${theme === 'dark' ? 'الداكن' : 'الفاتح'} · اضغط للتبديل`} symbol={{ ios: 'moon', android: 'dark_mode', web: 'dark_mode' }} onPress={onToggleTheme} trailing={toggle} />
@@ -3884,19 +3886,23 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onRegi
   const pane = (key: AdminTabKey) => ({ flex: 1, display: !page && tab === key ? 'flex' : 'none' } as const);
   const toAccount = () => setPage('account');
   const owner = useAppOwner(userId);
+  // Asked again when the admin moves between pages, so a permission the owner switches shows up soon.
+  const access = useAdminAccess(userId, (page ? 10 : 0) + ['orders', 'drivers', 'money', 'stores'].indexOf(tab));
+  const noAccess = <View style={{ padding: 16, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, gap: 6 }}><Text style={{ color: color.text, fontSize: 16, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>ما عندك صلاحية لهالقسم</Text><Text style={{ color: color.muted, fontSize: 13.5, lineHeight: 21, textAlign: 'right', writingDirection: 'rtl' }}>صاحب التطبيق هو اللي بيفعّلها من حسابو.</Text></View>;
   return <AdminChromeContext.Provider value={chrome}><View style={{ flex: 1, backgroundColor: color.background }}>
     <View style={pane('orders')}><AdminOrdersTab userId={userId} active={!page && tab === 'orders'} onBadge={setBadge} onDetail={detailSetter.orders} focusOrderId={focusOrderId} onFocusHandled={clearFocus} /></View>
-    {visited.drivers ? <View style={pane('drivers')}><AdminDriversTab userId={userId} owner={owner} active={!page && tab === 'drivers'} onBadge={setBadge} /></View> : null}
+    {visited.drivers ? <View style={pane('drivers')}><AdminDriversTab userId={userId} owner={owner} canReview={access.can('drivers')} active={!page && tab === 'drivers'} onBadge={setBadge} /></View> : null}
     {visited.money ? <View style={pane('money')}><AdminMoneyTab userId={userId} active={!page && tab === 'money'} onBadge={setBadge} onOpenOrder={openOrder} onDetail={detailSetter.money} /></View> : null}
-    {visited.stores ? <View style={pane('stores')}><AdminStoresPage theme={theme} Shell={AdminTabShell} onDetail={detailSetter.stores} onChanged={invalidateAdminStoreMeta} /></View> : null}
-    {page === 'account' ? <AdminAccountPage email={email} owner={owner} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} feedbackUnread={badges.account ?? 0} onOpen={setPage} /> : null}
+    {visited.stores ? <View style={pane('stores')}><AdminStoresPage theme={theme} Shell={AdminTabShell} canEdit={access.can('stores')} canAnnounce={access.can('announce')} onDetail={detailSetter.stores} onChanged={invalidateAdminStoreMeta} /></View> : null}
+    {page === 'account' ? <AdminAccountPage email={email} owner={owner} canAnnounce={access.can('announce')} canOffers={access.can('offers')} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} feedbackUnread={badges.account ?? 0} onOpen={setPage} /> : null}
     {page === 'accountEdit' ? <AdminTabShell title="تعديل الحساب" subtitle="" onBack={toAccount}><AdminAccountDetails palette={color} email={email} /><LoginPhoneCard palette={color} /></AdminTabShell> : null}
     {page === 'downloads' ? <AdminDownloadsPage onBack={toAccount} /> : null}
     {page === 'feedback' ? <AdminFeedbackPage onBack={toAccount} onSeen={clearFeedbackBadge} /> : null}
     {page === 'reports' ? <AdminReportsPage userId={userId} onBack={toAccount} /> : null}
-    {page === 'offers' ? <AdminOffersPage onBack={toAccount} /> : null}
-    {page === 'hours' ? <AdminTabShell title="أوقات التوصيل" subtitle="" onBack={toAccount}><DeliveryHoursCard palette={color} light={theme === 'light'} round={0} showLoading /></AdminTabShell> : null}
-    {page === 'announce' ? <AdminTabShell title="إشعار للزباين" subtitle="" onBack={toAccount} keyboard><AdminAnnouncement palette={color} light={theme === 'light'} onSearchFocus={() => revealFocusedField(230)} onSearchBlur={() => { keyboardReveal.extra = 0; }} /></AdminTabShell> : null}
+    {page === 'offers' ? (access.can('offers') ? <AdminOffersPage onBack={toAccount} /> : <AdminTabShell title="عروض لَبّيك" subtitle="" onBack={toAccount}>{noAccess}</AdminTabShell>) : null}
+    {page === 'hours' ? <AdminTabShell title="أوقات التوصيل" subtitle="" onBack={toAccount}><DeliveryHoursCard palette={color} light={theme === 'light'} round={0} showLoading readOnly={!access.can('hours')} /></AdminTabShell> : null}
+    {page === 'announce' && !access.can('announce') ? <AdminTabShell title="إشعار للزباين" subtitle="" onBack={toAccount}>{noAccess}</AdminTabShell> : null}
+    {page === 'announce' && access.can('announce') ? <AdminTabShell title="إشعار للزباين" subtitle="" onBack={toAccount} keyboard><AdminAnnouncement palette={color} light={theme === 'light'} onSearchFocus={() => revealFocusedField(230)} onSearchBlur={() => { keyboardReveal.extra = 0; }} /></AdminTabShell> : null}
     {page === 'team' ? <AdminTabShell title="الأدمنية" subtitle="" onBack={toAccount} keyboard><AdminTeamPage palette={color} light={theme === 'light'} onSearchFocus={() => revealFocusedField(230)} onSearchBlur={() => { keyboardReveal.extra = 0; }} /></AdminTabShell> : null}
     {page === 'blocks' ? <AdminTabShell title="حظر زبون من الطلب" subtitle="" onBack={toAccount} keyboard><AdminOrderBlocks palette={color} light={theme === 'light'} onSearchFocus={() => revealFocusedField(230)} onSearchBlur={() => { keyboardReveal.extra = 0; }} /></AdminTabShell> : null}
     {tabBar ? <AdminTabBar current={page === 'account' ? 'account' : tab} badges={badges} theme={theme} onOpen={openBar} /> : null}
