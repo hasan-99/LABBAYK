@@ -4512,6 +4512,8 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       setSheet(null); setPricingOpen(false); await refreshNow();
       setMessage('تم تسعير الطلب من أدمن تاني. افتح الطلب من جديد لتشوف السعر.'); return;
     }
+    // A transfer that failed changes nothing on the order: say so, with the server's own reason, so it is never mistaken for sent.
+    if (error && viaShop) { setMessage(`الطلب ما تحوّل لـ${target} وما تغيّر عليه شي. السبب من السيرفر: ${(error.message || 'غير معروف').slice(0, 140)}`); return; }
     if (error) { setMessage('ما قدرنا نحفظ الأجرة أو نرسل الطلب. تأكد من توفر السائق وحاول مرة ثانية.'); return; }
     setSheet(null); setPricingOpen(false); await refreshNow();
     setMessage(data === -1 ? `تم التسعير والطلب راح لصاحب ${target}. جوالو عم يرن لحتى يقبل أو يرفض، ${oneDriver ? `وبس يقبل بيروح العرض لـ${nameOf(driverId)} بس.` : 'وبس يقبل بيروح للسائقين المتاحين.'}` : !ownerFirst && viaShop && !oneDriver ? (data ? `الطلب تحوّل لـ${target} وانبعت لـ ${data} سائق متاح؛ أول من يقبل يحصل عليه.` : `الطلب تحوّل لـ${target}، بس ما في سائق متاح هلق. أعد الإرسال بس يتوفر سائق.`) : mode === 'driver' ? 'تم تحديد الأجرة وإرسال الطلب للسائق المحدد، بانتظار رده.' : data ? `تم إرسال العرض إلى ${data} سائق متاح؛ أول من يقبل يحصل على الطلب.` : 'تم حفظ الأجرة، ولا يوجد سائق متاح حالياً. أعد الإرسال عند توفر سائق.');
