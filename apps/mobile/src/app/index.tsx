@@ -1383,14 +1383,25 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     setOffers((current) => current.filter((offer) => offer.id !== offerId)); setOffersCount((count) => Math.max(0, count - 1));
     setMessage('اعتذرت عن العرض.'); void refreshNow();
   };
-  // A shop whose owner accepted the order: one press says the driver took it and paid the shop its price.
+  // A shop whose owner accepted the order: the driver types what he paid the shop, then one press says he took it.
   const collectFromStore = async (orderId: string) => {
     if (!supabase || !online || operationsAreStale) { setMessage('هالإجراء يحتاج اتصالاً بالخادم. تأكد من الإنترنت وحدّث الصفحة.'); return; }
-    const price = storeFlow[orderId]?.price ?? null;
+    const storeName = storeFacts[orderId]?.storeName ?? 'المحل';
+    const typed = (purchaseDrafts[orderId] ?? '').trim();
+    const amount = typed ? Number(typed) : null;
+    if (amount === null || !Number.isSafeInteger(amount)) { setMessage(`اكتب المبلغ اللي دفعته عند ${storeName} بالليرة السورية.`); return; }
+    if (amount <= 0) { setMessage(`المبلغ ما بيصير صفر. اكتب اللي دفعته عند ${storeName}.`); return; }
+    if (amount > 100000000) { setMessage('المبلغ أكبر من المسموح. تأكد من الرقم.'); return; }
     setBusy(true); setMessage('');
     const client = supabase;
     // Safe to send twice: a repeat answers the same without changing anything.
-    const sent = await withRetry(() => client.rpc('driver_collect_store_order', { p_order_id: orderId }));
+    let sent = await withRetry(() => client.rpc('driver_collect_store_order', { p_order_id: orderId, p_amount_minor: amount }));
+    let price: number | null = amount;
+    // A database from before this change takes no amount: the shop's own price is recorded, as it was.
+    if (sent.result.error && isSchemaError(sent.result.error)) {
+      sent = await withRetry(() => client.rpc('driver_collect_store_order', { p_order_id: orderId }));
+      price = storeFlow[orderId]?.price ?? null;
+    }
     setBusy(false);
     if (sent.result.error) {
       const kind = failureKind(sent.result);
@@ -1704,8 +1715,10 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       <DriverImagesRow orderId={order.id} />
       {shopFlow ? <View style={{ gap: 9 }}>
         <StorePayRow flow={shopFlow} />
-        <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{shopFlow.status === 'ready' ? `الطلب جاهز عند ${shop?.storeName ?? 'المحل'}. استلمو وادفع المبلغ، بعدين اكبس الكبسة.` : `${shop?.storeName ?? 'المحل'} عم يجهّز الطلب. روح لعندو، وبس تستلم وتدفع اكبس الكبسة.`}</Text>
-        <Pressable disabled={locked} onPress={() => void collectFromStore(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>{busy ? 'لحظة…' : `استلمت ودفعت ${numberFormatter.format(shopFlow.price ?? 0)} ل.س ←`}</Text></Pressable>
+        <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{shopFlow.status === 'ready' ? `الطلب جاهز عند ${shop?.storeName ?? 'المحل'}. استلمو وادفع، واكتب هون المبلغ اللي دفعته بالظبط.` : `${shop?.storeName ?? 'المحل'} عم يجهّز الطلب. روح لعندو، وبس تستلم وتدفع اكتب هون المبلغ اللي دفعته بالظبط.`}</Text>
+        <Text style={{ color: c.text, fontSize: 14.5, fontWeight: '900', lineHeight: 23, textAlign: 'right' }}>{`💵 المبلغ اللي دفعته عند ${shop?.storeName ?? 'المحل'} · ل.س`}</Text>
+        <TextInput value={purchaseDrafts[order.id] ?? ''} onChangeText={(value) => setPurchaseDrafts((current) => ({ ...current, [order.id]: normalizeDigits(value).replace(/\D/g, '').slice(0, 9) }))} maxLength={11} keyboardType="number-pad" inputMode="numeric" onFocus={() => revealFocusedField(84)} onBlur={() => { keyboardReveal.extra = 0; }} textAlign="right" placeholder="اكتب اللي دفعته بالظبط" placeholderTextColor="#839188" style={[s.field, { fontSize: 20, fontWeight: '900', color: c.primary, textAlign: 'right', writingDirection: 'rtl' }]} accessibilityLabel="المبلغ المدفوع للمحل" />
+        <Pressable disabled={locked} onPress={() => void collectFromStore(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>{busy ? 'لحظة…' : `دفعت واستلمت من ${shop?.storeName ?? 'المحل'} ←`}</Text></Pressable>
       </View> : null}
       {!shopFlow && ['accepted', 'assigned'].includes(order.status) && <Pressable disabled={locked || shopPending} onPress={() => void startShopping(order.id)} accessibilityRole="button" style={[bigButton, shopPending && { opacity: 0.55 }]}><Text style={bigText}>{storeFacts[order.id]?.storeId ? '🏪 عالطريق للمحل ←' : 'بدء التسوق ←'}</Text></Pressable>}
       {!shopFlow && order.status === 'shopping' && <View style={{ backgroundColor: c.background, borderColor: c.border, borderWidth: 1, borderRadius: 16, padding: 12, gap: 9 }}>
@@ -4384,11 +4397,15 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     setCompleteOpen(false);
     const after = typeof data === 'string' ? data : '';
     if (after === 'delivered' || after === 'settled') { setSheet(null); setMessage('تسجّل تم التسليم وانسكّر الطلب.'); }
-    else { setSheet((current) => current?.id === orderId && after ? { ...current, status: after as typeof current.status, ...(kind === 'purchase' && amount !== null ? { purchase_amount_minor: amount } : {}) } : current); setMessage(`تمت الخطوة عن السائق: ${stepLabel}.`); }
+    else { setSheet((current) => current?.id === orderId && after ? { ...current, status: after as typeof current.status, ...((kind === 'purchase' || kind === 'collect') && amount !== null ? { purchase_amount_minor: amount } : {}) } : current); setMessage(`تمت الخطوة عن السائق: ${stepLabel}.`); }
     await refreshNow();
   };
   const pressStep = async () => {
     if (!sheet || !stepKind) return;
+    if (stepKind === 'collect') {
+      const shopPrice = sheetStore && sheetStore.orderId === sheet.id ? sheetStore.price : null;
+      setCompletePurchase(shopPrice != null ? String(shopPrice) : ''); setCompleteNote(''); setCompleteOpen(true); return;
+    }
     if (stepKind === 'purchase' || stepKind === 'deliver') {
       const purchase = sheet.purchase_amount_minor != null ? String(sheet.purchase_amount_minor) : '';
       setCompletePurchase(stepKind === 'purchase' ? purchase : purchase === '' ? '' : String(Number(purchase) + stepFee)); setCompleteNote(''); setCompleteOpen(true); return;
@@ -4398,7 +4415,8 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   };
   const submitStepAmount = async () => {
     const amount = Number(completePurchase);
-    if (completePurchase === '' || !Number.isSafeInteger(amount) || amount < 0 || amount > 100000000) { setMessage(stepKind === 'deliver' ? 'اكتب المبلغ اللي استلمو السائق من الزبون.' : 'اكتب ثمن المشتريات.'); return; }
+    if (completePurchase === '' || !Number.isSafeInteger(amount) || amount < 0 || amount > 100000000) { setMessage(stepKind === 'deliver' ? 'اكتب المبلغ اللي استلمو السائق من الزبون.' : stepKind === 'collect' ? 'اكتب المبلغ اللي دفعو السائق للمحل.' : 'اكتب ثمن المشتريات.'); return; }
+    if (stepKind === 'collect' && amount === 0) { setMessage('المبلغ ما بيصير صفر. اكتب اللي دفعو السائق للمحل.'); return; }
     if (stepKind === 'deliver' && !(await confirmPositive('تم التسليم؟', `الطلب بينسكّر: المستلم من الزبون ${numberFormatter.format(amount)} ل.س. ما بينرجع عنها.`, 'تم التسليم'))) return;
     await runStep(amount);
   };
@@ -4674,12 +4692,12 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
               <View style={{ backgroundColor: color.surface, borderTopLeftRadius: 22, borderTopRightRadius: 22, borderTopWidth: 1, borderColor: color.border, maxHeight: '86%', paddingBottom: 18 + insets.bottom }}>
                 <View style={{ alignSelf: 'center', width: 42, height: 4, borderRadius: 2, backgroundColor: color.border, marginTop: 10 }} />
                 <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 10 }}>
-                  <Text style={{ color: color.text, fontSize: 18, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{stepKind === 'deliver' ? 'تم التسليم عن السائق' : 'تم الشراء عن السائق'}</Text>
-                  <Text style={{ color: color.text, fontSize: 13, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{stepKind === 'deliver' ? 'المبلغ اللي استلمو السائق من الزبون (ل.س)' : 'ثمن المشتريات اللي دفعو السائق (ل.س)'}</Text>
+                  <Text style={{ color: color.text, fontSize: 18, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{stepKind === 'deliver' ? 'تم التسليم عن السائق' : stepKind === 'collect' ? 'استلام الطلب من المحل عن السائق' : 'تم الشراء عن السائق'}</Text>
+                  <Text style={{ color: color.text, fontSize: 13, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{stepKind === 'deliver' ? 'المبلغ اللي استلمو السائق من الزبون (ل.س)' : stepKind === 'collect' ? 'المبلغ اللي دفعو السائق للمحل (ل.س)' : 'ثمن المشتريات اللي دفعو السائق (ل.س)'}</Text>
                   <TextInput value={completePurchase} onChangeText={(value) => setCompletePurchase(normalizeDigits(value).replace(/[^0-9]/g, '').slice(0, 9))} keyboardType="number-pad" placeholder={stepKind === 'deliver' ? 'المشتريات + أجرة التوصيل' : 'قديش دفع عند المحل'} placeholderTextColor={color.muted} style={{ minHeight: 50, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, paddingHorizontal: 12, fontSize: 16, textAlign: 'right', writingDirection: 'rtl' }} accessibilityLabel={stepKind === 'deliver' ? 'المبلغ المستلم من الزبون' : 'ثمن المشتريات'} />
                   {stepKind === 'deliver' ? <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>المشتريات {sheet?.purchase_amount_minor != null ? numberFormatter.format(sheet.purchase_amount_minor) : '—'} + أجرة التوصيل {numberFormatter.format(stepFee)} ل.س</Text> : null}
                   {stepKind === 'deliver' ? <TextInput value={completeNote} onChangeText={(value) => setCompleteNote(value.slice(0, 300))} placeholder="ملاحظة (اختياري)" placeholderTextColor={color.muted} style={{ minHeight: 50, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, paddingHorizontal: 12, fontSize: 16, textAlign: 'right', writingDirection: 'rtl' }} accessibilityLabel="ملاحظة التسليم" /> : null}
-                  <Pressable disabled={completing || !online || completePurchase === ''} onPress={() => void submitStepAmount()} accessibilityRole="button" style={{ minHeight: 52, borderRadius: 16, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: completing || !online || completePurchase === '' ? 0.5 : 1 }}>{completing ? <ActivityIndicator size="small" color={color.background} /> : null}<Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>{completing ? 'لحظة…' : stepKind === 'deliver' ? 'سجّل التسليم' : 'سجّل الشراء'}</Text></Pressable>
+                  <Pressable disabled={completing || !online || completePurchase === ''} onPress={() => void submitStepAmount()} accessibilityRole="button" style={{ minHeight: 52, borderRadius: 16, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: completing || !online || completePurchase === '' ? 0.5 : 1 }}>{completing ? <ActivityIndicator size="small" color={color.background} /> : null}<Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>{completing ? 'لحظة…' : stepKind === 'deliver' ? 'سجّل التسليم' : stepKind === 'collect' ? 'سجّل الاستلام' : 'سجّل الشراء'}</Text></Pressable>
                 </ScrollView>
               </View>
             </KeyboardAvoidingView>
