@@ -6,6 +6,7 @@
 --   announce : send «إشعار للزباين»
 --   offers   : change the welcome offer, give a delivery gift
 --   hours    : change the delivery hours
+--   money    : see the money page and record a payment to a driver
 -- The checks sit on the tables themselves (triggers), so every path is covered: a direct write, today's
 -- functions and tomorrow's. They only ever limit an admin who is not the owner. Customers, drivers, shop
 -- owners and the server's own jobs pass as before, and so does everyone when no owner account exists.
@@ -13,7 +14,7 @@
 
 create table public.admin_permissions (
   user_id uuid not null references auth.users(id) on delete cascade,
-  permission text not null check (permission in ('drivers', 'stores', 'announce', 'offers', 'hours')),
+  permission text not null check (permission in ('drivers', 'stores', 'announce', 'offers', 'hours', 'money')),
   granted_by uuid references auth.users(id) on delete set null,
   created_at timestamptz not null default now(),
   primary key (user_id, permission)
@@ -89,7 +90,9 @@ begin
     ('public.app_offers', 'admin_permission_write', 'before insert or update', '', 'private.require_admin_permission(''offers'')'),
     ('private.delivery_gifts', 'admin_permission_write', 'before insert', '', 'private.require_admin_permission(''offers'')'),
     -- Delivery hours.
-    ('public.delivery_hours', 'admin_permission_write', 'before insert or update', '', 'private.require_admin_permission(''hours'')')
+    ('public.delivery_hours', 'admin_permission_write', 'before insert or update', '', 'private.require_admin_permission(''hours'')'),
+    -- Money: a payment to a driver and a manual correction. What an order writes by itself is not touched.
+    ('public.driver_wallet_ledger', 'admin_permission_money', 'before insert', 'when (new.entry_type in (''cash_top_up'', ''manual_adjustment''))', 'private.require_admin_permission(''money'')')
   ) as rules(target, name, timing, condition, action)
   loop
     if to_regclass(v_rule.target) is not null then
@@ -106,7 +109,7 @@ create function public.my_admin_access() returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 declare
   v_user uuid := (select auth.uid());
-  v_all jsonb := '["drivers", "stores", "announce", "offers", "hours"]'::jsonb;
+  v_all jsonb := '["drivers", "stores", "announce", "offers", "hours", "money"]'::jsonb;
 begin
   if not private.is_admin() then
     raise insufficient_privilege using message = 'Admin access required';
@@ -149,7 +152,7 @@ begin
   if not private.is_app_owner((select auth.uid())) then
     raise insufficient_privilege using message = 'Owner access required';
   end if;
-  if p_permission is null or p_permission not in ('drivers', 'stores', 'announce', 'offers', 'hours') or p_allowed is null then
+  if p_permission is null or p_permission not in ('drivers', 'stores', 'announce', 'offers', 'hours', 'money') or p_allowed is null then
     raise exception 'Invalid permission';
   end if;
   if p_user_id is null or not exists (select 1 from public.user_roles r where r.user_id = p_user_id and r.role = 'super_admin'::public.app_role) then

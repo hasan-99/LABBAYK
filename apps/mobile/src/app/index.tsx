@@ -2978,11 +2978,11 @@ function BootSkeleton({ shell }: { shell: BootShell }) {
 }
 
 /** The admin's bottom bar, drawn like the customer's: icon over its name, the open one on lime. */
-function AdminTabBar({ current, badges, theme, onOpen }: { current: AdminBarKey; badges: Record<string, number>; theme: 'dark' | 'light'; onOpen: (key: AdminBarKey) => void }) {
+function AdminTabBar({ current, badges, theme, hideMoney, onOpen }: { current: AdminBarKey; badges: Record<string, number>; theme: 'dark' | 'light'; /** an admin without the money permission has no «المال» tab */ hideMoney?: boolean; onOpen: (key: AdminBarKey) => void }) {
   const { colors: c, styles: s } = useMobileTheme();
   const insets = useSafeAreaInsets();
   return <View testID="admin-tabbar" accessibilityRole="tablist" style={[s.footer, { position: 'absolute', left: 0, right: 0, bottom: 0, direction: 'rtl', paddingBottom: 6 + insets.bottom }]}>
-    {ADMIN_BAR.map((item) => {
+    {ADMIN_BAR.filter((item) => !(hideMoney && item.key === 'money')).map((item) => {
       const on = current === item.key;
       const count = badges[item.key] ?? 0;
       return <Pressable key={item.key} onPress={() => onOpen(item.key)} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={count ? `${item.label}، ${count}` : item.label} style={[s.footerButton, on && s.footerButtonActive]}>
@@ -3343,7 +3343,7 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
     setPaying(true);
     const { error } = await supabase.rpc('top_up_driver_wallet', { p_driver_id: driverId, p_amount_minor: value, p_reason: reason, p_idempotency_key: payKey.current.key });
     setPaying(false);
-    if (error) { setMessage('ما تسجّلت الدفعة. جرّب مرة تانية بنفس المبلغ حتى ما تتكرر.'); return; }
+    if (error) { setMessage(permissionRefusal(error) || 'ما تسجّلت الدفعة. جرّب مرة تانية بنفس المبلغ حتى ما تتكرر.'); return; }
     payKey.current = null; setPayOpen(false); setAmount(''); setNote(''); setMessage('تسجّلت الدفعة.'); setPayTick((tick) => tick + 1); await refreshNow();
   };
   const manualRefresh = async () => { if (!online && !(await recheckBackend())) { setMessage('التحديث يحتاج اتصالاً بالإنترنت.'); return; } setRefreshing(true); await refreshNow(); setRefreshing(false); };
@@ -3892,7 +3892,8 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onRegi
   return <AdminChromeContext.Provider value={chrome}><View style={{ flex: 1, backgroundColor: color.background }}>
     <View style={pane('orders')}><AdminOrdersTab userId={userId} active={!page && tab === 'orders'} onBadge={setBadge} onDetail={detailSetter.orders} focusOrderId={focusOrderId} onFocusHandled={clearFocus} /></View>
     {visited.drivers ? <View style={pane('drivers')}><AdminDriversTab userId={userId} owner={owner} canReview={access.can('drivers')} active={!page && tab === 'drivers'} onBadge={setBadge} /></View> : null}
-    {visited.money ? <View style={pane('money')}><AdminMoneyTab userId={userId} active={!page && tab === 'money'} onBadge={setBadge} onOpenOrder={openOrder} onDetail={detailSetter.money} /></View> : null}
+    {visited.money && !access.can('money') ? <View style={pane('money')}><AdminTabShell title="المال" subtitle="">{noAccess}</AdminTabShell></View> : null}
+    {visited.money && access.can('money') ? <View style={pane('money')}><AdminMoneyTab userId={userId} active={!page && tab === 'money'} onBadge={setBadge} onOpenOrder={openOrder} onDetail={detailSetter.money} /></View> : null}
     {visited.stores ? <View style={pane('stores')}><AdminStoresPage theme={theme} Shell={AdminTabShell} canEdit={access.can('stores')} canAnnounce={access.can('announce')} onDetail={detailSetter.stores} onChanged={invalidateAdminStoreMeta} /></View> : null}
     {page === 'account' ? <AdminAccountPage email={email} owner={owner} canAnnounce={access.can('announce')} canOffers={access.can('offers')} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} feedbackUnread={badges.account ?? 0} onOpen={setPage} /> : null}
     {page === 'accountEdit' ? <AdminTabShell title="تعديل الحساب" subtitle="" onBack={toAccount}><AdminAccountDetails palette={color} email={email} /><LoginPhoneCard palette={color} /></AdminTabShell> : null}
@@ -3905,7 +3906,7 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onRegi
     {page === 'announce' && access.can('announce') ? <AdminTabShell title="إشعار للزباين" subtitle="" onBack={toAccount} keyboard><AdminAnnouncement palette={color} light={theme === 'light'} onSearchFocus={() => revealFocusedField(230)} onSearchBlur={() => { keyboardReveal.extra = 0; }} /></AdminTabShell> : null}
     {page === 'team' ? <AdminTabShell title="الأدمنية" subtitle="" onBack={toAccount} keyboard><AdminTeamPage palette={color} light={theme === 'light'} onSearchFocus={() => revealFocusedField(230)} onSearchBlur={() => { keyboardReveal.extra = 0; }} /></AdminTabShell> : null}
     {page === 'blocks' ? <AdminTabShell title="حظر زبون من الطلب" subtitle="" onBack={toAccount} keyboard><AdminOrderBlocks palette={color} light={theme === 'light'} onSearchFocus={() => revealFocusedField(230)} onSearchBlur={() => { keyboardReveal.extra = 0; }} /></AdminTabShell> : null}
-    {tabBar ? <AdminTabBar current={page === 'account' ? 'account' : tab} badges={badges} theme={theme} onOpen={openBar} /> : null}
+    {tabBar ? <AdminTabBar current={page === 'account' ? 'account' : tab} badges={badges} theme={theme} hideMoney={!access.can('money')} onOpen={openBar} /> : null}
   </View></AdminChromeContext.Provider>;
 }
 

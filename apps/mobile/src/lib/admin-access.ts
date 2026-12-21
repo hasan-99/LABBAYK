@@ -3,7 +3,7 @@ import { AppState } from 'react-native';
 import { supabase } from '@/lib/supabase';
 
 /** What the app owner may switch on for an ordinary admin. Everything else an admin does needs no permission. */
-export type AdminPermission = 'drivers' | 'stores' | 'announce' | 'offers' | 'hours';
+export type AdminPermission = 'drivers' | 'stores' | 'announce' | 'offers' | 'hours' | 'money';
 export type AdminAccess = { owner: boolean; permissions: AdminPermission[] };
 
 export const ADMIN_PERMISSIONS: { key: AdminPermission; title: string; hint: string }[] = [
@@ -12,6 +12,7 @@ export const ADMIN_PERMISSIONS: { key: AdminPermission; title: string; hint: str
   { key: 'drivers', title: 'قبول ورفض السائقين', hint: 'بيقبل وبيرفض طلبات الانضمام وبيعمل روابط دعوة' },
   { key: 'stores', title: 'تعديل المحلات والأصناف', hint: 'بيضيف وبيعدّل وبيحذف محل أو صنف أو عرض' },
   { key: 'hours', title: 'أوقات التوصيل', hint: 'بيفتح وبيسكّر التوصيل وبيعدّل الساعات' },
+  { key: 'money', title: 'المال', hint: 'بيشوف صفحة المال وبيسجّل دفعات السائقين' },
 ];
 
 // Everything, as before the permissions existed: what the app shows until the server answers, and on a
