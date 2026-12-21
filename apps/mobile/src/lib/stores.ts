@@ -274,6 +274,17 @@ export function itemPrices(usual: number | null, offer: number | null): { fixedP
 // Small bundled menu thumbnails keep the 21-item Al-Zein menu clear even on a slow connection.
 // A store-uploaded image always takes priority; these are the fallback photos for this menu.
 const LOCAL_ITEM_IMAGES: Record<string, number> = {
+  'رز': require('../../assets/items/zad-alkhair/rice.webp'),
+  'زيت': require('../../assets/items/zad-alkhair/oil.webp'),
+  'سكر': require('../../assets/items/zad-alkhair/sugar.webp'),
+  'شاي': require('../../assets/items/zad-alkhair/tea.webp'),
+  'معلبات': require('../../assets/items/zad-alkhair/canned.webp'),
+  'طحين': require('../../assets/items/zad-alkhair/flour.webp'),
+  'معكرونة': require('../../assets/items/zad-alkhair/pasta.webp'),
+  'موالح': require('../../assets/items/zad-alkhair/salty-snacks.webp'),
+  'سمن': require('../../assets/items/zad-alkhair/ghee.webp'),
+  'عسل': require('../../assets/items/zad-alkhair/honey.webp'),
+  'منظفات': require('../../assets/items/zad-alkhair/cleaners.webp'),
   'وجبة شاورما عربي': require('../../assets/items/zen-shawarma-arabic.webp'),
   'سندويش شاورما': require('../../assets/items/zen-shawarma-sandwich.webp'),
   'خرطوش شاورما': require('../../assets/items/zen-shawarma-wrap.webp'),
