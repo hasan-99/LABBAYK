@@ -274,6 +274,7 @@ export function itemPrices(usual: number | null, offer: number | null): { fixedP
 // Small bundled menu thumbnails keep the 21-item Al-Zein menu clear even on a slow connection.
 // A store-uploaded image always takes priority; these are the fallback photos for this menu.
 const LOCAL_ITEM_IMAGES: Record<string, number> = {
+  'وجبة مارينا': require('../../assets/items/zen-marina.webp'),
   'رز': require('../../assets/items/zad-alkhair/rice.webp'),
   'زيت': require('../../assets/items/zad-alkhair/oil.webp'),
   'سكر': require('../../assets/items/zad-alkhair/sugar.webp'),
