@@ -1603,6 +1603,7 @@ export type Database = {
       owner_remove_admin: { Args: { p_user_id: string }; Returns: Json }
       owner_remove_driver: { Args: { p_user_id: string }; Returns: boolean }
       my_admin_access: { Args: never; Returns: Json }
+      owner_admin_activity: { Args: { p_admin?: string; p_kind?: string; p_before?: number; p_limit?: number }; Returns: Json }
       owner_set_admin_permission: { Args: { p_user_id: string; p_permission: string; p_allowed: boolean }; Returns: Json }
       driver_store_flow: { Args: never; Returns: { order_id: string; store_status: string; prep_minutes: number | null; price_minor: number | null; responded_at: string | null; ready_at: string | null }[] }
       admin_set_store_owner_accepts: { Args: { p_store_id: string; p_on: boolean }; Returns: boolean }

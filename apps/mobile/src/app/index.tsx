@@ -31,6 +31,7 @@ import { AdminOrderBlocks } from '@/components/AdminOrderBlocks';
 import { DeliveryHoursCard, useDeliveryHoursSummary } from '@/components/DeliveryHoursCard';
 import { closedCopy, useDeliveryStatus } from '@/lib/delivery-hours';
 import { AdminDutyBar } from '@/components/AdminDutyBar';
+import { AdminActivityPage } from '@/components/AdminActivity';
 import { AdminTeamPage, removeDriverFromTeam, useAppOwner } from '@/components/AdminTeam';
 import { permissionRefusal, useAdminAccess } from '@/lib/admin-access';
 import { DownloadCountsTable, downloadCountsHint, useDownloadCounts } from '@/components/DownloadCountsCard';
@@ -2670,7 +2671,7 @@ function timeAgo(iso: string) {
 type AdminTabKey = 'orders' | 'drivers' | 'money' | 'stores';
 type AdminBadgeKey = AdminTabKey | 'account';
 type AdminBadgeSetter = (key: AdminBadgeKey, count: number) => void;
-type AdminPage = 'account' | 'accountEdit' | 'feedback' | 'reports' | 'offers' | 'announce' | 'blocks' | 'hours' | 'team' | 'downloads';
+type AdminPage = 'account' | 'accountEdit' | 'feedback' | 'reports' | 'offers' | 'announce' | 'blocks' | 'hours' | 'team' | 'activity' | 'downloads';
 // What every admin screen needs from the workspace: whether the bottom bar covers the bottom of the screen.
 type AdminChrome = { tabBar: boolean };
 const AdminChromeContext = createContext<AdminChrome | null>(null);
@@ -3763,6 +3764,7 @@ function AdminAccountPage({ email, owner, canAnnounce, canOffers, theme, onToggl
     </AdminGroup>
     {owner ? <AdminGroup title="صاحب التطبيق">
       <AdminListRow title="الأدمنية" hint="مين أدمن، مين متاح، والصلاحيات، وإضافة أو شيل أدمن" symbol={{ ios: 'person.2', android: 'group', web: 'group' }} onPress={() => onOpen('team')} />
+      <AdminListRow title="سجل الأدمنية" hint="مين عمل شو وإيمتى" symbol={{ ios: 'list.bullet.rectangle', android: 'receipt_long', web: 'receipt_long' }} onPress={() => onOpen('activity')} />
     </AdminGroup> : null}
     <AdminGroup title="إعدادات العمل">
       {hours ? <AdminListRow title="أوقات التوصيل" hint={hours.hint} symbol={{ ios: 'clock', android: 'schedule', web: 'schedule' }} onPress={() => onOpen('hours')} trailing={<AdminPill label={hours.open ? 'مفتوح هلق' : 'مسكّر هلق'} tone={hours.open ? 'ok' : 'bad'} />} /> : null}
@@ -3785,6 +3787,14 @@ function AdminDownloadsPage({ onBack }: { onBack: () => void }) {
   const counts = useDownloadCounts(round);
   return <AdminTabShell title="تنزيل التطبيق" subtitle="من صفحة الباركود" onBack={onBack} onRefresh={() => setRound((n) => n + 1)} refreshing={false}>
     {counts ? <DownloadCountsTable palette={color} counts={counts} /> : <View style={{ minHeight: 160, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={color.primary} /></View>}
+  </AdminTabShell>;
+}
+
+function AdminActivityScreen({ theme, onBack }: { theme: 'dark' | 'light'; onBack: () => void }) {
+  const { colors: color } = useMobileTheme();
+  const [round, setRound] = useState(0);
+  return <AdminTabShell title="سجل الأدمنية" subtitle="" onBack={onBack} onRefresh={() => setRound((n) => n + 1)} refreshing={false}>
+    <AdminActivityPage palette={color} light={theme === 'light'} round={round} />
   </AdminTabShell>;
 }
 
@@ -3898,6 +3908,7 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onRegi
     {page === 'account' ? <AdminAccountPage email={email} owner={owner} canAnnounce={access.can('announce')} canOffers={access.can('offers')} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} feedbackUnread={badges.account ?? 0} onOpen={setPage} /> : null}
     {page === 'accountEdit' ? <AdminTabShell title="تعديل الحساب" subtitle="" onBack={toAccount}><AdminAccountDetails palette={color} email={email} /><LoginPhoneCard palette={color} /></AdminTabShell> : null}
     {page === 'downloads' ? <AdminDownloadsPage onBack={toAccount} /> : null}
+    {page === 'activity' ? <AdminActivityScreen theme={theme} onBack={toAccount} /> : null}
     {page === 'feedback' ? <AdminFeedbackPage onBack={toAccount} onSeen={clearFeedbackBadge} /> : null}
     {page === 'reports' ? <AdminReportsPage userId={userId} onBack={toAccount} /> : null}
     {page === 'offers' ? (access.can('offers') ? <AdminOffersPage onBack={toAccount} /> : <AdminTabShell title="عروض لَبّيك" subtitle="" onBack={toAccount}>{noAccess}</AdminTabShell>) : null}
