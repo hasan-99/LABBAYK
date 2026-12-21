@@ -10,9 +10,9 @@ const INK = '#0B1411';
 const CARD = '#10241A';
 
 /** The welcome offer as the signed-in customer sees it: how many free deliveries are left. */
-export type WelcomeOffer = { enabled: boolean; total: number; remaining: number; orderIds: string[]; startedAt?: string };
+export type WelcomeOffer = { enabled: boolean; total: number; remaining: number; orderIds: string[]; startedAt?: string; giftId?: string };
 
-/** A delivery fee that is covered in full. Only the welcome offer does that: points stop at 40%. */
+/** A delivery fee that is covered in full. Both delivery gifts cover the fee: points stop at 40%. */
 export const isFreeDelivery = (feeMinor: number | null | undefined, discountMinor: number | null | undefined) =>
   (feeMinor ?? 0) > 0 && (discountMinor ?? 0) >= (feeMinor ?? 0);
 
@@ -75,16 +75,16 @@ export function WelcomeOfferModal({ offer, visible, onStart, onClose }: { offer:
   if (!shown || !offer) return null;
   const { total, remaining } = offer;
   const fresh = remaining >= total;
-  const headline = remaining === 1 ? 'توصيلة ببلاش!' : remaining === 2 ? 'توصيلتين ببلاش!' : 'توصيلات ببلاش!';
+  const headline = offer.giftId ? 'توصيلة وحدة ببلاش!' : remaining === 1 ? 'توصيلة ببلاش!' : remaining === 2 ? 'توصيلتين ببلاش!' : 'توصيلات ببلاش!';
   return <Modal visible transparent statusBarTranslucent navigationBarTranslucent animationType="fade" onRequestClose={onClose}>
     <View style={{ flex: 1, backgroundColor: 'rgba(4,10,7,0.82)', alignItems: 'center', justifyContent: 'center', padding: 22 }}>
       <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="إغلاق العرض" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }} />
       <Animated.View accessibilityViewIsModal style={{ width: '100%', maxWidth: 350, opacity: pop, transform: [{ scale: pop.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] }) }] }}>
         <View style={{ marginTop: 56, backgroundColor: CARD, borderRadius: 30, borderWidth: 1.5, borderColor: 'rgba(183,255,48,0.5)', paddingHorizontal: 20, paddingTop: 68, paddingBottom: 18, alignItems: 'center', shadowColor: LIME, shadowOpacity: 0.35, shadowRadius: 30, shadowOffset: { width: 0, height: 0 }, elevation: 14 }}>
-          <Text style={{ color: '#A9B9B0', fontSize: 12.5, fontWeight: '800', textAlign: 'center' }}>هدية الترحيب من لَبّيك</Text>
+          <Text style={{ color: '#A9B9B0', fontSize: 12.5, fontWeight: '800', textAlign: 'center' }}>{offer.giftId ? 'وصلك عرض من فريق لَبّيك 🎁' : 'هدية الترحيب من لَبّيك'}</Text>
           <Text accessibilityLabel={`${deliveriesLabel(remaining)} ببلاش`} style={{ color: LIME, fontSize: 84, lineHeight: 92, fontWeight: '900', textAlign: 'center', marginTop: 2 }}>{remaining}</Text>
           <Text accessibilityElementsHidden importantForAccessibility="no" style={{ color: '#FFFFFF', fontSize: 26, lineHeight: 34, fontWeight: '900', textAlign: 'center' }}>{headline}</Text>
-          <Text style={{ color: '#D5E0D9', fontSize: 14, lineHeight: 23, textAlign: 'center', marginTop: 8 }}>{fresh ? `أول ${ordersLabel(total)} إلك، التوصيل علينا.` : `باقيلك ${deliveriesLabel(remaining)} من هدية أول ${ordersLabel(total)}.`}{'\n'}بتدفع حق الأغراض بس.</Text>
+          <Text style={{ color: '#D5E0D9', fontSize: 14, lineHeight: 23, textAlign: 'center', marginTop: 8 }}>{offer.giftId ? 'أول طلب بتبعتو من هلّق، توصيله علينا.' : fresh ? `أول ${ordersLabel(total)} إلك، التوصيل علينا.` : `باقيلك ${deliveriesLabel(remaining)} من هدية أول ${ordersLabel(total)}.`}{'\n'}بتدفع حق الأغراض بس.</Text>
           <View style={{ direction: 'rtl', flexDirection: 'row', justifyContent: 'center', gap: 8, alignSelf: 'stretch', marginTop: 16 }}>
             {Array.from({ length: total }, (_, index) => <Ticket key={index} index={index + 1} used={index < total - remaining} />)}
           </View>
@@ -110,11 +110,11 @@ export function WelcomeOfferModal({ offer, visible, onStart, onClose }: { offer:
 export function WelcomeOfferStrip({ offer, light, onPress }: { offer: WelcomeOffer | null; light: boolean; onPress: () => void }) {
   if (!offer || !offer.enabled || offer.remaining <= 0) return null;
   const ink = light ? '#2F4A0B' : LIME;
-  return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`باقيلك ${deliveriesLabel(offer.remaining)} ببلاش`} accessibilityHint="يفتح تفاصيل هدية الترحيب" style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 54, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 10, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: light ? '#6E9A1F' : LIME, backgroundColor: light ? 'rgba(183,255,48,0.3)' : 'rgba(183,255,48,0.09)' }}>
+  return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`باقيلك ${deliveriesLabel(offer.remaining)} ببلاش`} accessibilityHint="يفتح تفاصيل هدية التوصيل" style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 54, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 10, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: light ? '#6E9A1F' : LIME, backgroundColor: light ? 'rgba(183,255,48,0.3)' : 'rgba(183,255,48,0.09)' }}>
     <View style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: LIME }}><Text style={{ color: INK, fontSize: 18, fontWeight: '900' }}>{offer.remaining}</Text></View>
     <View style={{ flex: 1, minWidth: 0 }}>
       <Text style={{ color: ink, fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>باقيلك {deliveriesLabel(offer.remaining)} ببلاش</Text>
-      <Text style={{ color: light ? '#3F5A2A' : '#A9B9B0', fontSize: 12, textAlign: 'right', writingDirection: 'rtl', marginTop: 1 }}>هدية أول {ordersLabel(offer.total)} · بتدفع حق الأغراض بس</Text>
+      <Text style={{ color: light ? '#3F5A2A' : '#A9B9B0', fontSize: 12, textAlign: 'right', writingDirection: 'rtl', marginTop: 1 }}>{offer.giftId ? 'هدية من فريق لَبّيك لطلبك الجاي' : <>هدية أول {ordersLabel(offer.total)} · بتدفع حق الأغراض بس</>}</Text>
     </View>
     <Text accessibilityElementsHidden importantForAccessibility="no" style={{ color: ink, fontSize: 18, fontWeight: '900', writingDirection: 'ltr' }}>‹</Text>
   </Pressable>;

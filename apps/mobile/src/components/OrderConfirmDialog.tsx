@@ -27,8 +27,8 @@ const photosLabel = (count: number) => count === 1 ? 'مع صورة' : count ===
  * Shown when the customer presses «إرسال الطلب»: the delivery address and the order, to check before it
  * is sent. After a successful send the same window turns into the «وصلنا طلبك» confirmation.
  */
-export function OrderConfirmDialog({ palette: c, light, celebrate = false, phase, address, request, storeName, photos, busy, busyLabel, onConfirm, onBack, onChangeAddress, onFollow, onDone }: {
-  palette: Palette; light: boolean; celebrate?: boolean; phase: 'ask' | 'done' | null; address: string; request: string; storeName: string | null; photos: number;
+export function OrderConfirmDialog({ palette: c, light, freeDelivery, celebrate = false, phase, address, request, storeName, photos, busy, busyLabel, onConfirm, onBack, onChangeAddress, onFollow, onDone }: {
+  palette: Palette; light: boolean; freeDelivery?: boolean; celebrate?: boolean; phase: 'ask' | 'done' | null; address: string; request: string; storeName: string | null; photos: number;
   busy: boolean; busyLabel: string; onConfirm: () => void; onBack: () => void; onChangeAddress: () => void; onFollow: () => void; onDone: () => void;
 }) {
   const [pop] = useState(() => new Animated.Value(0));
@@ -77,6 +77,7 @@ export function OrderConfirmDialog({ palette: c, light, celebrate = false, phase
               </ScrollView>
               {photos > 0 ? <Text style={[styles.photos, { color: c.muted, borderTopColor: c.border }]}>{photosLabel(photos)}</Text> : null}
             </View>
+            {freeDelivery ? <Text style={[styles.doneSub, { color: c.primary, fontWeight: '900' }]}>🎁 توصيل هالطلب ببلاش من فريق لَبّيك</Text> : null}
             <Pressable disabled={busy} onPress={onConfirm} accessibilityRole="button" style={[styles.main, { backgroundColor: c.primary }]}>
               {busy ? <><ActivityIndicator color={c.background} /><Text style={[styles.mainText, { color: c.background }]}>{busyLabel}</Text></> : <Text style={[styles.mainText, { color: c.background }]}>تأكيد وإرسال</Text>}
             </Pressable>
@@ -87,7 +88,7 @@ export function OrderConfirmDialog({ palette: c, light, celebrate = false, phase
             <View style={styles.doneHead}>
               <Animated.View style={[styles.badge, { backgroundColor: ok, transform: [{ scale: pop }] }]}><SymbolView name={{ ios: 'checkmark', android: 'check', web: 'check' }} size={38} tintColor={okInk} /></Animated.View>
               <Text accessibilityRole="header" style={[styles.doneTitle, { color: c.text }]}>وصلنا طلبك</Text>
-              <Text style={[styles.doneSub, { color: c.muted }]}>الإدارة رح تحدد أجرة التوصيل وتبعتو لسائق.</Text>
+              <Text style={[styles.doneSub, { color: c.muted }]}>{freeDelivery ? 'التوصيل علينا، بتدفع حق الأغراض بس.' : 'الإدارة رح تتابع طلبك وتبعتو لسائق.'}</Text>
             </View>
             <View style={[styles.addressRow, { backgroundColor: c.raised }]}>
               <View style={[styles.pin, { backgroundColor: chip.bg }]}><SymbolView name={{ ios: 'mappin', android: 'location_on', web: 'location_on' }} size={20} tintColor={chip.fg} /></View>

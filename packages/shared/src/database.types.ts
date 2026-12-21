@@ -799,6 +799,7 @@ export type Database = {
           loyalty_discount_minor: number
           loyalty_points_redeemed: number
           loyalty_discount_tier_points: number
+          personal_delivery_gift_id: string | null
           welcome_free_delivery: boolean
             delivery_quote_approved_at: string | null
             delivery_quote_set_at: string | null
@@ -856,6 +857,7 @@ export type Database = {
           loyalty_discount_minor?: number
           loyalty_points_redeemed?: number
           loyalty_discount_tier_points?: number
+          personal_delivery_gift_id?: string | null
           welcome_free_delivery?: boolean
             delivery_quote_approved_at?: string | null
             delivery_quote_set_at?: string | null
@@ -913,6 +915,7 @@ export type Database = {
           loyalty_discount_minor?: number
           loyalty_points_redeemed?: number
           loyalty_discount_tier_points?: number
+          personal_delivery_gift_id?: string | null
           welcome_free_delivery?: boolean
             delivery_quote_approved_at?: string | null
             delivery_quote_set_at?: string | null
@@ -1606,6 +1609,18 @@ export type Database = {
       get_download_page_counts: {
         Args: never
         Returns: Json
+      }
+      admin_find_gift_customers: {
+        Args: { p_query: string }
+        Returns: { customer_id: string; customer_name: string; phone_tail: string | null; has_gift: boolean }[]
+      }
+      admin_grant_delivery_gift: {
+        Args: { p_customer_id: string; p_request_id: string }
+        Returns: string
+      }
+      get_my_delivery_offer: {
+        Args: never
+        Returns: { enabled: boolean; free_orders: number; remaining: number; order_ids: string[]; started_at: string | null; gift_id: string | null }[]
       }
       get_welcome_offer: {
         Args: never
