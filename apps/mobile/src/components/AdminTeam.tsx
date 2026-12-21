@@ -196,10 +196,11 @@ export function AdminTeamPage({ palette: c, light, onSearchFocus, onSearchBlur }
   const field = { backgroundColor: c.background, borderColor: c.border, color: c.text };
   const open = loaded.admins.find((admin) => admin.id === openId) ?? null;
   const openDigits = open ? digitsOf(open.phone) : '';
+  // The name is never cut: a long one wraps onto a second line.
   const infoRow = (label: string, value: string, ltr = false, last = false) => (
     <View style={[styles.infoRow, { borderBottomColor: c.border, borderBottomWidth: last ? 0 : 1 }]}>
       <Text style={{ color: c.muted, fontSize: 13, fontWeight: '700' }}>{label}</Text>
-      <Text selectable numberOfLines={1} style={{ flexShrink: 1, color: c.text, fontSize: 15, fontWeight: '800', writingDirection: ltr ? 'ltr' : 'rtl' }}>{value}</Text>
+      <Text selectable numberOfLines={ltr ? 1 : undefined} style={{ flexShrink: 1, color: c.text, fontSize: 15, fontWeight: '800', textAlign: 'left', writingDirection: ltr ? 'ltr' : 'rtl' }}>{value}</Text>
     </View>
   );
 
@@ -211,7 +212,7 @@ export function AdminTeamPage({ palette: c, light, onSearchFocus, onSearchBlur }
         {loaded.admins.map((admin) => (
           <Pressable key={admin.id} accessibilityRole="button" accessibilityLabel={`${admin.name}. شوف المعلومات`} onPress={() => setOpenId(admin.id)} style={[styles.person, { borderColor: c.border, backgroundColor: c.background }]}>
             <View style={styles.personText}>
-              <Text numberOfLines={1} style={[styles.name, { color: c.text }]}>{admin.name}{admin.owner ? ' · صاحب التطبيق' : ''}</Text>
+              <Text style={[styles.name, { color: c.text }]}>{admin.name}{admin.owner ? ' · صاحب التطبيق' : ''}</Text>
               {contactLine(admin.phone, admin.email) ? <Text numberOfLines={1} style={[styles.detail, { color: c.muted }]}>{contactLine(admin.phone, admin.email)}</Text> : null}
             </View>
             <View style={[styles.chip, { backgroundColor: admin.available ? good.bg : off.bg }]}><Text style={[styles.chipText, { color: admin.available ? good.fg : off.fg }]}>{admin.available ? 'متاح' : 'مو متاح'}</Text></View>
@@ -231,7 +232,7 @@ export function AdminTeamPage({ palette: c, light, onSearchFocus, onSearchBlur }
         {found.kind === 'ready' ? found.people.map((person) => (
           <View key={person.id} style={[styles.person, { borderColor: c.border, backgroundColor: c.background }]}>
             <View style={styles.personText}>
-              <Text numberOfLines={1} style={[styles.name, { color: c.text }]}>{person.name}</Text>
+              <Text style={[styles.name, { color: c.text }]}>{person.name}</Text>
               {contactLine(person.phone, person.email) ? <Text numberOfLines={1} style={[styles.detail, { color: c.muted }]}>{contactLine(person.phone, person.email)}</Text> : null}
             </View>
             {person.kind
@@ -251,7 +252,7 @@ export function AdminTeamPage({ palette: c, light, onSearchFocus, onSearchBlur }
               <View style={{ alignSelf: 'center', width: 42, height: 4, borderRadius: 2, backgroundColor: c.border }} />
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text numberOfLines={2} style={{ color: c.text, fontSize: 19, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{open.name}</Text>
+                  <Text style={{ color: c.text, fontSize: 19, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{open.name}</Text>
                   <Text style={{ color: c.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl', marginTop: 2 }}>{open.owner ? 'صاحب التطبيق' : 'أدمن'}{open.since ? ` · ${agoLabel(open.since)}` : ''}</Text>
                 </View>
                 <Pressable onPress={() => setOpenId(null)} disabled={locked} hitSlop={8} accessibilityRole="button" accessibilityLabel="إغلاق" style={{ width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: c.raised }}><Text style={{ color: c.muted, fontSize: 16, fontWeight: '900' }}>✕</Text></Pressable>
