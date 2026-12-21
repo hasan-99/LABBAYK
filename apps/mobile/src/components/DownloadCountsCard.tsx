@@ -27,11 +27,13 @@ function readSpan(value: unknown): Span {
   return { open: count('open'), start: count('start'), done: count('done'), store: count('store') };
 }
 
+export type DownloadCounts = Counts;
+
 /**
- * Download-page numbers (QR scans and download presses). The database answers only the app
- * owner's admin account; for everyone else, or on any failure, this shows nothing at all.
+ * Download-page numbers (QR scans and download presses). The database answers only the app owner's
+ * admin account; for everyone else, or on any failure, this stays null and nothing is shown.
  */
-export function DownloadCountsCard({ palette: c, round }: { palette: Palette; round: number }) {
+export function useDownloadCounts(round: number): Counts | null {
   const [counts, setCounts] = useState<Counts | null>(null);
   useEffect(() => {
     if (!supabase) return;
@@ -42,10 +44,18 @@ export function DownloadCountsCard({ palette: c, round }: { palette: Palette; ro
     }, () => undefined);
     return () => { live = false; };
   }, [round]);
-  if (!counts) return null;
+  return counts;
+}
+
+/** One line for the row on «حسابي والإعدادات». */
+export const downloadCountsHint = (counts: Counts) => `اليوم: ${grouped(counts.today.open)} فتحوا الصفحة · ${grouped(counts.today.done)} خلص التنزيل عندهم`;
+
+/** The table itself, on its own page. */
+export function DownloadCountsTable({ palette: c, counts }: { palette: Palette; counts: Counts }) {
+  // Of everyone who opened the page: how many finished the direct download, and how many pressed Google Play.
+  const share = (part: number) => counts.all.open > 0 ? Math.round((part / counts.all.open) * 100) : 0;
   return (
     <View style={styles.wrap}>
-      <Text style={[styles.title, { color: c.text }]}>تنزيل التطبيق من الباركود</Text>
       <View style={[styles.card, { backgroundColor: c.surface, borderColor: c.border }]}>
         <View style={styles.row}>
           <View style={styles.label} />
@@ -60,13 +70,22 @@ export function DownloadCountsCard({ palette: c, round }: { palette: Palette; ro
           </View>
         ))}
       </View>
+      {counts.all.open > 0 ? (
+        <View style={[styles.card, styles.notes, { backgroundColor: c.surface, borderColor: c.border }]}>
+          <Text style={[styles.noteTitle, { color: c.text }]}>من كل 100 فتحوا الصفحة</Text>
+          <Text style={[styles.note, { color: c.muted }]}>{share(counts.all.done)} خلص التنزيل المباشر عندهم · {share(counts.all.store)} كبسوا «غوغل بلاي»</Text>
+        </View>
+      ) : null}
+      <Text style={[styles.note, { color: c.muted, paddingHorizontal: 2 }]}>الأرقام بتعدّ كل مرة، حتى لو من نفس الجوال. اسحب لتحت لتحدّثها.</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { gap: 8 },
-  title: { fontSize: 15, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl', paddingHorizontal: 2, marginTop: 4 },
+  wrap: { gap: 10 },
+  notes: { paddingVertical: 12, gap: 4 },
+  noteTitle: { fontSize: 14.5, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' },
+  note: { fontSize: 13, fontWeight: '700', lineHeight: 20, textAlign: 'right', writingDirection: 'rtl' },
   card: { direction: 'rtl', borderWidth: 1, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 6 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40 },
   line: { borderTopWidth: 1 },

@@ -20,7 +20,7 @@ import { readStoredSession, recheckBackend, supabase, supabaseConfigured } from 
 import { getBackendHealth, subscribeBackendHealth, type BackendHealth } from '@/lib/network-health';
 import { loginPhoneLabel, ltrText } from '@/lib/phone-login';
 import { asciiDigits } from '@/lib/driver-application';
-import { AdminAccountCard } from '@/components/AdminAccountCard';
+import { AdminAccountCard, AdminAccountDetails } from '@/components/AdminAccountCard';
 import { OrderConfirmDialog } from '@/components/OrderConfirmDialog';
 import { AddressSheet, MAX_ADDRESSES } from '@/components/AddressSheet';
 import { TownSheet } from '@/components/TownSheet';
@@ -32,7 +32,7 @@ import { DeliveryHoursCard, useDeliveryHoursSummary } from '@/components/Deliver
 import { closedCopy, useDeliveryStatus } from '@/lib/delivery-hours';
 import { AdminDutyBar } from '@/components/AdminDutyBar';
 import { AdminTeamPage, removeDriverFromTeam, useAppOwner } from '@/components/AdminTeam';
-import { DownloadCountsCard } from '@/components/DownloadCountsCard';
+import { DownloadCountsTable, downloadCountsHint, useDownloadCounts } from '@/components/DownloadCountsCard';
 import { LoginPhoneCard } from '@/components/LoginPhoneCard';
 import { LoginEmailCard } from '@/components/LoginEmailCard';
 import { clearCustomerOrderDraft, clearCustomerOrdersSnapshot, loadCustomerOrderDraft, loadCustomerOrdersSnapshot, saveCustomerOrderDraft, saveCustomerOrdersSnapshot, type CustomerOrderImageDraft, type CustomerOrderSnapshot } from '@/lib/customer-order-draft';
@@ -2669,7 +2669,7 @@ function timeAgo(iso: string) {
 type AdminTabKey = 'orders' | 'drivers' | 'money' | 'stores';
 type AdminBadgeKey = AdminTabKey | 'account';
 type AdminBadgeSetter = (key: AdminBadgeKey, count: number) => void;
-type AdminPage = 'account' | 'accountEdit' | 'feedback' | 'reports' | 'offers' | 'announce' | 'blocks' | 'hours' | 'team';
+type AdminPage = 'account' | 'accountEdit' | 'feedback' | 'reports' | 'offers' | 'announce' | 'blocks' | 'hours' | 'team' | 'downloads';
 // What every admin screen needs from the workspace: whether the bottom bar covers the bottom of the screen.
 type AdminChrome = { tabBar: boolean };
 const AdminChromeContext = createContext<AdminChrome | null>(null);
@@ -3730,6 +3730,7 @@ function AdminAccountPage({ email, owner, theme, onToggleTheme, onSignOut, feedb
   const [refreshing, setRefreshing] = useState(false);
   const [countsRound, setCountsRound] = useState(0);
   const hours = useDeliveryHoursSummary(countsRound);
+  const downloads = useDownloadCounts(countsRound);
   const loadWelcome = useCallback(async () => {
     if (!supabase) return;
     const { data, error } = await supabase.from('app_offers').select('welcome_enabled').eq('id', 1).maybeSingle();
@@ -3752,9 +3753,9 @@ function AdminAccountPage({ email, owner, theme, onToggleTheme, onSignOut, feedb
   const toggle = <View style={{ width: 46, height: 27, borderRadius: 14, backgroundColor: theme === 'dark' ? color.primary : color.border, justifyContent: 'center', paddingHorizontal: 3 }}><View style={{ alignSelf: theme === 'dark' ? 'flex-start' : 'flex-end', width: 21, height: 21, borderRadius: 11, backgroundColor: '#F5F5F5' }} /></View>;
   return <AdminTabShell title="حسابي والإعدادات" subtitle="" onRefresh={() => void refresh()} refreshing={refreshing}>
     <AdminDutyBar palette={color} light={theme === 'light'} round={countsRound} />
-    <AdminAccountCard palette={color} email={email} onEdit={() => onOpen('accountEdit')} />
-    <DownloadCountsCard palette={color} round={countsRound} />
+    <AdminAccountCard palette={color} onEdit={() => onOpen('accountEdit')} />
     <AdminGroup title="متابعة">
+      {downloads ? <AdminListRow title="تنزيل التطبيق من الباركود" hint={downloadCountsHint(downloads)} symbol={{ ios: 'qrcode', android: 'qr_code_2', web: 'qr_code_2' }} onPress={() => onOpen('downloads')} /> : null}
       <AdminListRow title="ملاحظات المستخدمين" hint="اقتراحات ومشاكل من التطبيق" symbol={{ ios: 'bubble.left', android: 'chat_bubble_outline', web: 'chat_bubble_outline' }} onPress={() => onOpen('feedback')} trailing={feedbackUnread ? <AdminPill label={`${feedbackUnread} جديدة`} tone="warn" /> : undefined} />
       <AdminListRow title="سجل البلاغات" hint="المحلولة · المفتوحة بتطلع بـ«بدها قرارك» بالطلبات" symbol={{ ios: 'flag', android: 'flag', web: 'flag' }} onPress={() => onOpen('reports')} />
     </AdminGroup>
@@ -3772,6 +3773,16 @@ function AdminAccountPage({ email, owner, theme, onToggleTheme, onSignOut, feedb
       <AdminListRow title="تسجيل الخروج" hint="من حساب الإدارة على هالجهاز" symbol={{ ios: 'rectangle.portrait.and.arrow.right', android: 'logout', web: 'logout' }} tint={adminTone.bad.fg} trailing={<View />} onPress={() => { void confirmAction('تسجيل الخروج؟', 'رح تحتاج تدخل ببريد الإدارة وكلمة السر مرة ثانية.', 'خروج').then((ok) => { if (ok) onSignOut(); }); }} />
     </AdminGroup>
     <Text style={{ color: color.muted, fontSize: 12, textAlign: 'center', marginTop: 6 }}>{buildStamp}</Text>
+  </AdminTabShell>;
+}
+
+/** «تنزيل التطبيق من الباركود»: the owner's download-page numbers, opened from «حسابي والإعدادات». */
+function AdminDownloadsPage({ onBack }: { onBack: () => void }) {
+  const { colors: color } = useMobileTheme();
+  const [round, setRound] = useState(0);
+  const counts = useDownloadCounts(round);
+  return <AdminTabShell title="تنزيل التطبيق" subtitle="من صفحة الباركود" onBack={onBack} onRefresh={() => setRound((n) => n + 1)} refreshing={false}>
+    {counts ? <DownloadCountsTable palette={color} counts={counts} /> : <View style={{ minHeight: 160, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={color.primary} /></View>}
   </AdminTabShell>;
 }
 
@@ -3879,7 +3890,8 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onRegi
     {visited.money ? <View style={pane('money')}><AdminMoneyTab userId={userId} active={!page && tab === 'money'} onBadge={setBadge} onOpenOrder={openOrder} onDetail={detailSetter.money} /></View> : null}
     {visited.stores ? <View style={pane('stores')}><AdminStoresPage theme={theme} Shell={AdminTabShell} onDetail={detailSetter.stores} onChanged={invalidateAdminStoreMeta} /></View> : null}
     {page === 'account' ? <AdminAccountPage email={email} owner={owner} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} feedbackUnread={badges.account ?? 0} onOpen={setPage} /> : null}
-    {page === 'accountEdit' ? <AdminTabShell title="تعديل الحساب" subtitle="" onBack={toAccount}><LoginPhoneCard palette={color} /></AdminTabShell> : null}
+    {page === 'accountEdit' ? <AdminTabShell title="تعديل الحساب" subtitle="" onBack={toAccount}><AdminAccountDetails palette={color} email={email} /><LoginPhoneCard palette={color} /></AdminTabShell> : null}
+    {page === 'downloads' ? <AdminDownloadsPage onBack={toAccount} /> : null}
     {page === 'feedback' ? <AdminFeedbackPage onBack={toAccount} onSeen={clearFeedbackBadge} /> : null}
     {page === 'reports' ? <AdminReportsPage userId={userId} onBack={toAccount} /> : null}
     {page === 'offers' ? <AdminOffersPage onBack={toAccount} /> : null}
