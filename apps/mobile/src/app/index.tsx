@@ -4084,6 +4084,14 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const [sheetStore, setSheetStore] = useState<{ orderId: string; storeId: string; status: string | null; reason: string | null; prep: number | null; price: number | null; sentAt: string | null; respondedAt: string | null; byAdmin: boolean; routes: boolean; ownerPhone: string | null } | null>(null);
   const [storeAcceptOpen, setStoreAcceptOpen] = useState(false);
   const [storeBusy, setStoreBusy] = useState(false);
+  // «تذكير»: the shop owner's phone was just rung again by hand; the button rests for a minute.
+  const [ring, setRing] = useState<{ orderId: string; left: number; note: string } | null>(null);
+  const [ringBusy, setRingBusy] = useState(false);
+  useEffect(() => {
+    if (!ring || ring.left <= 0) return;
+    const timer = setTimeout(() => setRing((now) => now && now.left > 0 ? { ...now, left: now.left - 1 } : now), 1000);
+    return () => clearTimeout(timer);
+  }, [ring]);
   const sheetOrderId = sheet?.id ?? null;
   const openId = useRef(sheetOrderId);
   useEffect(() => { openId.current = sheetOrderId; }, [sheetOrderId]);
@@ -4605,6 +4613,20 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     setStoreAcceptOpen(false); setSheet(null); await refreshNow();
     setMessage(error ? 'الطلب ما عاد ناطر المحل: ردّ عليه أو تلغى. افتحو من جديد.' : 'قبلت الطلب عن المحل وانبعت للسائقين. المحل لازم يكبس «الطلب جاهز» بس يجهّزو.');
   };
+  const ringStore = async () => {
+    if (!supabase || !sheet || ringBusy) return;
+    const orderId = sheet.id;
+    setRingBusy(true);
+    const { data, error } = await supabase.rpc('admin_ring_store_order', { p_order_id: orderId });
+    setRingBusy(false);
+    if (error) {
+      setMessage(isSchemaError(error) ? 'كبسة التذكير بدها تحديث للقاعدة لسا ما تطبّق.' : /not waiting for the store/i.test(error.message) ? 'الطلب ما عاد ناطر المحل: ردّ عليه أو تغيّر وضعو. افتحو من جديد.' : 'ما قدرنا نبعت التذكير. تأكد من الاتصال وجرّب مرة تانية.');
+      return;
+    }
+    const out = (data ?? {}) as { rung?: boolean; wait_seconds?: number };
+    if (!out.rung && !out.wait_seconds) { setMessage('ما في حساب صاحب محل مربوط بهالمحل، فما في جوال يرن. اتصل فيه.'); return; }
+    setRing({ orderId, left: Math.max(1, Math.min(60, Math.round(out.wait_seconds ?? 60))), note: out.rung ? 'رنّ جوال صاحب المحل هلق. إذا ما رد، جرّب اتصال.' : 'انبعت تذكير من شوي. استنى شوي قبل ما تعيدها.' });
+  };
   const continueAsOrdinary = async () => {
     if (!supabase || !sheet || storeBusy) return;
     if (!await confirmDialog('تكمّل كطلب عادي؟', 'الطلب بيروح للسائقين كطلب عادي: السائق بيشتري الأغراض من أقرب محل وبيسجّل المبلغ يلي دفعو. الزبون بيوصلو إشعار إنو الطلب كمّل من محل تاني.', 'كمّل كطلب عادي')) return;
@@ -4705,6 +4727,9 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     const prepPassed = storeInfo?.respondedAt && storeInfo.status === 'preparing' ? Math.max(0, Math.floor((clock - Date.parse(storeInfo.respondedAt)) / 60_000)) : null;
     const storeWaited = storeInfo?.sentAt ? Math.max(0, Math.floor((clock - Date.parse(storeInfo.sentAt)) / 60_000)) : 0;
     const storeLate = storeWaited >= 3;
+    const ringLeft = ring && sheet && ring.orderId === sheet.id ? ring.left : 0;
+    const ringTint = light ? '#287A55' : '#52D5A0';
+    const ringButton = <Pressable disabled={ringBusy || ringLeft > 0 || !online} onPress={() => void ringStore()} accessibilityRole="button" accessibilityLabel="تذكير المحل: رنّ عليه مرة تانية" style={({ pressed }) => ({ flex: 1, minHeight: 46, borderRadius: 14, borderWidth: 1.5, borderColor: ringTint, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, opacity: ringBusy || !online ? 0.55 : ringLeft > 0 ? 0.7 : pressed ? 0.8 : 1 })}>{ringBusy ? <ActivityIndicator size="small" color={ringTint} /> : <Text style={{ color: ringTint, fontSize: 14.5, fontWeight: '900', fontVariant: ['tabular-nums'] }}>{ringLeft > 0 ? `✓ ${Math.floor(ringLeft / 60)}:${String(ringLeft % 60).padStart(2, '0')}` : '🔔 تذكير'}</Text>}</Pressable>;
     const driverPhone = sheet.driver_id ? driverPhones[sheet.driver_id] : undefined;
     const purchase = sheet.purchase_amount_minor;
     const feeAmount = sheet.delivery_quote_set_at || sheet.delivery_fee_minor ? sheet.delivery_fee_minor : null;
@@ -4752,7 +4777,9 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
             {storeReach ? <View style={{ direction: 'rtl', flexDirection: 'row', gap: 8 }}>
               <Pressable onPress={() => dial(storeReach)} accessibilityRole="button" accessibilityLabel="اتصال بالمحل" style={({ pressed }) => ({ flex: 1, minHeight: 46, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1 })}><SymbolView name={{ ios: 'phone', android: 'call', web: 'call' }} tintColor={color.primary} size={17} /><Text style={{ color: color.text, fontSize: 14.5, fontWeight: '900' }}>اتصال</Text></Pressable>
               <Pressable onPress={() => void Linking.openURL(whatsappUrl(syrianInternational(storeReach))).catch(() => setMessage('ما قدرنا نفتح واتساب.'))} accessibilityRole="button" accessibilityLabel="واتساب المحل" style={({ pressed }) => ({ flex: 1, minHeight: 46, borderRadius: 14, backgroundColor: '#25D366', alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.8 : 1 })}><Text style={{ color: '#06301A', fontSize: 14.5, fontWeight: '900' }}>واتساب</Text></Pressable>
-            </View> : <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 20, ...rtlText }}>ما في رقم مسجّل للمحل ولا لصاحبو. أضفو من المتاجر.</Text>}
+              {ringButton}
+            </View> : <><Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 20, ...rtlText }}>ما في رقم مسجّل للمحل ولا لصاحبو. أضفو من المتاجر.</Text><View style={{ flexDirection: 'row' }}>{ringButton}</View></>}
+            {ringLeft > 0 ? <Text style={{ color: ringTint, fontSize: 12.5, fontWeight: '800', lineHeight: 20, ...rtlText }}>{ring?.note}</Text> : null}
             <Pressable disabled={storeBusy || !online} onPress={() => setStoreAcceptOpen(true)} accessibilityRole="button" style={({ pressed }) => ({ minHeight: 50, borderRadius: 16, backgroundColor: storeLate ? color.primary : color.surface, borderWidth: storeLate ? 0 : 1.5, borderColor: color.border, alignItems: 'center', justifyContent: 'center', opacity: storeBusy || !online ? 0.55 : pressed ? 0.8 : 1 })}><Text style={{ color: storeLate ? color.background : color.text, fontSize: 15, fontWeight: '900' }}>اقبل الطلب عن المحل</Text></Pressable>
             <Pressable onPress={() => setPricingOpen(true)} accessibilityRole="button" hitSlop={6} style={{ alignSelf: 'center', minHeight: 34, justifyContent: 'center' }}><Text style={{ color: color.muted, fontSize: 13, fontWeight: '800', textDecorationLine: 'underline' }}>تعديل أجرة التوصيل</Text></Pressable>
           </View> : null}

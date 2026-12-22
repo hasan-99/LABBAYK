@@ -82,6 +82,7 @@ export function describeActivity(row: ActivityRow): ActivityLine {
     case 'set_order_delivery_quote': return { icon: '💰', what: `سعّر طلب${order}`, more: join(amount(after.delivery_fee_minor) && `أجرة ${amount(after.delivery_fee_minor)}`, after.sent_to_store === true ? 'انبعت للمحل' : '', row.driver && `للسائق ${row.driver}`) };
     case 'offer_order_to_driver': return { icon: '📤', what: `بعت طلب${order} للسائقين`, more: row.driver ? `للسائق ${row.driver}` : 'لكل السائقين المتاحين' };
     case 'send_order_to_store': return { icon: '🏪', what: `حوّل طلب${order} لمحل`, more: join(row.store, row.driver && `السائق: ${row.driver}`) };
+    case 'ring_store_order': return { icon: '🔔', what: `ذكّر المحل بطلب${order}`, more: row.store };
     case 'continue_store_order': return { icon: '▶️', what: `كمّل طلب${order} كطلب عادي`, more: 'بعد رفض المحل' };
     case 'transfer_order_driver': return { icon: '↪️', what: `نقل طلب${order} لسائق تاني`, more: row.driverBefore && row.driver ? `من ${row.driverBefore} لـ ${row.driver}` : row.driver };
     case 'admin_step_order_for_driver': return { icon: '⏩', what: `كمّل مرحلة عن السائق بطلب${order}`, more: join(STATUS[text(after.status)] ?? '', amount(after.amount_minor)) };
