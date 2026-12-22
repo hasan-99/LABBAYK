@@ -89,13 +89,14 @@ async function findAccounts(query: string): Promise<Found> {
   } catch { return { kind: 'failed' }; }
 }
 
-type Change = { add: string } | { remove: string } | { permit: string; permission: AdminPermission; allowed: boolean };
+type Change = { add: string } | { remove: string } | { permit: string; permission: AdminPermission; allowed: boolean } | { duty: string; available: boolean };
 async function changeTeam(change: Change): Promise<Outcome> {
   if (!supabase) return { kind: 'lost' };
   try {
     const { data, error } = 'add' in change
       ? await supabase.rpc('owner_add_admin', { p_user_id: change.add })
       : 'remove' in change ? await supabase.rpc('owner_remove_admin', { p_user_id: change.remove })
+        : 'duty' in change ? await supabase.rpc('owner_set_admin_duty', { p_user_id: change.duty, p_available: change.available })
         : await supabase.rpc('owner_set_admin_permission', { p_user_id: change.permit, p_permission: change.permission, p_allowed: change.allowed });
     if (error) return error.code ? { kind: 'refused', reason: error.message ?? '' } : { kind: 'lost' };
     const admins = readAdmins(data);
@@ -125,6 +126,7 @@ function refusalText(reason: string): string {
   if (reason.includes('Owner cannot be removed')) return 'حساب صاحب التطبيق ما بينشال.';
   if (reason.includes('Admin not found')) return 'هالحساب ما عاد أدمن. حدّث الصفحة.';
   if (reason.includes('Owner access required')) return 'هالصفحة لصاحب التطبيق بس. ما تغيّر شي.';
+  if (reason.includes('owner_set_admin_duty')) return 'تغيير حالة الأدمن لسا مو مفعّل بالقاعدة. ما تغيّر شي.';
   if (reason.includes('Owner has every permission')) return 'صاحب التطبيق عندو كل الصلاحيات.';
   return 'ما قدرنا نحفظ التغيير، وما تغيّر شي. جرّب مرة ثانية.';
 }
@@ -144,6 +146,7 @@ export function AdminTeamPage({ palette: c, light, onSearchFocus, onSearchBlur }
   const [note, setNote] = useState<{ good: boolean; text: string } | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [sheetNote, setSheetNote] = useState<{ good: boolean; text: string } | null>(null);
+  const [dutyNote, setDutyNote] = useState<{ good: boolean; text: string } | null>(null);
   useEffect(() => {
     let live = true;
     void loadAdmins().then((next) => { if (live) setLoaded((before) => next.kind === 'ready' || before?.kind !== 'ready' ? next : before); });
@@ -183,6 +186,7 @@ export function AdminTeamPage({ palette: c, light, onSearchFocus, onSearchBlur }
       setLoaded({ kind: 'ready', admins: outcome.admins });
       // A permission is switched inside the open sheet: it stays open, and says so there.
       if ('permit' in change) { setSheetNote({ good: true, text: doneText }); return; }
+      if ('duty' in change) { setDutyNote({ good: true, text: doneText }); return; }
       setOpenId(null);
       if ('add' in change) { setQuery(''); setFound({ kind: 'idle' }); } else setRound((n) => n + 1);
       setNote({ good: true, text: doneText });
@@ -190,6 +194,7 @@ export function AdminTeamPage({ palette: c, light, onSearchFocus, onSearchBlur }
     }
     const problem = outcome.kind === 'refused' ? refusalText(outcome.reason) : 'ما وصلنا جواب من السيرفر. حدّث الصفحة وشوف إذا تغيّر شي قبل ما تعيد.';
     if ('permit' in change) { setSheetNote({ good: false, text: problem }); if (outcome.kind === 'lost') setRound((n) => n + 1); return; }
+    if ('duty' in change) { setDutyNote({ good: false, text: problem }); if (outcome.kind === 'lost') setRound((n) => n + 1); return; }
     setNote({ good: false, text: problem });
     setOpenId(null);
     if (outcome.kind === 'lost') setRound((n) => n + 1);
@@ -211,7 +216,15 @@ export function AdminTeamPage({ palette: c, light, onSearchFocus, onSearchBlur }
     if (!agreed) return;
     await apply(`p-${admin.id}-${entry.key}`, { permit: admin.id, permission: entry.key, allowed }, allowed ? `صار عند ${admin.name} صلاحية «${entry.title}».` : `انسحبت صلاحية «${entry.title}» من ${admin.name}.`);
   };
-  const openAdmin = (id: string) => { setSheetNote(null); setOpenId(id); };
+  const setDuty = async (admin: Admin, available: boolean) => {
+    setDutyNote(null);
+    const agreed = available
+      ? await confirmDialog(`ترجّع ${admin.name} متاح للشغل؟`, 'رح ترجع توصلو إشعارات الطلبات والرنين.', 'إي، خلّيه متاح')
+      : await confirmDialog(`تخلّي ${admin.name} مو متاح للشغل؟`, 'ما رح توصلو إشعارات الطلبات ولا الرنين لحتى يرجع متاح. هو بيقدر يرجّع حالو متاح من صفحة حسابو.', 'إي، خلّيه مو متاح', { danger: true });
+    if (!agreed) return;
+    await apply(`d-${admin.id}`, { duty: admin.id, available }, available ? `${admin.name} صار متاح للشغل.` : `${admin.name} صار مو متاح للشغل.`);
+  };
+  const openAdmin = (id: string) => { setSheetNote(null); setDutyNote(null); setOpenId(id); };
   const field = { backgroundColor: c.background, borderColor: c.border, color: c.text };
   const open = loaded.admins.find((admin) => admin.id === openId) ?? null;
   const openDigits = open ? digitsOf(open.phone) : '';
@@ -281,8 +294,17 @@ export function AdminTeamPage({ palette: c, light, onSearchFocus, onSearchBlur }
                 {infoRow('الاسم', open.name)}
                 {infoRow('رقم الموبايل', open.phone ? ltrPhone(open.phone) : 'ما في رقم (دخل بالإيميل)', !!open.phone)}
                 {infoRow('الإيميل', open.email || 'ما في إيميل (دخل بالرقم)', !!open.email)}
-                {infoRow('الحالة', open.available ? 'متاح للشغل' : 'مو متاح للشغل', false, true)}
+                {open.owner ? infoRow('الحالة', open.available ? 'متاح للشغل' : 'مو متاح للشغل', false, true) : (
+                  <View style={[styles.infoRow, { borderBottomWidth: 0 }]}>
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <Text style={{ color: c.muted, fontSize: 13, fontWeight: '700', textAlign: 'right', writingDirection: 'rtl' }}>الحالة</Text>
+                      <Text style={{ color: open.available ? good.fg : c.text, fontSize: 15, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{open.available ? 'متاح للشغل' : 'مو متاح للشغل'}</Text>
+                    </View>
+                    {busy === `d-${open.id}` ? <ActivityIndicator size="small" color={c.primary} /> : <View style={{ direction: 'ltr' }}><Switch value={open.available} disabled={locked} onValueChange={(next) => void setDuty(open, next)} trackColor={{ false: c.border, true: good.fg }} thumbColor="#FFFFFF" accessibilityLabel={`حالة ${open.name}: ${open.available ? 'متاح للشغل' : 'مو متاح للشغل'}`} /></View>}
+                  </View>
+                )}
               </View>
+              {dutyNote ? <Text accessibilityRole="alert" style={[styles.note, { backgroundColor: dutyNote.good ? good.bg : stop.bg, color: dutyNote.good ? good.fg : stop.fg }]}>{dutyNote.text}</Text> : null}
               {openDigits ? (
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   <Pressable onPress={() => void Linking.openURL(`tel:+${openDigits}`).catch(() => undefined)} accessibilityRole="link" style={{ flex: 1, minHeight: 44, borderRadius: 13, borderWidth: 1, borderColor: c.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: c.text, fontSize: 13.5, fontWeight: '800' }}>اتصال</Text></Pressable>

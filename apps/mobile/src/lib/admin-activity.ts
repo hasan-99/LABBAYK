@@ -111,6 +111,8 @@ export function describeActivity(row: ActivityRow): ActivityLine {
       const title = ADMIN_PERMISSIONS.find((permission) => permission.key === key)?.title ?? key;
       return action === 'owner_grant_permission' ? { icon: '🔑', what: `أعطى صلاحية «${title}»`, more: row.person } : { icon: '🔒', what: `سحب صلاحية «${title}»`, more: row.person };
     }
+    case 'owner_admin_available': return { icon: '🟢', what: 'خلّى أدمن متاح للشغل', more: row.person };
+    case 'owner_admin_unavailable': return { icon: '⚪', what: 'خلّى أدمن مو متاح للشغل', more: row.person };
     case 'update_user_profile': return { icon: '✏️', what: 'عدّل بيانات مستخدم', more: row.person };
     case 'set_welcome_offer': return { icon: '🎁', what: 'عدّل عرض أول طلب', more: after.welcome_enabled === true ? join('شغّال', typeof after.welcome_free_orders === 'number' ? `${after.welcome_free_orders} طلبات ببلاش` : '') : 'موقّف' };
     case 'set_store_owner_accepts': return { icon: '🏪', what: after.owner_accepts_orders === true ? 'فعّل استقبال الطلبات عند صاحب المحل' : 'وقّف استقبال الطلبات عند صاحب المحل', more: row.store };
