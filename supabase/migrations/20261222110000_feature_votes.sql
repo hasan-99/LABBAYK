@@ -1,6 +1,6 @@
 -- «جبلي من الشام · قريباً»: a customer says whether they like a service that is still coming.
 -- One vote per account and feature. Voting again replaces the earlier vote, so the last one is what counts.
--- Nothing is sent to anyone; admins only read the two totals.
+-- Nothing is sent to anyone; only the app owner reads the two totals.
 
 create table if not exists public.feature_votes (
   user_id uuid not null references auth.users(id) on delete cascade,
@@ -49,7 +49,7 @@ as $$
   where v.user_id = (select auth.uid()) and v.feature = p_feature
 $$;
 
-create or replace function public.admin_feature_votes(p_feature text)
+create or replace function public.owner_feature_votes(p_feature text)
 returns jsonb
 language plpgsql
 stable
@@ -57,8 +57,8 @@ security definer
 set search_path = ''
 as $$
 begin
-  if not private.is_admin() then
-    raise insufficient_privilege using message = 'Administrator access required';
+  if not private.is_app_owner((select auth.uid())) then
+    raise insufficient_privilege using message = 'Owner access required';
   end if;
   return (
     select jsonb_build_object(
@@ -70,7 +70,7 @@ $$;
 
 revoke all on function public.vote_on_feature(text, boolean) from public, anon;
 revoke all on function public.my_feature_vote(text) from public, anon;
-revoke all on function public.admin_feature_votes(text) from public, anon;
+revoke all on function public.owner_feature_votes(text) from public, anon;
 grant execute on function public.vote_on_feature(text, boolean) to authenticated;
 grant execute on function public.my_feature_vote(text) to authenticated;
-grant execute on function public.admin_feature_votes(text) to authenticated;
+grant execute on function public.owner_feature_votes(text) to authenticated;

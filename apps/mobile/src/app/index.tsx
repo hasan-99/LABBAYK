@@ -3734,7 +3734,7 @@ function AdminAccountPage({ email, owner, canAnnounce, canOffers, theme, onToggl
   const [refreshing, setRefreshing] = useState(false);
   const [countsRound, setCountsRound] = useState(0);
   const hours = useDeliveryHoursSummary(countsRound);
-  const shamVotes = useShamTripVotes(countsRound);
+  const shamVotes = useShamTripVotes(countsRound, owner);
   const downloads = useDownloadCounts(countsRound);
   const loadWelcome = useCallback(async () => {
     if (!supabase) return;

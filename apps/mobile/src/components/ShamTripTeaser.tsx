@@ -19,20 +19,20 @@ const NATIVE = Platform.OS !== 'web';
 
 export type FeatureVotes = { liked: number; disliked: number };
 
-/** Admin side: how many customers liked the coming service and how many did not. Null until known (or on an older database). */
-export function useShamTripVotes(round: number): FeatureVotes | null {
+/** The app owner's view: how many customers liked the coming service and how many did not. Null until known, on an older database, and for everyone else. */
+export function useShamTripVotes(round: number, owner: boolean): FeatureVotes | null {
   const [votes, setVotes] = useState<FeatureVotes | null>(null);
   useEffect(() => {
-    if (!supabase) return;
+    if (!supabase || !owner) return;
     let live = true;
-    void supabase.rpc('admin_feature_votes', { p_feature: FEATURE }).then(({ data, error }) => {
+    void supabase.rpc('owner_feature_votes', { p_feature: FEATURE }).then(({ data, error }) => {
       if (!live || error || !data || typeof data !== 'object' || Array.isArray(data)) return;
       const liked = Number(data.liked), disliked = Number(data.disliked);
       if (Number.isFinite(liked) && Number.isFinite(disliked)) setVotes({ liked, disliked });
     }, () => undefined);
     return () => { live = false; };
-  }, [round]);
-  return votes;
+  }, [round, owner]);
+  return owner ? votes : null;
 }
 
 /** The strip of things that can come from الشام. It never stops: one set slides out as its copy slides in. */

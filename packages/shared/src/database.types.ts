@@ -1605,7 +1605,7 @@ export type Database = {
       my_admin_access: { Args: never; Returns: Json }
       vote_on_feature: { Args: { p_feature: string; p_liked: boolean }; Returns: boolean }
       my_feature_vote: { Args: { p_feature: string }; Returns: boolean | null }
-      admin_feature_votes: { Args: { p_feature: string }; Returns: Json }
+      owner_feature_votes: { Args: { p_feature: string }; Returns: Json }
       owner_admin_activity: { Args: { p_admin?: string; p_kind?: string; p_before?: number; p_limit?: number }; Returns: Json }
       owner_set_admin_permission: { Args: { p_user_id: string; p_permission: string; p_allowed: boolean }; Returns: Json }
       driver_store_flow: { Args: never; Returns: { order_id: string; store_status: string; prep_minutes: number | null; price_minor: number | null; responded_at: string | null; ready_at: string | null }[] }
