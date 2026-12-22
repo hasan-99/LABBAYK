@@ -29,15 +29,11 @@ export default function RootHtml({ children }: PropsWithChildren) {
         <link rel="icon" type="image/png" sizes="180x180" href="/apple-touch-icon-180x180.png" />
         <link rel="manifest" href="/manifest.json?v=5" />
         <ScrollViewStyleReset />
-        <style>{'@keyframes reveal-page{to{visibility:hidden}}#web-launch{animation:reveal-page 0s 8s forwards}'}</style>
         {headNodes}
       </head>
       {/* The page is exactly as tall as the screen area the browser gives it (html, body and the root are 100%).
           A 100vh minimum made it taller than that area on iPhones, which pushed the tab bar off the bottom. */}
       <body {...bodyAttributes} style={{ margin: 0, backgroundColor: '#0B1411' }}>
-        <div id="web-launch" aria-hidden="true" style={{ position: 'fixed', inset: 0, display: 'grid', placeItems: 'center', backgroundColor: '#0B1411', pointerEvents: 'none', zIndex: 10000 }}>
-          <img alt="" src="/icon-192.png" width="100" height="100" style={{ borderRadius: 22 }} />
-        </div>
         {children}
         {bodyNodes}
       </body>

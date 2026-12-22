@@ -32,18 +32,9 @@ function WebSafeArea({ children }: PropsWithChildren) {
 }
 
 export default function RootLayout() {
-  const [loaded, fontError] = useFonts({ Tajawal_400Regular, Tajawal_500Medium, Tajawal_700Bold, Tajawal_800ExtraBold, Tajawal_900Black });
-  const [useFallback, setUseFallback] = useState(false);
-  const ready = loaded || (Platform.OS === 'web' && (!!fontError || useFallback));
-  useEffect(() => {
-    if (Platform.OS !== 'web') return;
-    if (ready) {
-      document.getElementById('web-launch')?.remove();
-      return;
-    }
-    const timer = setTimeout(() => setUseFallback(true), 800);
-    return () => clearTimeout(timer);
-  }, [ready]);
+  const [loaded] = useFonts({ Tajawal_400Regular, Tajawal_500Medium, Tajawal_700Bold, Tajawal_800ExtraBold, Tajawal_900Black });
+  // On web, render immediately with system fonts while Tajawal loads.
+  const ready = Platform.OS === 'web' || loaded;
   useEffect(() => {
     if (Platform.OS !== 'web' || __DEV__ || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     void navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => undefined);

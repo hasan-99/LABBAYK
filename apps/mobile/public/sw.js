@@ -3,41 +3,26 @@ const APP_SHELL = new URL('/', self.location.origin).href;
 const STATIC_DESTINATIONS = new Set(['script', 'style', 'font', 'image', 'manifest']);
 const SUPABASE_PATH = /^\/(?:auth|rest|storage|functions|realtime)\/v1(?:\/|$)/;
 
-async function cacheSameOriginAsset(cache, value) {
-  const url = new URL(value, APP_SHELL);
-  if (url.origin !== self.location.origin || SUPABASE_PATH.test(url.pathname)) return;
-  try {
-    const response = await fetch(url.href, { credentials: 'omit' });
-    if (response.ok && response.type === 'basic') await cache.put(url.href, response);
-  } catch {
-    // The app shell can still install if an optional asset is unavailable.
-  }
+// Only replace the cached document once its versioned scripts are ready.
+async function refreshHome(response) {
+  if (!response.ok || response.redirected || response.type !== 'basic') return;
+  const cache = await caches.open(CACHE_NAME);
+  const html = await response.clone().text();
+  const scripts = new Set([...html.matchAll(/<script[^>]+src=["'](\/_expo\/static\/js\/[^"']+\.js)["']/g)].map(m => m[1]));
+  if (!scripts.size) return;
+  await Promise.all([...scripts].map(async path => {
+    if (await cache.match(path)) return;
+    const asset = await fetch(path, { cache: 'force-cache' });
+    if (!asset.ok || !asset.headers.get('content-type')?.includes('javascript')) throw Error('Missing app script');
+    await cache.put(path, asset);
+  }));
+  await cache.put(APP_SHELL, response);
 }
 
-self.addEventListener('install', (event) => {
+self.addEventListener('install', event => {
   event.waitUntil((async () => {
-    const cache = await caches.open(CACHE_NAME);
-    const response = await fetch(APP_SHELL, { cache: 'reload', credentials: 'omit' });
-    if (!response.ok) throw new Error('Could not cache the LABBAYK app shell.');
-    const html = await response.clone().text();
-    await cache.put(APP_SHELL, response);
-
-    const assets = new Set([...html.matchAll(/(?:src|href)=["']([^"']+)["']/g)].map((match) => match[1]));
-    // Let iOS request only the launch image matching this screen.
-    await Promise.all([...assets].filter(asset => !asset.startsWith('/launch/')).map((asset) => cacheSameOriginAsset(cache, asset)));
-
-    const manifestUrl = [...assets].find((asset) => new URL(asset, APP_SHELL).pathname.endsWith('/manifest.json'));
-    if (manifestUrl) {
-      const manifestResponse = await cache.match(new URL(manifestUrl, APP_SHELL).href);
-      if (manifestResponse) {
-        try {
-          const manifest = await manifestResponse.json();
-          await Promise.all((manifest.icons ?? []).map((icon) => cacheSameOriginAsset(cache, icon.src)));
-        } catch {
-          // A malformed optional manifest does not prevent the app from opening.
-        }
-      }
-    }
+    // Reuse cached assets across updates. No need to fetch every icon and font on install.
+    await refreshHome(await fetch(APP_SHELL, { cache: 'no-cache' }));
     await self.skipWaiting();
   })());
 });
@@ -91,55 +76,28 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin || SUPABASE_PATH.test(url.pathname)) return;
 
   if (request.mode === 'navigate') {
-    // Give fresh HTML a short head start, then open the saved home page on slow networks.
     if (url.href === APP_SHELL) {
-      const cache = caches.open(CACHE_NAME);
-      const saved = cache.then(c => c.match(APP_SHELL)).catch(() => undefined);
+      // Open the last complete release immediately. Prepare the next one in the background.
+      const saved = caches.open(CACHE_NAME).then(c => c.match(APP_SHELL)).catch(() => undefined);
       const fresh = fetch(request, { cache: 'no-cache' });
-      event.waitUntil(fresh.then(response => {
-        if (response.ok && response.type === 'basic' && !response.redirected) {
-          const copy = response.clone();
-          return cache.then(c => c.put(APP_SHELL, copy));
-        }
-      }).catch(() => undefined));
-      event.respondWith((async () => {
-        const early = await Promise.race([
-          fresh.catch(() => undefined),
-          new Promise(resolve => setTimeout(resolve, 350)),
-        ]);
-        if (early?.ok) return early;
-        return (await saved) ?? early ?? fresh.catch(() => new Response('لَبّيك يحتاج اتصالاً أولياً لتحميل التطبيق.', {
-          status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-        }));
-      })());
-      return;
+      event.waitUntil(fresh.then(r => refreshHome(r.clone())).catch(() => undefined));
+      event.respondWith(saved.then(page => page ?? fresh.catch(() => new Response('لَبّيك يحتاج اتصالاً أولياً لتحميل التطبيق.', {
+        status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      }))));
+    } else {
+      event.respondWith(fetch(request).catch(async () => (await caches.match(APP_SHELL)) ?? Response.error()));
     }
-    event.respondWith((async () => {
-      try {
-        const response = await fetch(request);
-        if (response.ok && url.origin === self.location.origin && url.pathname === '/') {
-          const cache = await caches.open(CACHE_NAME);
-          await cache.put(APP_SHELL, response.clone());
-        }
-        return response;
-      } catch {
-        return (await caches.match(APP_SHELL)) ?? new Response('لَبّيك يحتاج اتصالاً أولياً لتحميل التطبيق.', {
-          status: 503,
-          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-        });
-      }
-    })());
     return;
   }
 
   if (!STATIC_DESTINATIONS.has(request.destination)) return;
   event.respondWith((async () => {
-    const cached = await caches.match(request);
+    const cached = await caches.match(request).catch(() => undefined);
     if (cached) return cached;
     const response = await fetch(request);
     if (response.ok && response.type === 'basic') {
       const cache = await caches.open(CACHE_NAME);
-      await cache.put(request, response.clone());
+      await cache.put(request, response.clone()).catch(() => undefined);
     }
     return response;
   })());
