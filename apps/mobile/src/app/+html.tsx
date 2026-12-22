@@ -16,7 +16,9 @@ export default function RootHtml({ children }: PropsWithChildren) {
         <ScrollViewStyleReset />
         {headNodes}
       </head>
-      <body {...bodyAttributes} style={{ margin: 0, minHeight: '100vh', backgroundColor: '#0B1411' }}>
+      {/* The page is exactly as tall as the screen area the browser gives it (html, body and the root are 100%).
+          A 100vh minimum made it taller than that area on iPhones, which pushed the tab bar off the bottom. */}
+      <body {...bodyAttributes} style={{ margin: 0, backgroundColor: '#0B1411' }}>
         {children}
         {bodyNodes}
       </body>
