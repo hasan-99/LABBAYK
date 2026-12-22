@@ -40,7 +40,7 @@ import { LoginPhoneCard } from '@/components/LoginPhoneCard';
 import { LoginEmailCard } from '@/components/LoginEmailCard';
 import { clearCustomerOrderDraft, clearCustomerOrdersSnapshot, loadCustomerOrderDraft, loadCustomerOrdersSnapshot, saveCustomerOrderDraft, saveCustomerOrdersSnapshot, type CustomerOrderImageDraft, type CustomerOrderSnapshot } from '@/lib/customer-order-draft';
 import { clearDriverOrdersSnapshot, loadDriverOrdersSnapshot, saveDriverOrdersSnapshot } from '@/lib/driver-orders-cache';
-import { checkPushStatus, ensureAndroidAlertChannels, enablePushNotifications, hasRegisteredPushToken, peekPushFailureStage, peekPushStatus, refreshPushRegistrationIfDue, subscribePushStatus, unregisterPushNotifications, type PushFailureStage, type PushRegistrationResult } from '@/lib/push-notifications';
+import { checkPushStatus, ensureAndroidAlertChannels, enablePushNotifications, hasRegisteredPushToken, peekPushFailureStage, peekPushStatus, refreshPushRegistrationIfDue, subscribePushStatus, unregisterPushNotifications, webNotificationPermission, type PushFailureStage, type PushRegistrationResult } from '@/lib/push-notifications';
 import { AuthScreen, PasswordRecoveryScreen, type PasswordStep } from '@/components/AuthScreen';
 import { LegalLinksSection } from '@/components/LegalLinksSection';
 import { SUPPORT_EMAIL } from '@/lib/legal-contact';
@@ -647,6 +647,11 @@ const pushProblemText: Record<string, string> = {
   unsupported: 'هالجهاز أو المتصفح ما بيدعم الإشعارات.',
   error: 'ما قدرنا نفعّل الإشعارات هلأ. تأكد من النت واضغط «إعادة المحاولة».',
 };
+const webPushText = {
+  ask: 'الإشعارات مو مفعّلة على هالجهاز، فما رح يوصلك شي والتطبيق مسكّر. اكبس «تفعيل الإشعارات» ووافق لما يسألك.',
+  denied: 'الإشعارات مرفوضة لهالتطبيق. اسمح فيها من إعدادات الجهاز ← الإشعارات ← لَبّيك، وارجع افتح التطبيق.',
+  unsupported: 'الإشعارات بتشتغل بس لما يكون التطبيق مضاف للشاشة الرئيسية ومفتوح من أيقونتو. عالآيفون: سفاري ← مشاركة ← «إضافة إلى الشاشة الرئيسية».',
+};
 const pushFailureText: Record<PushFailureStage, string> = {
   'notifications-module': 'التطبيق ما قدر يحمّل وحدة إشعارات Android.',
   'android-channel': 'Android ما قدر يجهّز قناة الإشعارات.',
@@ -667,6 +672,8 @@ function usePushStatus(userId: string) {
   }, [userId]);
   const retry = async () => {
     setStatus('checking'); setFailureStage(null);
+    // On the web the question has to open straight from the tap, before anything else is awaited.
+    if (Platform.OS === 'web' && webNotificationPermission() === 'default') { try { await Notification.requestPermission(); } catch { /* answered as refused below */ } }
     const next = await checkPushStatus(userId, true);
     setStatus(next); setFailureStage(peekPushFailureStage(userId));
   };
@@ -675,24 +682,26 @@ function usePushStatus(userId: string) {
 function PushStatusCard({ userId }: { userId: string }) {
   const { colors: c } = useMobileTheme();
   const { status, failureStage, retry } = usePushStatus(userId);
-  if (Platform.OS === 'web') return null;
   const ok = status === 'enabled';
+  const web = Platform.OS === 'web';
+  const webPermission = web ? webNotificationPermission() : null;
+  const webProblem = !web || ok || status === 'error' ? null : webPermission === 'unsupported' ? webPushText.unsupported : webPermission === 'denied' ? webPushText.denied : webPushText.ask;
   const btn = { minHeight: 46, borderRadius: 14, borderWidth: 1, borderColor: c.border, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 } as const;
   return <View style={{ backgroundColor: c.surface, borderColor: ok ? c.border : '#C98A2B', borderWidth: 1, borderRadius: 18, padding: 14, gap: 10 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       <Text style={{ color: c.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>الإشعارات</Text>
       <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: status === 'checking' ? c.muted : ok ? '#52D5A0' : '#F0CC83' }} />
     </View>
-    <Text style={{ color: ok ? c.muted : '#F0CC83', fontSize: 13, lineHeight: 21, textAlign: 'right' }}>{status === 'checking' ? 'عم نتأكد…' : ok ? 'الإشعارات شغّالة على هالموبايل. العروض والتنبيهات بتوصلك حتى لو التطبيق مسكّر.' : (pushProblemText[status] ?? pushProblemText.error)}</Text>
-    {status === 'error' && failureStage ? <Text style={{ color: c.muted, fontSize: 12, lineHeight: 19, textAlign: 'right' }}>{pushFailureText[failureStage]}</Text> : null}
-    {status === 'permission-denied' ? <Pressable onPress={() => void Linking.openSettings()} accessibilityRole="button" style={btn}><Text style={{ color: c.primary, fontSize: 14, fontWeight: '800' }}>فتح إعدادات الموبايل</Text></Pressable> : null}
-    {!ok && status !== 'checking' ? <Pressable onPress={() => void retry()} accessibilityRole="button" style={btn}><Text style={{ color: c.text, fontSize: 14, fontWeight: '800' }}>إعادة المحاولة</Text></Pressable> : null}
+    <Text style={{ color: ok ? c.muted : '#F0CC83', fontSize: 13, lineHeight: 21, textAlign: 'right' }}>{status === 'checking' ? 'عم نتأكد…' : ok ? 'الإشعارات شغّالة على هالموبايل. العروض والتنبيهات بتوصلك حتى لو التطبيق مسكّر.' : (webProblem ?? pushProblemText[status] ?? pushProblemText.error)}</Text>
+    {status === 'error' && failureStage && !web ? <Text style={{ color: c.muted, fontSize: 12, lineHeight: 19, textAlign: 'right' }}>{pushFailureText[failureStage]}</Text> : null}
+    {status === 'permission-denied' && !web ? <Pressable onPress={() => void Linking.openSettings()} accessibilityRole="button" style={btn}><Text style={{ color: c.primary, fontSize: 14, fontWeight: '800' }}>فتح إعدادات الموبايل</Text></Pressable> : null}
+    {!ok && status !== 'checking' && !(web && webPermission === 'unsupported') ? <Pressable onPress={() => void retry()} accessibilityRole="button" style={[btn, web && webPermission === 'default' ? { backgroundColor: c.primary, borderColor: c.primary } : null]}><Text style={{ color: web && webPermission === 'default' ? c.background : c.text, fontSize: 14, fontWeight: '800' }}>{web && webPermission === 'default' ? 'تفعيل الإشعارات' : 'إعادة المحاولة'}</Text></Pressable> : null}
   </View>;
 }
 /** A short warning on the driver's home screen only when notifications are not working. */
 function PushWarning({ userId, onOpen }: { userId: string; onOpen: () => void }) {
   const { status } = usePushStatus(userId);
-  if (Platform.OS === 'web' || status === 'checking' || status === 'enabled') return null;
+  if (status === 'checking' || status === 'enabled') return null;
   return <Pressable onPress={onOpen} accessibilityRole="button" style={{ marginTop: 10, backgroundColor: 'rgba(240,204,131,0.12)', borderColor: '#C98A2B', borderWidth: 1, borderRadius: 14, padding: 12, flexDirection: 'row-reverse', alignItems: 'center', gap: 8 }}>
     <Text style={{ flex: 1, color: '#F0CC83', fontSize: 12.5, fontWeight: '800', lineHeight: 20, textAlign: 'right' }}>الإشعارات مو شغّالة على موبايلك، فما رح توصلك العروض والتطبيق مسكّر. اضغط لتصلّحها.</Text>
   </Pressable>;
@@ -2207,8 +2216,10 @@ function SignedInHome({ bootShell, userId, email, accountCreatedAt, inviteToken,
   useEffect(() => { void ensureAndroidAlertChannels(); }, []);
   useEffect(() => {
     let active = true;
+    // A web device that already allowed notifications renews itself once a day; a new one needs the button.
+    if (Platform.OS === 'web') { void refreshPushRegistrationIfDue(userId); return; }
     void hasRegisteredPushToken(userId).then((registered) => {
-      if (!active || registered || Platform.OS === 'web') return;
+      if (!active || registered) return;
       void enablePushNotifications(userId);
     });
     return () => { active = false; };
@@ -3770,7 +3781,7 @@ function AdminAccountSkeleton() {
 }
 
 /** «حسابي والإعدادات»: opened from the «م» circle on every tab. */
-function AdminAccountPage({ email, owner, canAnnounce, canOffers, theme, onToggleTheme, onSignOut, feedbackUnread, onOpen }: { email: string; /** the app owner: also sees «الأدمنية» */ owner: boolean; /** these two sections show only with the owner's permission */ canAnnounce: boolean; canOffers: boolean; theme: 'dark' | 'light'; onToggleTheme: () => void; onSignOut: () => void; feedbackUnread: number; onOpen: (page: AdminPage) => void }) {
+function AdminAccountPage({ userId, email, owner, canAnnounce, canOffers, theme, onToggleTheme, onSignOut, feedbackUnread, onOpen }: { userId: string; email: string; /** the app owner: also sees «الأدمنية» */ owner: boolean; /** these two sections show only with the owner's permission */ canAnnounce: boolean; canOffers: boolean; theme: 'dark' | 'light'; onToggleTheme: () => void; onSignOut: () => void; feedbackUnread: number; onOpen: (page: AdminPage) => void }) {
   const { colors: color } = useMobileTheme();
   const adminTone = useAdminTone();
   const [refreshing, setRefreshing] = useState(false);
@@ -3802,6 +3813,8 @@ function AdminAccountPage({ email, owner, canAnnounce, canOffers, theme, onToggl
   return <AdminTabShell title="حسابي والإعدادات" subtitle="" onRefresh={() => void refresh()} refreshing={refreshing}>
     <AdminDutyBar palette={color} light={theme === 'light'} />
     <AdminAccountCard palette={color} onEdit={() => onOpen('accountEdit')} />
+    {/* The phone app turns notifications on by itself; in a browser somebody has to tap. */}
+    {Platform.OS === 'web' ? <PushStatusCard userId={userId} /> : null}
     <AdminGroup title="متابعة">
       {downloads ? <AdminListRow title="تنزيل التطبيق من الباركود" hint={downloadCountsHint(downloads)} symbol={{ ios: 'qrcode', android: 'qr_code_2', web: 'qr_code_2' }} onPress={() => onOpen('downloads')} /> : null}
       <AdminListRow title="ملاحظات المستخدمين" hint="اقتراحات ومشاكل من التطبيق" symbol={{ ios: 'bubble.left', android: 'chat_bubble_outline', web: 'chat_bubble_outline' }} onPress={() => onOpen('feedback')} trailing={feedbackUnread ? <AdminPill label={`${feedbackUnread} جديدة`} tone="warn" /> : undefined} />
@@ -3977,7 +3990,7 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onRegi
     {visited.money && !access.can('money') ? <View style={pane('money')}><AdminTabShell title="المال" subtitle="">{noAccess}</AdminTabShell></View> : null}
     {visited.money && access.can('money') ? <View style={pane('money')}><AdminMoneyTab userId={userId} active={!page && tab === 'money'} onBadge={setBadge} onOpenOrder={openOrder} onDetail={detailSetter.money} /></View> : null}
     {visited.stores ? <View style={pane('stores')}><AdminStoresPage theme={theme} Shell={AdminTabShell} canEdit={access.can('stores')} canAnnounce={access.can('announce')} onDetail={detailSetter.stores} onChanged={invalidateAdminStoreMeta} /></View> : null}
-    {page === 'account' ? <AdminAccountPage email={email} owner={owner} canAnnounce={access.can('announce')} canOffers={access.can('offers')} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} feedbackUnread={badges.account ?? 0} onOpen={setPage} /> : null}
+    {page === 'account' ? <AdminAccountPage userId={userId} email={email} owner={owner} canAnnounce={access.can('announce')} canOffers={access.can('offers')} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} feedbackUnread={badges.account ?? 0} onOpen={setPage} /> : null}
     {page === 'accountEdit' ? <AdminTabShell title="تعديل الحساب" subtitle="" onBack={toAccount}><AdminAccountDetails palette={color} email={email} /><LoginPhoneCard palette={color} /></AdminTabShell> : null}
     {page === 'downloads' ? <AdminDownloadsPage onBack={toAccount} /> : null}
     {page === 'votes' ? <AdminVotesScreen theme={theme} onBack={toAccount} /> : null}

@@ -125,6 +125,25 @@ export function enablePushNotifications(userId: string, askPermission = true): P
   return promise;
 }
 
+const WEB_PUSH_KEY = 'labbayk:web-push-public-key';
+/** The server's web-push key. It never changes in normal use, so it is asked for once per device. */
+async function webPushPublicKey(): Promise<string | null> {
+  try { const saved = await AsyncStorage.getItem(WEB_PUSH_KEY); if (saved) return saved; } catch { /* ask the server */ }
+  if (!supabase) return null;
+  const { data, error } = await supabase.functions.invoke('push-notification', { body: { action: 'get-public-key' } });
+  const key = data?.publicKey;
+  if (error || typeof key !== 'string' || !key) return null;
+  await AsyncStorage.setItem(WEB_PUSH_KEY, key).catch(() => undefined);
+  return key;
+}
+
+/** On the web: 'default' = never asked, 'denied' = refused, 'unsupported' = this browser cannot (an iPhone page not added to the home screen). */
+export function webNotificationPermission(): 'granted' | 'denied' | 'default' | 'unsupported' {
+  if (Platform.OS !== 'web') return 'unsupported';
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'unsupported';
+  return Notification.permission;
+}
+
 async function registerPushNotifications(userId: string, askPermission: boolean): Promise<PushRegistrationResult> {
   if (Platform.OS !== 'web' && Constants.executionEnvironment === ExecutionEnvironment.StoreClient) {
     return { status: 'development-build-required' };
@@ -135,15 +154,22 @@ async function registerPushNotifications(userId: string, askPermission: boolean)
   try {
     if (Platform.OS === 'web') {
       if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return { status: 'unsupported' };
-      const { data: keyData, error: keyError } = await supabase.functions.invoke('push-notification', { body: { action: 'get-public-key' } });
-      const applicationServerKey = keyData?.publicKey;
-      if (keyError || typeof applicationServerKey !== 'string' || !applicationServerKey) return { status: 'error' };
+      // Safari (iPhone) shows the permission question only straight from the tap, so nothing is awaited before it.
       let permission = Notification.permission;
       if (permission === 'default' && askPermission) permission = await Notification.requestPermission();
       if (permission !== 'granted') return { status: 'permission-denied' };
+      const applicationServerKey = await webPushPublicKey();
+      if (!applicationServerKey) return { status: 'error' };
       const registration = await navigator.serviceWorker.register('/sw.js');
       await navigator.serviceWorker.ready;
-      const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: decodeBase64Url(applicationServerKey) });
+      let subscription: PushSubscription;
+      try {
+        subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: decodeBase64Url(applicationServerKey) });
+      } catch {
+        // A saved key that no longer matches the server's: forget it, the next try asks the server again.
+        await AsyncStorage.removeItem(WEB_PUSH_KEY).catch(() => undefined);
+        return { status: 'error' };
+      }
       const json = subscription.toJSON();
       if (!json.endpoint || !json.keys?.p256dh || !json.keys.auth) return { status: 'error' };
       const { error } = await supabase.from('web_push_subscriptions').upsert({
@@ -245,7 +271,8 @@ const refreshedKey = (userId: string) => `labbayk-push-refreshed:${userId}`;
  * request plus one Supabase call while the app was starting on a weak connection).
  */
 export async function refreshPushRegistrationIfDue(userId: string, maxAgeMs = 24 * 60 * 60 * 1000): Promise<void> {
-  if (Platform.OS === 'web') return;
+  // On the web only a device that already allowed notifications is renewed; asking needs a tap.
+  if (Platform.OS === 'web' && webNotificationPermission() !== 'granted') return;
   try {
     const last = Number(await AsyncStorage.getItem(refreshedKey(userId)));
     if (Number.isFinite(last) && last > 0 && Date.now() - last < maxAgeMs) return;
