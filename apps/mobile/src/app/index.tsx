@@ -32,6 +32,7 @@ import { DeliveryHoursCard, deliveryHoursSeen, useDeliveryHoursSummary } from '@
 import { closedCopy, useDeliveryStatus } from '@/lib/delivery-hours';
 import { AdminDutyBar, adminDutySeen } from '@/components/AdminDutyBar';
 import { AdminActivityPage } from '@/components/AdminActivity';
+import { FeatureVotesList, shamTripVoteListSeen } from '@/components/FeatureVotesPage';
 import { AdminTeamPage, removeDriverFromTeam, useAppOwner } from '@/components/AdminTeam';
 import { permissionRefusal, useAdminAccess } from '@/lib/admin-access';
 import { DownloadCountsTable, downloadCountsHint, downloadCountsSeen, useDownloadCounts } from '@/components/DownloadCountsCard';
@@ -2673,7 +2674,7 @@ function timeAgo(iso: string) {
 type AdminTabKey = 'orders' | 'drivers' | 'money' | 'stores';
 type AdminBadgeKey = AdminTabKey | 'account';
 type AdminBadgeSetter = (key: AdminBadgeKey, count: number) => void;
-type AdminPage = 'account' | 'accountEdit' | 'feedback' | 'reports' | 'offers' | 'announce' | 'blocks' | 'hours' | 'team' | 'activity' | 'downloads';
+type AdminPage = 'account' | 'accountEdit' | 'feedback' | 'reports' | 'offers' | 'announce' | 'blocks' | 'hours' | 'team' | 'activity' | 'downloads' | 'votes';
 // What every admin screen needs from the workspace: whether the bottom bar covers the bottom of the screen.
 type AdminChrome = { tabBar: boolean };
 const AdminChromeContext = createContext<AdminChrome | null>(null);
@@ -3797,7 +3798,7 @@ function AdminAccountPage({ email, owner, canAnnounce, canOffers, theme, onToggl
       {downloads ? <AdminListRow title="تنزيل التطبيق من الباركود" hint={downloadCountsHint(downloads)} symbol={{ ios: 'qrcode', android: 'qr_code_2', web: 'qr_code_2' }} onPress={() => onOpen('downloads')} /> : null}
       <AdminListRow title="ملاحظات المستخدمين" hint="اقتراحات ومشاكل من التطبيق" symbol={{ ios: 'bubble.left', android: 'chat_bubble_outline', web: 'chat_bubble_outline' }} onPress={() => onOpen('feedback')} trailing={feedbackUnread ? <AdminPill label={`${feedbackUnread} جديدة`} tone="warn" /> : undefined} />
       <AdminListRow title="سجل البلاغات" hint="المحلولة · المفتوحة بتطلع بـ«بدها قرارك» بالطلبات" symbol={{ ios: 'flag', android: 'flag', web: 'flag' }} onPress={() => onOpen('reports')} />
-      {shamVotes ? <AdminListRow title="رأي الزباين بـ«جبلي من الشام»" hint={`عجبت ${shamVotes.liked} · ما عجبت ${shamVotes.disliked} · كل زبون مرة وحدة`} symbol={{ ios: 'hand.thumbsup', android: 'thumb_up', web: 'thumb_up' }} /> : null}
+      {shamVotes ? <AdminListRow title="رأي الزباين بـ«جبلي من الشام»" hint={`عجبت ${shamVotes.liked} · ما عجبت ${shamVotes.disliked} · كل زبون مرة وحدة`} symbol={{ ios: 'hand.thumbsup', android: 'thumb_up', web: 'thumb_up' }} onPress={() => onOpen('votes')} /> : null}
     </AdminGroup>
     {owner ? <AdminGroup title="صاحب التطبيق">
       <AdminListRow title="الأدمنية" hint="مين أدمن، مين متاح، والصلاحيات، وإضافة أو شيل أدمن" symbol={{ ios: 'person.2', android: 'group', web: 'group' }} onPress={() => onOpen('team')} />
@@ -3824,6 +3825,30 @@ function AdminDownloadsPage({ onBack }: { onBack: () => void }) {
   const counts = useDownloadCounts(round);
   return <AdminTabShell title="تنزيل التطبيق" subtitle="من صفحة الباركود" onBack={onBack} onRefresh={() => setRound((n) => n + 1)} refreshing={false}>
     {counts ? <DownloadCountsTable palette={color} counts={counts} /> : <View style={{ minHeight: 160, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={color.primary} /></View>}
+  </AdminTabShell>;
+}
+
+const VOTE_LIST_SEEN: readonly Seen<unknown>[] = [shamTripVoteListSeen];
+/** «رأي الزباين بـ«جبلي من الشام»»: the owner's page of who voted, opened from «حسابي والإعدادات». */
+function AdminVotesScreen({ theme, onBack }: { theme: 'dark' | 'light'; onBack: () => void }) {
+  const { colors: color } = useMobileTheme();
+  // Opening asks the server again; the list seen last stays on screen until the answer comes.
+  const list = useSeen(shamTripVoteListSeen, 0);
+  const answered = useSeenAnswered(VOTE_LIST_SEEN);
+  const [refreshing, setRefreshing] = useState(false);
+  // The row on «حسابي والإعدادات» shows the same two numbers as this page.
+  useEffect(() => { if (list) setSeen(shamTripVotesSeen, { liked: list.liked, disliked: list.disliked }); }, [list]);
+  const refresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try { await loadSeen(shamTripVoteListSeen); } finally { setRefreshing(false); }
+  };
+  const card = { backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18 } as const;
+  return <AdminTabShell title="رأي الزباين" subtitle="جبلي من الشام" onBack={onBack} onRefresh={() => void refresh()} refreshing={refreshing}>
+    {answered ? <FeatureVotesList palette={color} light={theme === 'light'} list={list} /> : <View accessibilityRole="progressbar" accessibilityLabel="جاري التحميل" style={{ gap: 12 }}>
+      <View style={[card, { padding: 16, gap: 14, alignItems: 'center' }]}><View style={{ flexDirection: 'row', alignSelf: 'stretch', justifyContent: 'space-around' }}>{sk(70, 44)}{sk(70, 44)}</View>{sk('100%', 10)}{sk(180, 11)}</View>
+      <View style={[card, { overflow: 'hidden' }]}>{[0, 1, 2, 3].map((index) => <View key={index} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, padding: 13, borderTopWidth: index ? 1 : 0, borderTopColor: color.border }}>{sk(38, 38, { borderRadius: 19 })}<View style={{ flex: 1, gap: 8, alignItems: 'flex-start' }}>{sk('46%', 13)}{sk('62%', 10)}</View>{sk(34, 11)}</View>)}</View>
+    </View>}
   </AdminTabShell>;
 }
 
@@ -3947,6 +3972,7 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onRegi
     {page === 'account' ? <AdminAccountPage email={email} owner={owner} canAnnounce={access.can('announce')} canOffers={access.can('offers')} theme={theme} onToggleTheme={onToggleTheme} onSignOut={onSignOut} feedbackUnread={badges.account ?? 0} onOpen={setPage} /> : null}
     {page === 'accountEdit' ? <AdminTabShell title="تعديل الحساب" subtitle="" onBack={toAccount}><AdminAccountDetails palette={color} email={email} /><LoginPhoneCard palette={color} /></AdminTabShell> : null}
     {page === 'downloads' ? <AdminDownloadsPage onBack={toAccount} /> : null}
+    {page === 'votes' ? <AdminVotesScreen theme={theme} onBack={toAccount} /> : null}
     {page === 'activity' ? <AdminActivityScreen theme={theme} onBack={toAccount} /> : null}
     {page === 'feedback' ? <AdminFeedbackPage onBack={toAccount} onSeen={clearFeedbackBadge} /> : null}
     {page === 'reports' ? <AdminReportsPage userId={userId} onBack={toAccount} /> : null}
