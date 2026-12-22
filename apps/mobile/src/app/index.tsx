@@ -4704,7 +4704,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     // minutes since the shop accepted, against the preparation time it gave
     const prepPassed = storeInfo?.respondedAt && storeInfo.status === 'preparing' ? Math.max(0, Math.floor((clock - Date.parse(storeInfo.respondedAt)) / 60_000)) : null;
     const storeWaited = storeInfo?.sentAt ? Math.max(0, Math.floor((clock - Date.parse(storeInfo.sentAt)) / 60_000)) : 0;
-    const storeLate = storeWaited >= 5;
+    const storeLate = storeWaited >= 3;
     const driverPhone = sheet.driver_id ? driverPhones[sheet.driver_id] : undefined;
     const purchase = sheet.purchase_amount_minor;
     const feeAmount = sheet.delivery_quote_set_at || sheet.delivery_fee_minor ? sheet.delivery_fee_minor : null;
