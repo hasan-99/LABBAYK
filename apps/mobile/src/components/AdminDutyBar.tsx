@@ -1,29 +1,33 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
 import { confirmDialog } from '@/components/ConfirmDialog';
 import { Pressable } from '@/components/PressableFeedback';
-import { lastSeen, rememberSeen } from '@/lib/last-seen';
+import { setSeen, useSeenValue, type Seen } from '@/lib/last-seen';
 import { supabase } from '@/lib/supabase';
 
 type Palette = { text: string; muted: string; surface: string; border: string };
 
+/** Whether the signed-in admin is available for work. Null on failure and on a database without the feature. */
+export const adminDutySeen: Seen<boolean> = {
+  key: 'admin-duty',
+  load: async () => {
+    if (!supabase) return null;
+    const { data, error } = await supabase.rpc('my_admin_duty');
+    return !error && typeof data === 'boolean' ? data : null;
+  },
+};
+
 /**
  * «متاح للشغل» for the signed-in admin, at the top of «حسابي والإعدادات». While it is off, no admin-work
- * notification reaches this admin (the server drops them). Shows nothing until the server answers, and
- * nothing at all on a database without the admin_available_for_work migration.
+ * notification reaches this admin (the server drops them). The page that shows it loads `adminDutySeen`;
+ * this shows nothing until that has an answer, and nothing at all on a database without the feature.
  */
-export function AdminDutyBar({ palette: c, light, round }: { palette: Palette; light: boolean; round: number }) {
-  const [available, setAvailable] = useState<boolean | null>(() => lastSeen<boolean>('admin-duty'));
+export function AdminDutyBar({ palette: c, light }: { palette: Palette; light: boolean }) {
+  const available = useSeenValue(adminDutySeen);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
-    if (!supabase) return;
-    let live = true;
-    void supabase.rpc('my_admin_duty').then(({ data, error }) => { if (!error && typeof data === 'boolean') { rememberSeen('admin-duty', data); if (live) setAvailable(data); } });
-    return () => { live = false; };
-  }, [round]);
 
   if (available === null) return null;
 
@@ -43,8 +47,7 @@ export function AdminDutyBar({ palette: c, light, round }: { palette: Palette; l
     const { data, error } = await supabase.rpc('set_my_admin_duty', { p_available: next });
     setSaving(false);
     if (error || typeof data !== 'boolean') { setFailed(true); return; }
-    rememberSeen('admin-duty', data);
-    setAvailable(data);
+    setSeen(adminDutySeen, data);
   };
 
   return (

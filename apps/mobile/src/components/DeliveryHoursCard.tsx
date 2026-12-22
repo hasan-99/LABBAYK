@@ -4,7 +4,7 @@ import { SymbolView } from 'expo-symbols';
 import { AppText as Text } from '@/components/AppText';
 import { Pressable } from '@/components/PressableFeedback';
 import { clockLabel, readDeliveryStatus, type DeliveryStatus } from '@/lib/delivery-hours';
-import { lastSeen, rememberSeen } from '@/lib/last-seen';
+import { setSeen, useSeen, type Seen } from '@/lib/last-seen';
 import { supabase } from '@/lib/supabase';
 
 type Palette = { text: string; muted: string; surface: string; raised: string; border: string; primary: string; background: string; accent: string };
@@ -38,18 +38,16 @@ function reasonLine(status: DeliveryStatus): string {
  * What the «أوقات التوصيل» row of the admin's settings shows: open or closed now, and the hours in a few words.
  * Null while it loads and when the database does not have the feature yet (the row is then left out).
  */
+export const deliveryHoursSeen: Seen<DeliveryStatus> = {
+  key: 'delivery-hours',
+  load: async () => {
+    if (!supabase) return null;
+    const { data, error } = await supabase.rpc('get_delivery_status');
+    return error ? null : readDeliveryStatus(data);
+  },
+};
 export function useDeliveryHoursSummary(round: number): { open: boolean; hint: string } | null {
-  const [status, setStatus] = useState<DeliveryStatus | null>(() => lastSeen<DeliveryStatus>('delivery-hours'));
-  useEffect(() => {
-    if (!supabase) return;
-    let live = true;
-    void supabase.rpc('get_delivery_status').then(({ data, error }) => {
-      const next = error ? null : readDeliveryStatus(data);
-      if (next) rememberSeen('delivery-hours', next);
-      if (live && next) setStatus(next);
-    }, () => undefined);
-    return () => { live = false; };
-  }, [round]);
+  const status = useSeen(deliveryHoursSeen, round);
   if (!status) return null;
   const hint = !status.open && status.reason === 'manual' ? 'مسكّر بإيدك لحتى ترجع تفتحو'
     : status.openMinute !== null && status.closeMinute !== null ? `من ${clockLabel(status.openMinute)} لـ ${clockLabel(status.closeMinute)}`
@@ -73,7 +71,7 @@ export function DeliveryHoursCard({ palette: c, light, round, showLoading, readO
     let live = true;
     void supabase.rpc('get_delivery_status').then(({ data, error }) => {
       const next = error ? null : readDeliveryStatus(data);
-      if (next) rememberSeen('delivery-hours', next);
+      if (next) setSeen(deliveryHoursSeen, next);
       if (live && next) setStatus(next);
       if (live) setLoaded(true);
     }, () => { if (live) setLoaded(true); });
@@ -89,7 +87,7 @@ export function DeliveryHoursCard({ palette: c, light, round, showLoading, readO
     const next = await answerOf(call);
     setBusy(null);
     if (!next) { setMessage('ما قدرنا نحفظ التغيير. تأكد من الاتصال وجرّب مرة ثانية.'); return false; }
-    rememberSeen('delivery-hours', next);
+    setSeen(deliveryHoursSeen, next);
     setStatus(next);
     return true;
   };

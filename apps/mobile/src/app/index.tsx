@@ -28,13 +28,13 @@ import { keyboardPad, keyboardReveal, revealFocusedField, revealMove } from '@/l
 import { DeliveryClosedBanner } from '@/components/DeliveryClosedBanner';
 import { AdminAnnouncement } from '@/components/AdminAnnouncement';
 import { AdminOrderBlocks } from '@/components/AdminOrderBlocks';
-import { DeliveryHoursCard, useDeliveryHoursSummary } from '@/components/DeliveryHoursCard';
+import { DeliveryHoursCard, deliveryHoursSeen, useDeliveryHoursSummary } from '@/components/DeliveryHoursCard';
 import { closedCopy, useDeliveryStatus } from '@/lib/delivery-hours';
-import { AdminDutyBar } from '@/components/AdminDutyBar';
+import { AdminDutyBar, adminDutySeen } from '@/components/AdminDutyBar';
 import { AdminActivityPage } from '@/components/AdminActivity';
 import { AdminTeamPage, removeDriverFromTeam, useAppOwner } from '@/components/AdminTeam';
 import { permissionRefusal, useAdminAccess } from '@/lib/admin-access';
-import { DownloadCountsTable, downloadCountsHint, useDownloadCounts } from '@/components/DownloadCountsCard';
+import { DownloadCountsTable, downloadCountsHint, downloadCountsSeen, useDownloadCounts } from '@/components/DownloadCountsCard';
 import { LoginPhoneCard } from '@/components/LoginPhoneCard';
 import { LoginEmailCard } from '@/components/LoginEmailCard';
 import { clearCustomerOrderDraft, clearCustomerOrdersSnapshot, loadCustomerOrderDraft, loadCustomerOrdersSnapshot, saveCustomerOrderDraft, saveCustomerOrdersSnapshot, type CustomerOrderImageDraft, type CustomerOrderSnapshot } from '@/lib/customer-order-draft';
@@ -59,8 +59,8 @@ import { AppText as Text } from '@/components/AppText';
 import { DeliveryArrivalCard, DeliveryCountdownCard, DeliveryCountdownChip } from '@/components/DeliveryCountdown';
 import { hasCountdown } from '@/lib/delivery-countdown';
 import { HomeGreeting } from '@/components/HomeGreeting';
-import { ShamTripTeaser, useShamTripVotes } from '@/components/ShamTripTeaser';
-import { lastSeen, rememberSeen } from '@/lib/last-seen';
+import { ShamTripTeaser, shamTripVotesSeen, useShamTripVotes } from '@/components/ShamTripTeaser';
+import { loadSeen, setSeen, useSeen, useSeenAnswered, useSeenValue, warmSeen, type Seen } from '@/lib/last-seen';
 import { FlyLayer, TabHop, TabPill, useShake, Wiggle } from '@/components/Motion';
 import { useLivingLook } from '@/lib/app-look';
 import { ToastProvider, useAppToast, useToastMessage } from '@/components/Toast';
@@ -3727,38 +3727,71 @@ function AdminGroup({ title, end, children }: { title?: string; end?: ReactNode;
   </View>;
 }
 
+const welcomeOfferSeen: Seen<boolean> = {
+  key: 'welcome-offer-on',
+  load: async () => {
+    if (!supabase) return null;
+    const { data, error } = await supabase.from('app_offers').select('welcome_enabled').eq('id', 1).maybeSingle();
+    return !error && data ? data.welcome_enabled : null;
+  },
+};
+const adminAccountShownSeen: Seen<boolean> = { key: 'admin-account-shown', load: async () => null };
+/** Everything «حسابي والإعدادات» waits for before it draws. The vote totals are the owner's only. */
+const ADMIN_ACCOUNT_SEEN: readonly Seen<unknown>[] = [adminDutySeen, downloadCountsSeen, deliveryHoursSeen, welcomeOfferSeen];
+const OWNER_ACCOUNT_SEEN: readonly Seen<unknown>[] = [...ADMIN_ACCOUNT_SEEN, shamTripVotesSeen];
+const adminAccountSeen = (owner: boolean) => owner ? OWNER_ACCOUNT_SEEN : ADMIN_ACCOUNT_SEEN;
+
+// «حسابي والإعدادات» while its answers load for the first time: the page's own shape, pulsing.
+function AdminAccountSkeleton() {
+  const { colors: color } = useMobileTheme();
+  const card = { backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 18 } as const;
+  const lines = (first: number | `${number}%`, second: number | `${number}%`) => <View style={{ flex: 1, gap: 8, alignItems: 'flex-start' }}>{sk(first, 13)}{sk(second, 10)}</View>;
+  const group = (title: number, rows: (number | `${number}%`)[]) => <View style={{ gap: 8 }}>
+    <View style={{ direction: 'rtl', alignItems: 'flex-start', paddingHorizontal: 2, marginTop: 4 }}>{sk(title, 14)}</View>
+    <View style={[card, { overflow: 'hidden' }]}>{rows.map((width, index) => <View key={index} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, minHeight: 60, paddingHorizontal: 14, paddingVertical: 10, borderTopWidth: index ? 1 : 0, borderTopColor: color.border }}>{sk(19, 19, { borderRadius: 6 })}{lines(width, '72%')}{sk(8, 14, { borderRadius: 4 })}</View>)}</View>
+  </View>;
+  return <View accessibilityRole="progressbar" accessibilityLabel="جاري التحميل" style={{ gap: 14 }}>
+    <View style={[card, { direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, paddingHorizontal: 14 }]}>{sk(11, 11, { borderRadius: 6 })}{lines(96, 150)}{sk(46, 27, { borderRadius: 14 })}</View>
+    <View style={[card, { direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }]}>{sk(40, 40, { borderRadius: 13 })}{lines(110, 84)}{sk(86, 42, { borderRadius: 14 })}</View>
+    {group(64, ['58%', '46%', '36%'])}
+    {group(96, ['30%', '40%'])}
+    {group(88, ['38%', '34%', '50%', '32%'])}
+    {group(60, ['24%', '34%'])}
+  </View>;
+}
+
 /** «حسابي والإعدادات»: opened from the «م» circle on every tab. */
 function AdminAccountPage({ email, owner, canAnnounce, canOffers, theme, onToggleTheme, onSignOut, feedbackUnread, onOpen }: { email: string; /** the app owner: also sees «الأدمنية» */ owner: boolean; /** these two sections show only with the owner's permission */ canAnnounce: boolean; canOffers: boolean; theme: 'dark' | 'light'; onToggleTheme: () => void; onSignOut: () => void; feedbackUnread: number; onOpen: (page: AdminPage) => void }) {
   const { colors: color } = useMobileTheme();
   const adminTone = useAdminTone();
-  const [welcomeOn, setWelcomeOn] = useState<boolean | null>(() => lastSeen<boolean>('welcome-on'));
   const [refreshing, setRefreshing] = useState(false);
-  const [countsRound, setCountsRound] = useState(0);
-  const hours = useDeliveryHoursSummary(countsRound);
-  const shamVotes = useShamTripVotes(countsRound, owner);
-  const downloads = useDownloadCounts(countsRound);
-  const loadWelcome = useCallback(async () => {
-    if (!supabase) return;
-    const { data, error } = await supabase.from('app_offers').select('welcome_enabled').eq('id', 1).maybeSingle();
-    if (!error && data) { rememberSeen('welcome-on', data.welcome_enabled); setWelcomeOn(data.welcome_enabled); }
-  }, []);
-  useEffect(() => {
-    if (!supabase) return;
-    let live = true;
-    void supabase.from('app_offers').select('welcome_enabled').eq('id', 1).maybeSingle().then(({ data, error }) => { if (error || !data) return; rememberSeen('welcome-on', data.welcome_enabled); if (live) setWelcomeOn(data.welcome_enabled); });
-    return () => { live = false; };
-  }, []);
-  // Pull to refresh: the offers switch, and the account itself (a number confirmed elsewhere shows up).
+  // Opening the page asks the server again; what was seen last stays on screen until the answers come.
+  const hours = useDeliveryHoursSummary(0);
+  const shamVotes = useShamTripVotes(0, owner);
+  const downloads = useDownloadCounts(0);
+  const welcomeOn = useSeen(welcomeOfferSeen, 0);
+  useSeen(adminDutySeen, 0);
+  // The first time, nothing is drawn until every answer is in, so no row appears late and pushes the rest
+  // down: a skeleton stands in. A slow connection is not waited for longer than a few seconds.
+  const waiting = adminAccountSeen(owner);
+  const answered = useSeenAnswered(waiting);
+  // Once it has been drawn, it is never replaced by the skeleton again while the app stays open.
+  const shownBefore = useSeenValue(adminAccountShownSeen) === true;
+  const [waited, setWaited] = useState(false);
+  const show = shownBefore || answered || waited;
+  useEffect(() => { const timer = setTimeout(() => setWaited(true), 5000); return () => clearTimeout(timer); }, []);
+  useEffect(() => { if (show && !shownBefore) setSeen(adminAccountShownSeen, true); }, [show, shownBefore]);
+  // Pull to refresh: every answer again, and the account itself (a number confirmed elsewhere shows up).
   const refresh = async () => {
     if (!supabase || refreshing) return;
     setRefreshing(true);
-    setCountsRound((round) => round + 1);
-    try { await Promise.all([loadWelcome(), supabase.auth.refreshSession().catch(() => undefined)]); }
+    try { await Promise.all([...waiting.map((seen) => loadSeen(seen)), supabase.auth.refreshSession().catch(() => undefined)]); }
     finally { setRefreshing(false); }
   };
+  if (!show) return <AdminTabShell title="حسابي والإعدادات" subtitle=""><AdminAccountSkeleton /></AdminTabShell>;
   const toggle = <View style={{ width: 46, height: 27, borderRadius: 14, backgroundColor: theme === 'dark' ? color.primary : color.border, justifyContent: 'center', paddingHorizontal: 3 }}><View style={{ alignSelf: theme === 'dark' ? 'flex-start' : 'flex-end', width: 21, height: 21, borderRadius: 11, backgroundColor: '#F5F5F5' }} /></View>;
   return <AdminTabShell title="حسابي والإعدادات" subtitle="" onRefresh={() => void refresh()} refreshing={refreshing}>
-    <AdminDutyBar palette={color} light={theme === 'light'} round={countsRound} />
+    <AdminDutyBar palette={color} light={theme === 'light'} />
     <AdminAccountCard palette={color} onEdit={() => onOpen('accountEdit')} />
     <AdminGroup title="متابعة">
       {downloads ? <AdminListRow title="تنزيل التطبيق من الباركود" hint={downloadCountsHint(downloads)} symbol={{ ios: 'qrcode', android: 'qr_code_2', web: 'qr_code_2' }} onPress={() => onOpen('downloads')} /> : null}
@@ -3900,6 +3933,8 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onRegi
   const pane = (key: AdminTabKey) => ({ flex: 1, display: !page && tab === key ? 'flex' : 'none' } as const);
   const toAccount = () => setPage('account');
   const owner = useAppOwner(userId);
+  // The account page's small answers are fetched while the app opens, so the page is complete the first time it is opened.
+  useEffect(() => { adminAccountSeen(owner).forEach(warmSeen); }, [owner]);
   // Asked again when the admin moves between pages, so a permission the owner switches shows up soon.
   const access = useAdminAccess(userId, (page ? 10 : 0) + ['orders', 'drivers', 'money', 'stores'].indexOf(tab));
   const noAccess = <View style={{ padding: 16, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, gap: 6 }}><Text style={{ color: color.text, fontSize: 16, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>ما عندك صلاحية لهالقسم</Text><Text style={{ color: color.muted, fontSize: 13.5, lineHeight: 21, textAlign: 'right', writingDirection: 'rtl' }}>صاحب التطبيق هو اللي بيفعّلها من حسابو.</Text></View>;
