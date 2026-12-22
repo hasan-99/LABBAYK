@@ -1,4 +1,4 @@
-const CACHE_NAME = 'labbayk-static-v2';
+const CACHE_NAME = 'labbayk-static-v3';
 const APP_SHELL = new URL('/', self.location.origin).href;
 const STATIC_DESTINATIONS = new Set(['script', 'style', 'font', 'image', 'manifest']);
 const SUPABASE_PATH = /^\/(?:auth|rest|storage|functions|realtime)\/v1(?:\/|$)/;
