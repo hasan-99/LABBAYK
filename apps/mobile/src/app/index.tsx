@@ -6445,7 +6445,7 @@ export default function HomeScreen() {
       : !session
         ? <AuthScreen inviteToken={inviteToken || undefined} theme={theme} onPasswordStep={setPasswordStep} />
       : passwordStep
-        ? <PasswordRecoveryScreen kind={passwordStep} onDone={() => setPasswordStep(null)} onSignOut={() => { setPasswordStep(null); void supabase?.auth.signOut(); }} theme={theme} />
+        ? <PasswordRecoveryScreen kind={passwordStep} onDone={() => setPasswordStep(null)} onSignOut={() => { setPasswordStep(null); void supabase?.auth.signOut({ scope: 'local' }); }} theme={theme} />
       : <SignedInHome bootShell={bootShell} userId={session.user.id} email={session.user.email || loginPhoneLabel(session.user.phone)} accountCreatedAt={session.user.created_at} inviteToken={inviteToken || undefined} openOrderId={openOrderId} onRegisterBackAction={registerInternalBackAction} onSignOut={async () => {
           // Show progress right away and never wait more than a few seconds on a weak connection.
           const upTo = (task: Promise<unknown>, ms: number) => Promise.race([task, new Promise((resolve) => setTimeout(resolve, ms))]);
@@ -6453,7 +6453,8 @@ export default function HomeScreen() {
           try {
             await upTo(Promise.allSettled([clearCustomerOrderDraft(session.user.id), clearCustomerOrdersSnapshot(session.user.id), clearDriverOrdersSnapshot(session.user.id), unregisterPushNotifications(session.user.id), Image.clearDiskCache(), Image.clearMemoryCache(), clearUserCache(session.user.id), Promise.resolve().then(() => forgetKeptOrderPhotos(session.user.id))]), 4000);
             clearImageCaches();
-            await upTo(supabase?.auth.signOut() ?? Promise.resolve(), 4000);
+            // This phone only: the plain call ends the account's login on every device, which threw the
+            // same account out of its other phones the moment one of them signed out.
             await supabase?.auth.signOut({ scope: 'local' });
           } finally { setSigningOut(false); }
         }} theme={theme} onToggleTheme={() => applyTheme(theme === 'dark' ? 'light' : 'dark')} />;
