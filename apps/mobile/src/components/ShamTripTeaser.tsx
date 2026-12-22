@@ -134,7 +134,7 @@ export function ShamTripTeaser({ palette: c, light }: { palette: Palette; light:
       <Pressable onPress={openSheet} accessibilityRole="button" accessibilityLabel="جبلي من الشام، قريباً. اكبس لتعرف أكتر" style={[styles.card, { backgroundColor: c.surface, borderColor: loud.bg }]}>
         <View style={styles.head}>
           <View style={styles.title}>
-            <View style={[styles.sham, { backgroundColor: loud.bg }]}><Text style={[styles.big, { color: loud.text }]}>الشام</Text></View>
+            <View style={[styles.sham, { backgroundColor: loud.bg }]}><Text style={[styles.big, styles.shamText, { color: loud.text }]}>الشام</Text></View>
             <Text style={[styles.big, { color: c.text }]}>صارت عندك</Text>
           </View>
           {soon(16)}
@@ -184,7 +184,9 @@ const styles = StyleSheet.create({
   card: { borderWidth: 1.5, borderRadius: 22, paddingTop: 14, paddingBottom: 13, gap: 9, marginBottom: 14, overflow: 'hidden' },
   head: { direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 15 },
   title: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
-  sham: { borderRadius: 11, paddingHorizontal: 9 },
+  sham: { borderRadius: 12, paddingHorizontal: 11, paddingTop: 3, paddingBottom: 2 },
+  // The word has tall letters and nothing below the line, so it is nudged down to sit in the middle of its box.
+  shamText: { transform: [{ translateY: 4 }] },
   big: { fontSize: 25, fontWeight: '900', lineHeight: 38 },
   soon: { borderWidth: 2.5, borderRadius: 9, paddingHorizontal: 10, paddingVertical: 1 },
   say: { fontSize: 13.5, fontWeight: '700', lineHeight: 21, paddingHorizontal: 15, ...rtl },
