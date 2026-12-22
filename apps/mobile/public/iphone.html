@@ -6,9 +6,9 @@
   <title>لبّيك</title>
   <meta name="theme-color" content="#0B1411">
   <meta name="apple-mobile-web-app-title" content="لبّيك">
-  <link rel="apple-touch-icon" href="/apple-touch-icon-180x180.png">
-  <link rel="icon" type="image/png" sizes="180x180" href="/apple-touch-icon-180x180.png">
-  <link rel="manifest" href="/manifest.json?v=4">
+  <!-- On this page use manifest icons without the apple-touch-icon override. -->
+  <link rel="manifest" href="/manifest.json?v=5">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
   <script>
     if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) location.replace('/');
   </script>
@@ -23,7 +23,7 @@
 </head>
 <body>
   <main>
-    <img src="/apple-touch-icon-180x180.png" width="104" height="104" alt="لبّيك">
+    <img src="/icon-192.png" srcset="/icon-512.png 2x" width="104" height="104" alt="لبّيك">
     <h1>خلّي لبّيك عالشاشة الرئيسية</h1>
     <ol>
       <li>افتح هالصفحة بـ Safari واضغط «مشاركة».</li>

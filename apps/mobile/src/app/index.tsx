@@ -98,9 +98,16 @@ const mobileThemeKey = 'labbayk-theme';
 // Which screen this device opened last, so the launch skeleton has the right shape from the first frame.
 const bootShellKey = 'labbayk-boot-shell';
 type BootShell = 'admin' | 'app';
-const buildStamp = Updates.createdAt
-  ? `آخر تحديث: ${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(Updates.createdAt)}`
-  : 'وقت التحديث غير متاح';
+// Static web exports carry their build date in the HTML, independent of native OTA releases.
+const webBuildTime = Platform.OS === 'web' && typeof document !== 'undefined'
+  ? document.querySelector('meta[name="labbayk-built-at"]')?.getAttribute('content')
+  : null;
+const releaseDate = Platform.OS === 'web'
+  ? (webBuildTime ? new Date(webBuildTime) : null)
+  : Updates.createdAt;
+const buildStamp = releaseDate && Number.isFinite(releaseDate.getTime())
+  ? `آخر تحديث: ${new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(releaseDate)}`
+  : (Platform.OS === 'web' ? 'نسخة الويب' : 'وقت التحديث غير متاح');
 const lightPalette = { ...tokens.color, background: '#F5F7F2', surface: '#FFFFFF', raised: '#EFF5E8', surfaceRaised: '#EFF5E8', border: '#DCE4D8', text: '#20241F', muted: '#5D645B', primary: '#343A32', accent: '#287A55', danger: '#B42318' } as unknown as typeof tokens.color;
 const lightColorMap: Record<string, string> = {
   '#0B1411':'#F5F7F2','#101A14':'#F5F7F2','#0F1A13':'#F5F7F2','#111c16':'#F5F7F2','#121d16':'#F5F7F2',
