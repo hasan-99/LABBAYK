@@ -1,5 +1,6 @@
 import { ActionSheetIOS, Alert, Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { holdAppUpdate } from '@/lib/app-updates';
 
 export type PhotoSource = 'camera' | 'library';
 
@@ -44,6 +45,8 @@ export async function launchPhotoPicker(options: ImagePicker.ImagePickerOptions)
   const source = await choosePhotoSource();
   if (!source) return null;
 
+  // The camera or gallery takes the screen: a new app version must not restart the app before the photo comes back.
+  holdAppUpdate('photo-picker', true);
   try {
     if (source === 'camera') {
       const permission = await ImagePicker.requestCameraPermissionsAsync();
@@ -58,5 +61,8 @@ export async function launchPhotoPicker(options: ImagePicker.ImagePickerOptions)
   } catch {
     Alert.alert('تعذّرت إضافة الصورة', source === 'camera' ? 'ما قدرنا نفتح الكاميرا. جرّب مرة ثانية.' : 'ما قدرنا نفتح معرض الصور. جرّب مرة ثانية.');
     return null;
+  } finally {
+    // Released a little later, so the screen that asked for the photo has taken it first.
+    setTimeout(() => holdAppUpdate('photo-picker', false), 10_000);
   }
 }

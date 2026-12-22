@@ -4,6 +4,7 @@ import { Fragment, useEffect, useState, type PropsWithChildren } from 'react';
 import { I18nManager, Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ConfirmHost } from '@/components/ConfirmDialog';
+import { AppUpdates, appUpdatesEnabled } from '@/lib/app-updates';
 import { AnimatedSplash, animatedSplashEnabled, holdNativeSplash } from '@/components/AnimatedSplash';
 
 holdNativeSplash();
@@ -52,6 +53,7 @@ export default function RootLayout() {
   // The opening animation sits on top in the same place either way, so it never restarts.
   return (
     <View style={{ flex: 1, backgroundColor: '#0B1411' }}>
+      {appUpdatesEnabled ? <AppUpdates /> : null}
       <WebSafeArea>
         {ready ? <><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#0B1411' } }} /><ConfirmHost /></> : null}
         {splashDone ? null : <AnimatedSplash onDone={() => setSplashDone(true)} />}

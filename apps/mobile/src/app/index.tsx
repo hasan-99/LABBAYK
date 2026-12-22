@@ -61,6 +61,7 @@ import { DeliveryArrivalCard, DeliveryCountdownCard, DeliveryCountdownChip } fro
 import { hasCountdown } from '@/lib/delivery-countdown';
 import { HomeGreeting } from '@/components/HomeGreeting';
 import { ShamTripTeaser, shamTripVotesSeen, useShamTripVotes } from '@/components/ShamTripTeaser';
+import { useAppUpdateHold } from '@/lib/app-updates';
 import { loadSeen, setSeen, useSeen, useSeenAnswered, useSeenValue, warmSeen, type Seen } from '@/lib/last-seen';
 import { FlyLayer, TabHop, TabPill, useShake, Wiggle } from '@/components/Motion';
 import { useLivingLook } from '@/lib/app-look';
@@ -5154,6 +5155,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [orderActionBusy, setOrderActionBusy] = useState('');
   const [, setOrderActionMessage] = useToastMessage();
   const [sending, setSending] = useState(false);
+  // A basket that is not sent yet lives only on this screen, so a new app version waits for it.
+  useAppUpdateHold('customer-order', sending || storeCart.lines.length > 0);
   const [, setRequestMessage] = useToastMessage();
   const [orderImages, setOrderImages] = useState<OrderImage[]>([]);
   const [pendingOrderId, setPendingOrderId] = useState('');
@@ -6260,6 +6263,8 @@ export default function HomeScreen() {
   const openOrderId = Array.isArray(rawOpenOrder) ? rawOpenOrder[0] : rawOpenOrder;
   const [inviteToken, setInviteToken] = useState('');
   const [session, setSession] = useState<Session | null>(null);
+  // Signing in often means leaving for the SMS code: a new app version never takes over in the middle of it.
+  useAppUpdateHold('signed-out', !session);
   // The password screen: after an email recovery code, or after an SMS code (to make a password).
   const [passwordStep, setPasswordStep] = useState<PasswordStep | null>(null);
   const [signingOut, setSigningOut] = useState(false);
