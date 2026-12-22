@@ -3,6 +3,7 @@ import { Animated, Easing, Modal, Platform, StyleSheet, View } from 'react-nativ
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText as Text } from '@/components/AppText';
 import { Pressable } from '@/components/PressableFeedback';
+import { lastSeen, rememberSeen } from '@/lib/last-seen';
 import { supabase } from '@/lib/supabase';
 
 type Palette = { text: string; muted: string; surface: string; raised: string; border: string; primary: string; accent: string };
@@ -21,14 +22,16 @@ export type FeatureVotes = { liked: number; disliked: number };
 
 /** The app owner's view: how many customers liked the coming service and how many did not. Null until known, on an older database, and for everyone else. */
 export function useShamTripVotes(round: number, owner: boolean): FeatureVotes | null {
-  const [votes, setVotes] = useState<FeatureVotes | null>(null);
+  const [votes, setVotes] = useState<FeatureVotes | null>(() => lastSeen<FeatureVotes>('sham-trip-votes'));
   useEffect(() => {
     if (!supabase || !owner) return;
     let live = true;
     void supabase.rpc('owner_feature_votes', { p_feature: FEATURE }).then(({ data, error }) => {
-      if (!live || error || !data || typeof data !== 'object' || Array.isArray(data)) return;
+      if (error || !data || typeof data !== 'object' || Array.isArray(data)) return;
       const liked = Number(data.liked), disliked = Number(data.disliked);
-      if (Number.isFinite(liked) && Number.isFinite(disliked)) setVotes({ liked, disliked });
+      if (!Number.isFinite(liked) || !Number.isFinite(disliked)) return;
+      rememberSeen('sham-trip-votes', { liked, disliked });
+      if (live) setVotes({ liked, disliked });
     }, () => undefined);
     return () => { live = false; };
   }, [round, owner]);

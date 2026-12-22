@@ -3,6 +3,7 @@ import { ActivityIndicator, View } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
 import { confirmDialog } from '@/components/ConfirmDialog';
 import { Pressable } from '@/components/PressableFeedback';
+import { lastSeen, rememberSeen } from '@/lib/last-seen';
 import { supabase } from '@/lib/supabase';
 
 type Palette = { text: string; muted: string; surface: string; border: string };
@@ -13,14 +14,14 @@ type Palette = { text: string; muted: string; surface: string; border: string };
  * nothing at all on a database without the admin_available_for_work migration.
  */
 export function AdminDutyBar({ palette: c, light, round }: { palette: Palette; light: boolean; round: number }) {
-  const [available, setAvailable] = useState<boolean | null>(null);
+  const [available, setAvailable] = useState<boolean | null>(() => lastSeen<boolean>('admin-duty'));
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if (!supabase) return;
     let live = true;
-    void supabase.rpc('my_admin_duty').then(({ data, error }) => { if (live && !error && typeof data === 'boolean') setAvailable(data); });
+    void supabase.rpc('my_admin_duty').then(({ data, error }) => { if (!error && typeof data === 'boolean') { rememberSeen('admin-duty', data); if (live) setAvailable(data); } });
     return () => { live = false; };
   }, [round]);
 
@@ -42,6 +43,7 @@ export function AdminDutyBar({ palette: c, light, round }: { palette: Palette; l
     const { data, error } = await supabase.rpc('set_my_admin_duty', { p_available: next });
     setSaving(false);
     if (error || typeof data !== 'boolean') { setFailed(true); return; }
+    rememberSeen('admin-duty', data);
     setAvailable(data);
   };
 

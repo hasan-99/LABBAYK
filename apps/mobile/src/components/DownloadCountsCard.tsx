@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
+import { lastSeen, rememberSeen } from '@/lib/last-seen';
 import { supabase } from '@/lib/supabase';
 
 type Palette = { text: string; muted: string; surface: string; border: string; primary: string };
@@ -34,13 +35,15 @@ export type DownloadCounts = Counts;
  * admin account; for everyone else, or on any failure, this stays null and nothing is shown.
  */
 export function useDownloadCounts(round: number): Counts | null {
-  const [counts, setCounts] = useState<Counts | null>(null);
+  const [counts, setCounts] = useState<Counts | null>(() => lastSeen<Counts>('download-counts'));
   useEffect(() => {
     if (!supabase) return;
     let live = true;
     void supabase.rpc('get_download_page_counts').then(({ data, error }) => {
-      if (!live || error || !data || typeof data !== 'object' || Array.isArray(data)) return;
-      setCounts({ today: readSpan(data.today), week: readSpan(data.week), all: readSpan(data.all) });
+      if (error || !data || typeof data !== 'object' || Array.isArray(data)) return;
+      const next = { today: readSpan(data.today), week: readSpan(data.week), all: readSpan(data.all) };
+      rememberSeen('download-counts', next);
+      if (live) setCounts(next);
     }, () => undefined);
     return () => { live = false; };
   }, [round]);

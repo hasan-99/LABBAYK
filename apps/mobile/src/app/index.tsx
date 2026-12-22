@@ -60,6 +60,7 @@ import { DeliveryArrivalCard, DeliveryCountdownCard, DeliveryCountdownChip } fro
 import { hasCountdown } from '@/lib/delivery-countdown';
 import { HomeGreeting } from '@/components/HomeGreeting';
 import { ShamTripTeaser, useShamTripVotes } from '@/components/ShamTripTeaser';
+import { lastSeen, rememberSeen } from '@/lib/last-seen';
 import { FlyLayer, TabHop, TabPill, useShake, Wiggle } from '@/components/Motion';
 import { useLivingLook } from '@/lib/app-look';
 import { ToastProvider, useAppToast, useToastMessage } from '@/components/Toast';
@@ -3730,7 +3731,7 @@ function AdminGroup({ title, end, children }: { title?: string; end?: ReactNode;
 function AdminAccountPage({ email, owner, canAnnounce, canOffers, theme, onToggleTheme, onSignOut, feedbackUnread, onOpen }: { email: string; /** the app owner: also sees «الأدمنية» */ owner: boolean; /** these two sections show only with the owner's permission */ canAnnounce: boolean; canOffers: boolean; theme: 'dark' | 'light'; onToggleTheme: () => void; onSignOut: () => void; feedbackUnread: number; onOpen: (page: AdminPage) => void }) {
   const { colors: color } = useMobileTheme();
   const adminTone = useAdminTone();
-  const [welcomeOn, setWelcomeOn] = useState<boolean | null>(null);
+  const [welcomeOn, setWelcomeOn] = useState<boolean | null>(() => lastSeen<boolean>('welcome-on'));
   const [refreshing, setRefreshing] = useState(false);
   const [countsRound, setCountsRound] = useState(0);
   const hours = useDeliveryHoursSummary(countsRound);
@@ -3739,12 +3740,12 @@ function AdminAccountPage({ email, owner, canAnnounce, canOffers, theme, onToggl
   const loadWelcome = useCallback(async () => {
     if (!supabase) return;
     const { data, error } = await supabase.from('app_offers').select('welcome_enabled').eq('id', 1).maybeSingle();
-    if (!error && data) setWelcomeOn(data.welcome_enabled);
+    if (!error && data) { rememberSeen('welcome-on', data.welcome_enabled); setWelcomeOn(data.welcome_enabled); }
   }, []);
   useEffect(() => {
     if (!supabase) return;
     let live = true;
-    void supabase.from('app_offers').select('welcome_enabled').eq('id', 1).maybeSingle().then(({ data, error }) => { if (live && !error && data) setWelcomeOn(data.welcome_enabled); });
+    void supabase.from('app_offers').select('welcome_enabled').eq('id', 1).maybeSingle().then(({ data, error }) => { if (error || !data) return; rememberSeen('welcome-on', data.welcome_enabled); if (live) setWelcomeOn(data.welcome_enabled); });
     return () => { live = false; };
   }, []);
   // Pull to refresh: the offers switch, and the account itself (a number confirmed elsewhere shows up).
