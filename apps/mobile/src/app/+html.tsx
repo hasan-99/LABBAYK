@@ -10,9 +10,10 @@ export default function RootHtml({ children }: PropsWithChildren) {
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="theme-color" content="#0B1411" />
-        <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-        <link rel="icon" type="image/png" href="/labbayk-app-icon.png" />
-        <link rel="manifest" href="/manifest.json" />
+        <meta name="apple-mobile-web-app-title" content="لبّيك" />
+        <link rel="apple-touch-icon" href="/apple-touch-icon-180x180.png" />
+        <link rel="icon" type="image/png" sizes="180x180" href="/apple-touch-icon-180x180.png" />
+        <link rel="manifest" href="/manifest.json?v=4" />
         <ScrollViewStyleReset />
         {headNodes}
       </head>
