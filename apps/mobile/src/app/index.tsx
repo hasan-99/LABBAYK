@@ -59,6 +59,7 @@ import { AppText as Text } from '@/components/AppText';
 import { DeliveryArrivalCard, DeliveryCountdownCard, DeliveryCountdownChip } from '@/components/DeliveryCountdown';
 import { hasCountdown } from '@/lib/delivery-countdown';
 import { HomeGreeting } from '@/components/HomeGreeting';
+import { ShamTripTeaser, useShamTripVotes } from '@/components/ShamTripTeaser';
 import { FlyLayer, TabHop, TabPill, useShake, Wiggle } from '@/components/Motion';
 import { useLivingLook } from '@/lib/app-look';
 import { ToastProvider, useAppToast, useToastMessage } from '@/components/Toast';
@@ -3733,6 +3734,7 @@ function AdminAccountPage({ email, owner, canAnnounce, canOffers, theme, onToggl
   const [refreshing, setRefreshing] = useState(false);
   const [countsRound, setCountsRound] = useState(0);
   const hours = useDeliveryHoursSummary(countsRound);
+  const shamVotes = useShamTripVotes(countsRound);
   const downloads = useDownloadCounts(countsRound);
   const loadWelcome = useCallback(async () => {
     if (!supabase) return;
@@ -3761,6 +3763,7 @@ function AdminAccountPage({ email, owner, canAnnounce, canOffers, theme, onToggl
       {downloads ? <AdminListRow title="تنزيل التطبيق من الباركود" hint={downloadCountsHint(downloads)} symbol={{ ios: 'qrcode', android: 'qr_code_2', web: 'qr_code_2' }} onPress={() => onOpen('downloads')} /> : null}
       <AdminListRow title="ملاحظات المستخدمين" hint="اقتراحات ومشاكل من التطبيق" symbol={{ ios: 'bubble.left', android: 'chat_bubble_outline', web: 'chat_bubble_outline' }} onPress={() => onOpen('feedback')} trailing={feedbackUnread ? <AdminPill label={`${feedbackUnread} جديدة`} tone="warn" /> : undefined} />
       <AdminListRow title="سجل البلاغات" hint="المحلولة · المفتوحة بتطلع بـ«بدها قرارك» بالطلبات" symbol={{ ios: 'flag', android: 'flag', web: 'flag' }} onPress={() => onOpen('reports')} />
+      {shamVotes ? <AdminListRow title="رأي الزباين بـ«جبلي من الشام»" hint={`عجبت ${shamVotes.liked} · ما عجبت ${shamVotes.disliked} · كل زبون مرة وحدة`} symbol={{ ios: 'hand.thumbsup', android: 'thumb_up', web: 'thumb_up' }} /> : null}
     </AdminGroup>
     {owner ? <AdminGroup title="صاحب التطبيق">
       <AdminListRow title="الأدمنية" hint="مين أدمن، مين متاح، والصلاحيات، وإضافة أو شيل أدمن" symbol={{ ios: 'person.2', android: 'group', web: 'group' }} onPress={() => onOpen('team')} />
@@ -5889,6 +5892,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       {living ? <HomeGreeting name={profileName} color={c.text} /> : null}
       <View style={[s.heroImageWrap, sending && { opacity: 0.45 }]}><Image source={require('../../assets/images/labbayk-hero.jpg')} style={s.heroImage} contentFit="cover" contentPosition={{ top: '12%' }} accessibilityLabel="لَبّيك لتلبية احتياجاتك اليومية. كل شي ناقصك، بطلب واحد. اطلب منتجاتك الآن واستلمها بسرعة وأمان."/></View>
       <StoreCirclesRow stores={storesData.stores} loading={storesData.loading} theme={theme} onOpenStore={(id) => { setOpenStoreId(id); navigate('stores'); }} onSeeAll={() => { setOpenStoreId(null); navigate('stores'); }} />
+      <ShamTripTeaser palette={c} light={theme === 'light'} />
       <View pointerEvents={sending ? 'none' : 'auto'} style={[s.formCard, sending && { opacity: 0.45 }]}><View style={s.formHeader}><View style={{ width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(183,255,48,0.1)', borderWidth: 1, borderColor: 'rgba(183,255,48,0.28)' }}><SymbolView name={{ ios: 'bag', android: 'shopping_bag', web: 'shopping_bag' }} tintColor="#B7FF30" size={15}/></View><View style={s.formHeaderCopy}><Text style={s.formTitle}>شو بدك نجيبلك؟</Text></View></View>{draftSaveError ? <Text style={s.formMessage}>تعذّر حفظ المسودة على هذا الجهاز.</Text> : null}
         {storeOrder ? <View accessibilityRole="summary" style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(183,255,48,0.35)', backgroundColor: 'rgba(183,255,48,0.1)' }}>{(() => { const orderStore = storesData.stores?.find((candidate) => candidate.id === storeOrder.storeId); return orderStore ? <StoreLogoBadge store={orderStore} theme={theme} /> : <Text style={{ fontSize: 22 }}>🛍️</Text>; })()}<View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: c.text, fontSize: 13, fontWeight: '900' }}>طلب من {storeOrder.store}</Text><Text numberOfLines={2} style={{ color: c.muted, fontSize: 11.5, lineHeight: 18 }}>{storeOrder.summary}</Text></View><Pressable disabled={sending || !!pendingOrderId || awaitingConfirm} onPress={() => dropStoreOrder()} hitSlop={6} accessibilityRole="button" accessibilityLabel="إلغاء الطلب من المحل" style={{ width: 32, height: 32, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(11,20,17,0.8)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' }}><Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>✕</Text></Pressable></View> : null}
         <Animated.View style={living ? [s.formSection, { transform: [{ translateX: shakeX }] }] : s.formSection}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}><Text style={s.label}>تفاصيل الطلب</Text></View><TextInput editable={draftReady && !pendingOrderId && !awaitingConfirm} value={request} onChangeText={changeRequestText} maxLength={4000} multiline textAlignVertical="top" placeholder="مثال: ربطة خبز، كيلو بندورة، وعلبة حليب." placeholderTextColor="#809087" onFocus={() => setFocusedField('request')} onBlur={() => setFocusedField((current) => current === 'request' ? null : current)} style={[s.input,s.orderRequestInput,fieldBorder(request.trim().length > 0)]} accessibilityLabel="اكتب تفاصيل طلبك" /></Animated.View>
