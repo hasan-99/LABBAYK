@@ -87,6 +87,8 @@ export function ShamTripTeaser({ palette: c, light }: { palette: Palette; light:
   }, [pulse]);
 
   const loud = light ? { bg: c.accent, text: '#FFFFFF' } : { bg: c.primary, text: '#0B1411' };
+  // «قريباً» is a red rubber stamp at the left end of the title.
+  const stamp = light ? '#C62828' : '#FF5247';
   // Android's three-button bar can cover the sheet's foot without the app knowing its height.
   const bottom = Math.max(insets.bottom, Platform.OS === 'android' ? 48 : 12) + 16;
 
@@ -113,8 +115,8 @@ export function ShamTripTeaser({ palette: c, light }: { palette: Palette; light:
   };
 
   const soon = (size: number) => (
-    <Animated.View style={[styles.soon, { backgroundColor: loud.bg, transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] }) }] }]}>
-      <Text style={{ color: loud.text, fontSize: size, fontWeight: '900' }}>قريباً</Text>
+    <Animated.View style={[styles.soon, { borderColor: stamp, backgroundColor: light ? 'rgba(198,40,40,0.08)' : 'rgba(255,82,71,0.14)', transform: [{ rotate: '-9deg' }, { scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.1] }) }] }]}>
+      <Text style={{ color: stamp, fontSize: size, fontWeight: '900' }}>قريباً</Text>
     </Animated.View>
   );
   const voteButton = (liked: boolean, label: string) => {
@@ -131,9 +133,11 @@ export function ShamTripTeaser({ palette: c, light }: { palette: Palette; light:
     <>
       <Pressable onPress={openSheet} accessibilityRole="button" accessibilityLabel="جبلي من الشام، قريباً. اكبس لتعرف أكتر" style={[styles.card, { backgroundColor: c.surface, borderColor: loud.bg }]}>
         <View style={styles.head}>
-          <View style={[styles.sham, { backgroundColor: loud.bg }]}><Text style={[styles.big, { color: loud.text }]}>الشام</Text></View>
-          <Text style={[styles.big, { color: c.text }]}>صارت عندك</Text>
-          {soon(13)}
+          <View style={styles.title}>
+            <View style={[styles.sham, { backgroundColor: loud.bg }]}><Text style={[styles.big, { color: loud.text }]}>الشام</Text></View>
+            <Text style={[styles.big, { color: c.text }]}>صارت عندك</Text>
+          </View>
+          {soon(16)}
         </View>
         <Text numberOfLines={2} style={[styles.say, { color: c.muted }]}>جبلي من الشام: رحلة يومية بتجبلك يلي بدك ياه</Text>
         <GoodsBelt palette={c} />
@@ -146,7 +150,7 @@ export function ShamTripTeaser({ palette: c, light }: { palette: Palette; light:
                 <View style={[styles.grip, { backgroundColor: c.border }]} />
                 <View style={styles.sheetHead}>
                   <Text accessibilityRole="header" style={[styles.sheetTitle, { color: c.text }]}>جبلي من الشام 🚐</Text>
-                  {soon(12)}
+                  {soon(14)}
                 </View>
                 <View style={styles.steps}>
                   {STEPS.map((step, index) => (
@@ -178,10 +182,11 @@ export function ShamTripTeaser({ palette: c, light }: { palette: Palette; light:
 const rtl = { textAlign: 'right', writingDirection: 'rtl' } as const;
 const styles = StyleSheet.create({
   card: { borderWidth: 1.5, borderRadius: 22, paddingTop: 14, paddingBottom: 13, gap: 9, marginBottom: 14, overflow: 'hidden' },
-  head: { direction: 'rtl', flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, paddingHorizontal: 15 },
+  head: { direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 15 },
+  title: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
   sham: { borderRadius: 11, paddingHorizontal: 9 },
   big: { fontSize: 25, fontWeight: '900', lineHeight: 38 },
-  soon: { borderRadius: 10, paddingHorizontal: 11, paddingVertical: 3 },
+  soon: { borderWidth: 2.5, borderRadius: 9, paddingHorizontal: 10, paddingVertical: 1 },
   say: { fontSize: 13.5, fontWeight: '700', lineHeight: 21, paddingHorizontal: 15, ...rtl },
   belt: { direction: 'ltr', overflow: 'hidden' },
   beltRow: { flexDirection: 'row', alignSelf: 'flex-start' },
@@ -192,7 +197,7 @@ const styles = StyleSheet.create({
   sheet: { direction: 'rtl', width: '100%', maxWidth: 520, alignSelf: 'center', borderTopLeftRadius: 26, borderTopRightRadius: 26, borderWidth: 1, borderBottomWidth: 0, paddingHorizontal: 16, paddingTop: 10, gap: 12 },
   grip: { alignSelf: 'center', width: 42, height: 5, borderRadius: 3 },
   sheetHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  sheetTitle: { fontSize: 20, fontWeight: '900', ...rtl },
+  sheetTitle: { flex: 1, minWidth: 0, fontSize: 20, fontWeight: '900', ...rtl },
   steps: { flexDirection: 'row', alignItems: 'flex-start', gap: 4, paddingTop: 4 },
   step: { flex: 1, minWidth: 0, alignItems: 'center', gap: 6 },
   stepIcon: { width: 54, height: 54, borderRadius: 27, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
