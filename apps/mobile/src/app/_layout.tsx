@@ -31,7 +31,18 @@ function WebSafeArea({ children }: PropsWithChildren) {
 }
 
 export default function RootLayout() {
-  const [loaded] = useFonts({ Tajawal_400Regular, Tajawal_500Medium, Tajawal_700Bold, Tajawal_800ExtraBold, Tajawal_900Black });
+  const [loaded, fontError] = useFonts({ Tajawal_400Regular, Tajawal_500Medium, Tajawal_700Bold, Tajawal_800ExtraBold, Tajawal_900Black });
+  const [useFallback, setUseFallback] = useState(false);
+  const ready = loaded || (Platform.OS === 'web' && (!!fontError || useFallback));
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    if (ready) {
+      document.getElementById('web-launch')?.remove();
+      return;
+    }
+    const timer = setTimeout(() => setUseFallback(true), 800);
+    return () => clearTimeout(timer);
+  }, [ready]);
   useEffect(() => {
     if (Platform.OS !== 'web' || __DEV__ || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     void navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => undefined);
@@ -42,7 +53,7 @@ export default function RootLayout() {
   return (
     <View style={{ flex: 1, backgroundColor: '#0B1411' }}>
       <WebSafeArea>
-        {loaded ? <><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#0B1411' } }} /><ConfirmHost /></> : null}
+        {ready ? <><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#0B1411' } }} /><ConfirmHost /></> : null}
         {splashDone ? null : <AnimatedSplash onDone={() => setSplashDone(true)} />}
       </WebSafeArea>
     </View>

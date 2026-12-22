@@ -1,4 +1,4 @@
-const CACHE_NAME = 'labbayk-static-v5';
+const CACHE_NAME = 'labbayk-static-v6';
 const APP_SHELL = new URL('/', self.location.origin).href;
 const STATIC_DESTINATIONS = new Set(['script', 'style', 'font', 'image', 'manifest']);
 const SUPABASE_PATH = /^\/(?:auth|rest|storage|functions|realtime)\/v1(?:\/|$)/;
@@ -23,7 +23,8 @@ self.addEventListener('install', (event) => {
     await cache.put(APP_SHELL, response);
 
     const assets = new Set([...html.matchAll(/(?:src|href)=["']([^"']+)["']/g)].map((match) => match[1]));
-    await Promise.all([...assets].map((asset) => cacheSameOriginAsset(cache, asset)));
+    // Let iOS request only the launch image matching this screen.
+    await Promise.all([...assets].filter(asset => !asset.startsWith('/launch/')).map((asset) => cacheSameOriginAsset(cache, asset)));
 
     const manifestUrl = [...assets].find((asset) => new URL(asset, APP_SHELL).pathname.endsWith('/manifest.json'));
     if (manifestUrl) {
@@ -90,6 +91,29 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin || SUPABASE_PATH.test(url.pathname)) return;
 
   if (request.mode === 'navigate') {
+    // Give fresh HTML a short head start, then open the saved home page on slow networks.
+    if (url.href === APP_SHELL) {
+      const cache = caches.open(CACHE_NAME);
+      const saved = cache.then(c => c.match(APP_SHELL)).catch(() => undefined);
+      const fresh = fetch(request, { cache: 'no-cache' });
+      event.waitUntil(fresh.then(response => {
+        if (response.ok && response.type === 'basic' && !response.redirected) {
+          const copy = response.clone();
+          return cache.then(c => c.put(APP_SHELL, copy));
+        }
+      }).catch(() => undefined));
+      event.respondWith((async () => {
+        const early = await Promise.race([
+          fresh.catch(() => undefined),
+          new Promise(resolve => setTimeout(resolve, 350)),
+        ]);
+        if (early?.ok) return early;
+        return (await saved) ?? early ?? fresh.catch(() => new Response('لَبّيك يحتاج اتصالاً أولياً لتحميل التطبيق.', {
+          status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        }));
+      })());
+      return;
+    }
     event.respondWith((async () => {
       try {
         const response = await fetch(request);
