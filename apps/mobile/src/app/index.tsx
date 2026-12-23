@@ -68,7 +68,7 @@ import { FlyLayer, TabHop, TabPill, useShake, Wiggle } from '@/components/Motion
 import { useLivingLook } from '@/lib/app-look';
 import { ToastProvider, useAppToast, useToastMessage } from '@/components/Toast';
 import { OnboardingFlow } from '@/components/Onboarding';
-import { StoreBasket, StoreCelebration, StoreCirclesRow, StoreLogoBadge, StoresFlow, type Celebration } from '@/components/Stores';
+import { HomeSaleCard, StoreBasket, StoreCelebration, StoreCirclesRow, StoreLogoBadge, StoresFlow, type Celebration } from '@/components/Stores';
 import { useStores } from '@/lib/stores-data';
 import { AdminStoresPage } from '@/components/AdminStores';
 import { MyStoreCard, MyStorePage } from '@/components/MyStore';
@@ -5137,6 +5137,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   useEffect(() => { const timer = setTimeout(() => setHomeTimedOut(true), 2500); return () => clearTimeout(timer); }, []);
   // ----- partner stores: the stores tab, one open store, its basket, and the order the basket filled in -----
   const storesData = useStores(userId);
+  // The home page's «خصم» card opens a store on one item: the store page goes to that item once its menu is there.
+  const [storeFocus, setStoreFocus] = useState<{ storeId: string; itemId: string } | null>(null);
   // «محلّي»: the page of the shop this account was linked to by the administrators (covers the customer screens).
   const [myStoreOpen, setMyStoreOpen] = useState(false);
   // «طلبات المحل»: only for the owner of a shop whose orders the administrators route to the shop first.
@@ -5149,6 +5151,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const pokeShopOrdersRef = useRef(pokeShopOrders);
   useEffect(() => { pokeShopOrdersRef.current = pokeShopOrders; }, [pokeShopOrders]);
   const [openStoreId, setOpenStoreId] = useState<string | null>(null);
+  const openStoreFromList = useCallback((id: string | null) => { setStoreFocus(null); setOpenStoreId(id); }, []);
   const [storeCart, setStoreCart] = useState<{ storeId: string | null; lines: StoreLine[] }>({ storeId: null, lines: [] });
   const [celebration, setCelebration] = useState<Celebration | null>(null);
   const celebrationSeq = useRef(0);
@@ -5980,7 +5983,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       <StickySlotProvider slot={storeBarSlot}><View style={{flex:1}}>
       <KeyboardScroll ref={bodyScrollRef} style={s.bodyScroll} contentContainerStyle={s.content} scrollEventThrottle={tab === 'stores' ? 32 : undefined} refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={() => void pullRefresh()} tintColor={c.primary} colors={[c.primary]} progressBackgroundColor={c.surface} />}>
       <StaggeredSections instant transitionKey={`${tab}-${tab === 'orders' && ordersLoading ? 'loading' : 'ready'}`}>
-      {tab === 'stores' ? <EntranceSection transitionKey={tab}><StoresFlow stores={storesData.stores} loading={storesData.loading} failed={storesData.failed} online={online} theme={theme} openStoreId={openStoreId} onOpenStore={setOpenStoreId} lines={linesForOpenStore} onAddLine={addStoreLine} onAddCustomLine={addCustomStoreLine} onRefresh={() => void storesData.refresh(true)} onLoadItems={storesData.loadItems} onAnywhere={() => navigate('home')} scrollRef={bodyScrollRef} /></EntranceSection> : tab === 'addresses' ? <EntranceSection transitionKey={tab}><AddressBook key={addressFormTarget === 'new' ? 'new' : addressFormTarget?.id ?? 'current'} userId={userId} onBack={goBack} returnOnSave={confirmReturn || multiAddresses} multi={multiAddresses} addNew={addressFormTarget === 'new'} seedPhone={addressFormTarget === 'new' ? selectedAddress?.contact_phone ?? '' : ''} canDelete={addressList.length > 1} backLabel={`العودة إلى ${tabHistory[tabHistory.length - 1] === 'profile' ? 'حسابي' : 'الرئيسية'}`} initialAddress={addressFormTarget === 'new' ? null : addressFormTarget ?? selectedAddress} onAddressSaved={(address, replacedId) => {
+      {tab === 'stores' ? <EntranceSection transitionKey={tab}><StoresFlow stores={storesData.stores} loading={storesData.loading} failed={storesData.failed} online={online} theme={theme} openStoreId={openStoreId} onOpenStore={openStoreFromList} lines={linesForOpenStore} onAddLine={addStoreLine} onAddCustomLine={addCustomStoreLine} onRefresh={() => void storesData.refresh(true)} onLoadItems={storesData.loadItems} onAnywhere={() => navigate('home')} scrollRef={bodyScrollRef} focusItemId={storeFocus && storeFocus.storeId === openStoreId ? storeFocus.itemId : null} /></EntranceSection> : tab === 'addresses' ? <EntranceSection transitionKey={tab}><AddressBook key={addressFormTarget === 'new' ? 'new' : addressFormTarget?.id ?? 'current'} userId={userId} onBack={goBack} returnOnSave={confirmReturn || multiAddresses} multi={multiAddresses} addNew={addressFormTarget === 'new'} seedPhone={addressFormTarget === 'new' ? selectedAddress?.contact_phone ?? '' : ''} canDelete={addressList.length > 1} backLabel={`العودة إلى ${tabHistory[tabHistory.length - 1] === 'profile' ? 'حسابي' : 'الرئيسية'}`} initialAddress={addressFormTarget === 'new' ? null : addressFormTarget ?? selectedAddress} onAddressSaved={(address, replacedId) => {
         const saved = savedAddressOf(address);
         const kept = addressList.filter((row) => row.id !== saved.id);
         saveAddressBook(replacedId && kept.some((row) => row.id === replacedId) ? kept.map((row) => row.id === replacedId ? saved : row) : [...kept, saved]);
@@ -6006,7 +6009,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       {closed && <DeliveryClosedBanner light={theme === 'light'} title={closed.title} detail={closed.detail} />}
       {living ? <HomeGreeting name={profileName} color={c.text} /> : null}
       <View style={[s.heroImageWrap, sending && { opacity: 0.45 }]}><Image source={require('../../assets/images/labbayk-hero.jpg')} style={s.heroImage} contentFit="cover" contentPosition={{ top: '12%' }} accessibilityLabel="لَبّيك لتلبية احتياجاتك اليومية. كل شي ناقصك، بطلب واحد. اطلب منتجاتك الآن واستلمها بسرعة وأمان."/></View>
-      <StoreCirclesRow stores={storesData.stores} loading={storesData.loading} theme={theme} onOpenStore={(id) => { setOpenStoreId(id); navigate('stores'); }} onSeeAll={() => { setOpenStoreId(null); navigate('stores'); }} />
+      <HomeSaleCard stores={storesData.stores} theme={theme} onOpen={(storeId, itemId) => { setStoreFocus({ storeId, itemId }); setOpenStoreId(storeId); navigate('stores'); }} />
+      <StoreCirclesRow stores={storesData.stores} loading={storesData.loading} theme={theme} onOpenStore={(id) => { setStoreFocus(null); setOpenStoreId(id); navigate('stores'); }} onSeeAll={() => { setOpenStoreId(null); navigate('stores'); }} />
       <ShamTripTeaser palette={c} light={theme === 'light'} />
       <View pointerEvents={sending ? 'none' : 'auto'} style={[s.formCard, sending && { opacity: 0.45 }]}><View style={s.formHeader}><View style={{ width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(183,255,48,0.1)', borderWidth: 1, borderColor: 'rgba(183,255,48,0.28)' }}><SymbolView name={{ ios: 'bag', android: 'shopping_bag', web: 'shopping_bag' }} tintColor="#B7FF30" size={15}/></View><View style={s.formHeaderCopy}><Text style={s.formTitle}>شو بدك نجيبلك؟</Text></View></View>{draftSaveError ? <Text style={s.formMessage}>تعذّر حفظ المسودة على هذا الجهاز.</Text> : null}
         {storeOrder ? <View accessibilityRole="summary" style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(183,255,48,0.35)', backgroundColor: 'rgba(183,255,48,0.1)' }}>{(() => { const orderStore = storesData.stores?.find((candidate) => candidate.id === storeOrder.storeId); return orderStore ? <StoreLogoBadge store={orderStore} theme={theme} /> : <Text style={{ fontSize: 22 }}>🛍️</Text>; })()}<View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: c.text, fontSize: 13, fontWeight: '900' }}>طلب من {storeOrder.store}</Text><Text numberOfLines={2} style={{ color: c.muted, fontSize: 11.5, lineHeight: 18 }}>{storeOrder.summary}</Text></View><Pressable disabled={sending || !!pendingOrderId || awaitingConfirm} onPress={() => dropStoreOrder()} hitSlop={6} accessibilityRole="button" accessibilityLabel="إلغاء الطلب من المحل" style={{ width: 32, height: 32, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(11,20,17,0.8)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' }}><Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>✕</Text></Pressable></View> : null}

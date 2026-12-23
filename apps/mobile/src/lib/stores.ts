@@ -10,12 +10,16 @@ export type StoreItem = { id: string; category: string; name: string; unit: stri
   fixedPriceMinor?: number | null;
   /** The usual price, only while an offer price is on (shown crossed out). */
   oldPriceMinor?: number | null };
+/** An item on an offer price, as the home page shows it: the menus themselves load only when a store is opened. */
+export type SaleItem = { id: string; name: string; emoji: string; imageUri: string | null; wasMinor: number; nowMinor: number; soldOutUntil: string | null };
 export type StoreOffer = { id: string; itemId: string; need: number; reward: string; emoji: string; endsAt: string | null };
 export type Store = { id: string; name: string; kind: StoreKind; area: string; openHour: number; closeHour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logoUri: string | null;
   /** The wide cover photo the admin uploaded; missing (older saved copies) or null = the drawn cover. */
   coverUri?: string | null; pausedUntil: string | null; items: StoreItem[]; offers: StoreOffer[];
   /** Some item of the store is on an offer price. */
   sale?: boolean;
+  /** Those items, for the home page's «خصم» card. */
+  saleItems?: SaleItem[];
   /** The menu is loaded per store when it is opened: false until its items arrived once (from the server or the saved copy). Undefined = items came with the store. */
   itemsReady?: boolean; itemsFailed?: boolean };
 export type Cart = Record<string, number>; // item id -> total quantity, what offers count

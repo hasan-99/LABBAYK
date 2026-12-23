@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { supabase } from '@/lib/supabase';
 import { cacheKey, isFresh, readMemory, readPersisted, writeMemory, writePersisted } from '@/lib/data-cache';
-import { arabicLikePattern, mapItemRows, mapStoreRows, type ItemRow, type Store, type StoreItem, type StoreRow } from '@/lib/stores';
+import { arabicLikePattern, itemPrices, mapItemRows, mapStoreRows, type ItemRow, type SaleItem, type Store, type StoreItem, type StoreRow } from '@/lib/stores';
 import { useRetryWhile } from '@/lib/net-retry';
 import { isSchemaError } from '@/lib/postgrest-errors';
 
@@ -22,6 +22,8 @@ const ITEM_COLUMNS = 'id,store_id,category,name,unit,description,emoji,image_pat
 // The offer price comes with a newer database: asked for first, dropped when the column is missing.
 const ITEM_COLUMNS_WITH_OFFER = `${ITEM_COLUMNS},offer_price_minor`;
 let offerPriceColumn: boolean | null = null;
+const SALE_COLUMNS: string = 'id,store_id,name,emoji,image_path,fixed_price_minor,offer_price_minor,sold_out_until,sort_order';
+type SaleRow = { id: string; store_id: string; name: string; emoji: string; image_path: string | null; fixed_price_minor: number | null; offer_price_minor: number | null; sold_out_until: string | null };
 
 export const storeLogoUrl = (path: string) => supabase ? supabase.storage.from('store-logos').getPublicUrl(path).data.publicUrl : '';
 export const storeCoverUrl = (path: string) => supabase ? supabase.storage.from('store-covers').getPublicUrl(path).data.publicUrl : '';
@@ -31,13 +33,22 @@ export const storeItemImageUrl = (path: string) => supabase ? supabase.storage.f
 export async function fetchStores(): Promise<Store[]> {
   if (!supabase) throw new Error('not configured');
   const query = (columns: string) => supabase!.from('stores').select(columns).eq('visible', true).order('sort_order', { ascending: true }).order('created_at', { ascending: true });
-  // Which stores have an item on an offer price: a small request beside the list, never a reason for the list to fail.
-  const sale: Promise<Set<string>> = offerPriceColumn === false ? Promise.resolve(new Set<string>())
-    : Promise.resolve(supabase.from('store_items').select('store_id').not('offer_price_minor', 'is', null).limit(2000)).then(({ data: rows, error: saleError }) => {
-      if (saleError) { if (isSchemaError(saleError)) offerPriceColumn = false; return new Set<string>(); }
+  // The items on an offer price, with what the home page shows of each: a small request beside the list,
+  // never a reason for the list to fail.
+  const sale: Promise<Map<string, SaleItem[]>> = offerPriceColumn === false ? Promise.resolve(new Map<string, SaleItem[]>())
+    : Promise.resolve(supabase.from('store_items').select(SALE_COLUMNS).not('offer_price_minor', 'is', null).order('sort_order', { ascending: true }).limit(2000)).then(({ data: rows, error: saleError }) => {
+      if (saleError) { if (isSchemaError(saleError)) offerPriceColumn = false; return new Map<string, SaleItem[]>(); }
       offerPriceColumn = true;
-      return new Set((rows ?? []).map((row) => row.store_id));
-    }, () => new Set<string>());
+      const byStore = new Map<string, SaleItem[]>();
+      for (const row of (rows ?? []) as unknown as SaleRow[]) {
+        const price = itemPrices(row.fixed_price_minor ?? null, row.offer_price_minor ?? null);
+        if (price.oldPriceMinor == null || price.fixedPriceMinor == null) continue; // an offer that is not below the usual price is no offer
+        const list = byStore.get(row.store_id) ?? [];
+        list.push({ id: row.id, name: row.name, emoji: row.emoji, imageUri: row.image_path ? storeItemImageUrl(row.image_path) || null : null, wasMinor: price.oldPriceMinor, nowMinor: price.fixedPriceMinor, soldOutUntil: row.sold_out_until ?? null });
+        byStore.set(row.store_id, list);
+      }
+      return byStore;
+    }, () => new Map<string, SaleItem[]>());
   let { data, error } = await query(LIST_COLUMNS);
   if (error && isSchemaError(error)) ({ data, error } = await query(LIST_COLUMNS.replace('cover_path,', '')));
   // Older databases lack the newer columns: fall back step by step. Only for a missing column:
@@ -46,7 +57,7 @@ export async function fetchStores(): Promise<Store[]> {
   if (error && isSchemaError(error)) ({ data, error } = await query(LIST_COLUMNS.replace('cover_path,', '').replace('paused_until,', '').replace('logo_path,', '')));
   if (error) throw error;
   const onSale = await sale;
-  return mapStoreRows((data ?? []) as unknown as StoreRow[], storeLogoUrl, storeItemImageUrl, storeCoverUrl).map((store) => onSale.has(store.id) ? { ...store, sale: true } : store);
+  return mapStoreRows((data ?? []) as unknown as StoreRow[], storeLogoUrl, storeItemImageUrl, storeCoverUrl).map((store) => { const saleItems = onSale.get(store.id); return saleItems ? { ...store, sale: true, saleItems } : store; });
 }
 
 /** One store's menu. */

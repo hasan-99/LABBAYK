@@ -10,8 +10,8 @@ import { useStickySlot } from '@/lib/sticky-slot';
 import { useLivingLook } from '@/lib/app-look';
 import { flyToBasket, onBasketLanding, PopIn, Rise, setBasketAnchor, Springy } from '@/components/Motion';
 import {
-  AMOUNT_PRESETS, MAX_AMOUNT, MAX_LINE_QTY, MAX_WEIGHT_GRAMS, PRICE_BY_SHOP, STORE_KINDS, WEIGHT_PRESETS, activeOffers, amountLabel, earnedOffers, isFixedMenuStore, linesCount, lineValueLabel, parseWhole, qtyByItem, requestedAmount, weightLabel, filterStores, groupItems, normalizeArabic, acceptsOrders, hoursLabel, isOpenNow, isPaused, isSoldOut, pauseEndLabel, itemOf, kindLabel, offerProgress, opensLabel, perkText, untilLabel,
-  type Cart, type Store, type StoreIcon, type StoreKind, type StoreLine, type StoreMode, type StoreOffer, type StoreTone,
+  AMOUNT_PRESETS, MAX_AMOUNT, MAX_LINE_QTY, MAX_WEIGHT_GRAMS, PRICE_BY_SHOP, STORE_KINDS, WEIGHT_PRESETS, activeOffers, amountLabel, earnedOffers, isFixedMenuStore, linesCount, lineValueLabel, parseWhole, qtyByItem, requestedAmount, weightLabel, filterStores, groupItems, normalizeArabic, acceptsOrders, hoursLabel, isOpenNow, isPaused, isSoldOut, pauseEndLabel, itemOf, localItemImage, kindLabel, offerProgress, opensLabel, perkText, untilLabel,
+  type Cart, type SaleItem, type Store, type StoreIcon, type StoreKind, type StoreLine, type StoreMode, type StoreOffer, type StoreTone,
 } from '@/lib/stores';
 
 // Customer side of the partner stores: circles on the home page, the stores tab, one store page with
@@ -137,6 +137,64 @@ export function StoreCirclesRow({ stores, loading, theme, onOpenStore, onSeeAll 
       </>}
   </View>;
 }
+/**
+ * Home page: the items whose price went down, in ONE card that shows one item at a time and moves to the next by
+ * itself. However many offers there are it takes the room of one row, and with no offer it is not there at all.
+ * Only stores that take orders right now, and only items that are not sold out.
+ */
+const SALE_CARD_MAX = 8;
+export function HomeSaleCard({ stores, theme, onOpen }: { stores: Store[] | null; theme: Theme; onOpen: (storeId: string, itemId: string) => void }) {
+  const p = palettes[theme];
+  const now = useClock();
+  const reduce = useReduceMotion();
+  const list = useMemo(() => {
+    const open = (stores ?? []).filter((store) => acceptsOrders(store, now)).map((store) => ({ store, items: (store.saleItems ?? []).filter((item) => !isSoldOut(item, now)) }));
+    // one item of each store first, then their second items, so one store with many offers does not fill the card
+    const out: { store: Store; item: SaleItem }[] = [];
+    for (let round = 0; out.length < SALE_CARD_MAX && open.some((entry) => entry.items.length > round); round += 1) {
+      for (const entry of open) { if (entry.items[round] && out.length < SALE_CARD_MAX) out.push({ store: entry.store, item: entry.items[round] }); }
+    }
+    return out;
+  }, [stores, now]);
+  const count = list.length;
+  const [turn, setTurn] = useState(0);
+  const [fade] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    if (count < 2) return;
+    const id = setInterval(() => {
+      if (reduce) { setTurn((n) => n + 1); return; }
+      Animated.timing(fade, { toValue: 0, duration: 160, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(() => {
+        setTurn((n) => n + 1);
+        Animated.timing(fade, { toValue: 1, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+      });
+    }, 4000);
+    return () => { clearInterval(id); fade.setValue(1); };
+  }, [count, fade, reduce]);
+  if (!count) return null;
+  const at = turn % count;
+  const { store, item } = list[at];
+  const localPhoto = item.imageUri ? null : localItemImage(item.name, store.name);
+  return <View style={{ direction: 'rtl', marginBottom: 18, gap: 8 }}>
+    <Pressable onPress={() => onOpen(store.id, item.id)} accessibilityRole="button" accessibilityLabel={`خصم: ${item.name} من ${store.name}، ${amountLabel(item.nowMinor)} بدل ${amountLabel(item.wasMinor)}. افتح المحل`} android_ripple={{ color: 'rgba(183,255,48,0.12)' }} style={{ borderRadius: 18, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, overflow: 'hidden' }}>
+      <Animated.View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12, opacity: fade }}>
+        <View style={{ width: 52, height: 52, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+          <Text style={{ fontSize: 27 }}>{item.emoji}</Text>
+          {localPhoto || item.imageUri ? <StoreItemPhoto key={item.imageUri ?? item.name} uri={item.imageUri} source={localPhoto} /> : null}
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: '900' }}>{item.name}</Text>
+          <Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, fontWeight: '700' }}>من {store.name}</Text>
+        </View>
+        <View style={{ alignItems: 'flex-end', gap: 1 }}>
+          <Text style={{ color: p.muted, fontSize: 12, fontWeight: '700', textDecorationLine: 'line-through', fontVariant: ['tabular-nums'] }}>{amountLabel(item.wasMinor).replace(' ل.س', '')}</Text>
+          <Text style={{ color: SALE, fontSize: 17, fontWeight: '900', fontVariant: ['tabular-nums'] }}>{amountLabel(item.nowMinor)}</Text>
+        </View>
+      </Animated.View>
+    </Pressable>
+    {count > 1 ? <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: 'row', justifyContent: 'center', gap: 5 }}>{list.map((entry, index) => <View key={entry.item.id} style={{ width: index === at ? 16 : 6, height: 6, borderRadius: 3, backgroundColor: index === at ? SALE : p.border }} />)}</View> : null}
+  </View>;
+}
+
 // ---------------------------------------------------------------- the stores tab and a store page
 type FlowProps = {
   stores: Store[] | null; loading: boolean; failed: boolean; online: boolean; theme: Theme;
@@ -563,7 +621,9 @@ function StorePage({ store, theme, online, lines, onAddLine, onAddCustomLine, on
       (node as unknown as { measureLayout: (to: unknown, ok: (x: number, y: number) => void, fail: () => void) => void }).measureLayout(inner, (_x, y) => scrollRef?.current?.scrollTo({ y: Math.max(0, y - 24), animated: true }), () => undefined);
     }, 300);
   };
-  useEffect(() => { if (focusItemId) goToItem(focusItemId); }, [focusItemId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Opened on an item from outside (the home page's «خصم» card): wait until the menu holds it, then go to it once.
+  const focusReady = !!focusItemId && store.items.some((item) => item.id === focusItemId);
+  useEffect(() => { if (focusItemId && focusReady) goToItem(focusItemId); }, [focusItemId, focusReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return <Animated.View
     style={living ? { direction: 'rtl', transformOrigin: origin, opacity: enter.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0.35, 1, 1] }), transform: [{ scale: enter.interpolate({ inputRange: [0, 1], outputRange: [0.94, 1] }) }] } : { direction: 'rtl' }}
