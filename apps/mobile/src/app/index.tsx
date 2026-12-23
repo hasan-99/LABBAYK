@@ -31,6 +31,7 @@ import { AdminOrderBlocks } from '@/components/AdminOrderBlocks';
 import { DeliveryHoursCard, deliveryHoursSeen, useDeliveryHoursSummary } from '@/components/DeliveryHoursCard';
 import { closedCopy, useDeliveryStatus } from '@/lib/delivery-hours';
 import { AdminDutyBar, adminDutySeen } from '@/components/AdminDutyBar';
+import { OwnerAnalytics } from '@/components/OwnerAnalytics';
 import { AdminActivityPage } from '@/components/AdminActivity';
 import { FeatureVotesList, shamTripVoteListSeen } from '@/components/FeatureVotesPage';
 import { AdminTeamPage, removeDriverFromTeam, useAppOwner } from '@/components/AdminTeam';
@@ -2693,7 +2694,7 @@ function timeAgo(iso: string) {
 type AdminTabKey = 'orders' | 'drivers' | 'money' | 'stores';
 type AdminBadgeKey = AdminTabKey | 'account';
 type AdminBadgeSetter = (key: AdminBadgeKey, count: number) => void;
-type AdminPage = 'account' | 'accountEdit' | 'feedback' | 'reports' | 'offers' | 'announce' | 'blocks' | 'hours' | 'team' | 'activity' | 'downloads' | 'votes';
+type AdminPage = 'account' | 'accountEdit' | 'feedback' | 'reports' | 'offers' | 'announce' | 'blocks' | 'hours' | 'team' | 'activity' | 'analytics' | 'downloads' | 'votes';
 // What every admin screen needs from the workspace: whether the bottom bar covers the bottom of the screen.
 type AdminChrome = { tabBar: boolean };
 const AdminChromeContext = createContext<AdminChrome | null>(null);
@@ -3823,6 +3824,7 @@ function AdminAccountPage({ userId, email, owner, canAnnounce, canOffers, theme,
     </AdminGroup>
     {owner ? <AdminGroup title="صاحب التطبيق">
       <AdminListRow title="الأدمنية" hint="مين أدمن، مين متاح، والصلاحيات، وإضافة أو شيل أدمن" symbol={{ ios: 'person.2', android: 'group', web: 'group' }} onPress={() => onOpen('team')} />
+      <AdminListRow title="الإحصائيات" hint="حركة الزباين والعروض وصافي العمولة" symbol={{ ios: 'chart.bar.fill', android: 'bar_chart', web: 'bar_chart' }} onPress={() => onOpen('analytics')} />
       <AdminListRow title="سجل الأدمنية" hint="مين عمل شو وإيمتى" symbol={{ ios: 'list.bullet.rectangle', android: 'receipt_long', web: 'receipt_long' }} onPress={() => onOpen('activity')} />
     </AdminGroup> : null}
     <AdminGroup title="إعدادات العمل">
@@ -3994,6 +3996,7 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onRegi
     {page === 'accountEdit' ? <AdminTabShell title="تعديل الحساب" subtitle="" onBack={toAccount}><AdminAccountDetails palette={color} email={email} /><LoginPhoneCard palette={color} /></AdminTabShell> : null}
     {page === 'downloads' ? <AdminDownloadsPage onBack={toAccount} /> : null}
     {page === 'votes' ? <AdminVotesScreen theme={theme} onBack={toAccount} /> : null}
+    {owner && page === 'analytics' ? <OwnerAnalytics key={userId} palette={color} Shell={AdminTabShell} onBack={toAccount} openOrder={openOrder} /> : null}
     {page === 'activity' ? <AdminActivityScreen theme={theme} onBack={toAccount} /> : null}
     {page === 'feedback' ? <AdminFeedbackPage onBack={toAccount} onSeen={clearFeedbackBadge} /> : null}
     {page === 'reports' ? <AdminReportsPage userId={userId} onBack={toAccount} /> : null}
