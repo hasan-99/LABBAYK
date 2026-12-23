@@ -12,7 +12,11 @@ export type StoreItem = { id: string; category: string; name: string; unit: stri
   oldPriceMinor?: number | null };
 /** An item on an offer price, as the home page shows it: the menus themselves load only when a store is opened. */
 export type SaleItem = { id: string; name: string; emoji: string; imageUri: string | null; wasMinor: number; nowMinor: number; soldOutUntil: string | null };
-export type StoreOffer = { id: string; itemId: string; need: number; reward: string; emoji: string; endsAt: string | null };
+/** What the home page shows of an offer's item: the menus themselves load only when a store is opened. */
+export type OfferItem = { name: string; emoji: string; imageUri: string | null; soldOutUntil: string | null };
+export type StoreOffer = { id: string; itemId: string; need: number; reward: string; emoji: string; endsAt: string | null;
+  /** Missing on older saved copies and older databases: the offer then shows inside its store only. */
+  item?: OfferItem };
 export type Store = { id: string; name: string; kind: StoreKind; area: string; openHour: number; closeHour: number; tags: string[]; icon: StoreIcon; tone: StoreTone; logoUri: string | null;
   /** The wide cover photo the admin uploaded; missing (older saved copies) or null = the drawn cover. */
   coverUri?: string | null; pausedUntil: string | null; items: StoreItem[]; offers: StoreOffer[];
@@ -297,7 +301,7 @@ export function arabicLikePattern(query: string): string | null {
 
 // ---------- Rows from the database ----------
 export type ItemRow = { id: string; category: string; name: string; unit: string; description: string | null; emoji: string; image_path?: string | null; sort_order: number; sold_out_until?: string | null; fixed_price_minor?: number | null; offer_price_minor?: number | null; created_at?: string };
-type OfferRow = { id: string; item_id: string; need: number; reward: string; emoji: string; ends_at: string | null; created_at?: string };
+type OfferRow = { id: string; item_id: string; need: number; reward: string; emoji: string; ends_at: string | null; created_at?: string; store_items?: { name: string; emoji: string; image_path?: string | null; sold_out_until?: string | null } | null };
 export type StoreRow = { id: string; name: string; kind: string; area: string; open_hour: number; close_hour: number; tags: string[] | null; icon: string; tone: string; logo_path?: string | null; cover_path?: string | null; paused_until?: string | null; sort_order?: number; created_at?: string; store_items?: ItemRow[] | null; store_offers?: OfferRow[] | null };
 const KIND_KEYS = new Set<string>(STORE_KINDS.map((k) => k.key));
 const ICON_KEYS = new Set<string>(STORE_ICONS.map((i) => i.key));
@@ -312,7 +316,8 @@ export function mapStoreRows(rows: StoreRow[], logoUrl: (path: string) => string
     tone: (STORE_TONES as string[]).includes(row.tone) ? (row.tone as StoreTone) : 'lime',
     items: mapItemRows(row.store_items ?? [], itemImageUrl, row.name),
     offers: [...(row.store_offers ?? [])].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''))
-      .map((o) => ({ id: o.id, itemId: o.item_id, need: o.need, reward: o.reward, emoji: o.emoji, endsAt: o.ends_at })),
+      .map((o) => ({ id: o.id, itemId: o.item_id, need: o.need, reward: o.reward, emoji: o.emoji, endsAt: o.ends_at,
+        ...(o.store_items && typeof o.store_items.name === 'string' ? { item: { name: o.store_items.name, emoji: o.store_items.emoji, imageUri: o.store_items.image_path ? itemImageUrl(o.store_items.image_path) || null : null, soldOutUntil: o.store_items.sold_out_until ?? null } } : null) })),
   }));
 }
 /** The price to pay and, while an offer is on, the usual price beside it. An offer that is not below the usual price is ignored. */

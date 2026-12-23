@@ -11,7 +11,7 @@ import { useLivingLook } from '@/lib/app-look';
 import { flyToBasket, onBasketLanding, PopIn, Rise, setBasketAnchor, Springy } from '@/components/Motion';
 import {
   AMOUNT_PRESETS, MAX_AMOUNT, MAX_LINE_QTY, MAX_WEIGHT_GRAMS, PRICE_BY_SHOP, STORE_KINDS, WEIGHT_PRESETS, activeOffers, amountLabel, earnedOffers, isFixedMenuStore, linesCount, lineValueLabel, parseWhole, qtyByItem, requestedAmount, weightLabel, filterStores, groupItems, normalizeArabic, acceptsOrders, hoursLabel, isOpenNow, isPaused, isSoldOut, pauseEndLabel, itemOf, localItemImage, kindLabel, offerProgress, opensLabel, perkText, untilLabel,
-  type Cart, type SaleItem, type Store, type StoreIcon, type StoreKind, type StoreLine, type StoreMode, type StoreOffer, type StoreTone,
+  type Cart, type Store, type StoreIcon, type StoreKind, type StoreLine, type StoreMode, type StoreOffer, type StoreTone,
 } from '@/lib/stores';
 
 // Customer side of the partner stores: circles on the home page, the stores tab, one store page with
@@ -143,16 +143,21 @@ export function StoreCirclesRow({ stores, loading, theme, onOpenStore, onSeeAll 
  * Only stores that take orders right now, and only items that are not sold out.
  */
 const SALE_CARD_MAX = 8;
+type HomeOffer = { key: string; store: Store; itemId: string; name: string; emoji: string; imageUri: string | null } & ({ kind: 'sale'; wasMinor: number; nowMinor: number } | { kind: 'gift'; need: number; reward: string; rewardEmoji: string });
 export function HomeSaleCard({ stores, theme, onOpen }: { stores: Store[] | null; theme: Theme; onOpen: (storeId: string, itemId: string) => void }) {
   const p = palettes[theme];
   const now = useClock();
   const reduce = useReduceMotion();
   const list = useMemo(() => {
-    const open = (stores ?? []).filter((store) => acceptsOrders(store, now)).map((store) => ({ store, items: (store.saleItems ?? []).filter((item) => !isSoldOut(item, now)) }));
-    // one item of each store first, then their second items, so one store with many offers does not fill the card
-    const out: { store: Store; item: SaleItem }[] = [];
-    for (let round = 0; out.length < SALE_CARD_MAX && open.some((entry) => entry.items.length > round); round += 1) {
-      for (const entry of open) { if (entry.items[round] && out.length < SALE_CARD_MAX) out.push({ store: entry.store, item: entry.items[round] }); }
+    const open = (stores ?? []).filter((store) => acceptsOrders(store, now)).map((store): HomeOffer[] => [
+      // a store's gift offers («اطلب 2 وخد …») first, then its price cuts
+      ...activeOffers(store, now).flatMap((offer): HomeOffer[] => offer.item && !isSoldOut(offer.item, now) ? [{ kind: 'gift', key: `gift:${offer.id}`, store, itemId: offer.itemId, name: offer.item.name, emoji: offer.item.emoji, imageUri: offer.item.imageUri, need: offer.need, reward: offer.reward, rewardEmoji: offer.emoji }] : []),
+      ...(store.saleItems ?? []).filter((item) => !isSoldOut(item, now)).map((item): HomeOffer => ({ kind: 'sale', key: `sale:${item.id}`, store, itemId: item.id, name: item.name, emoji: item.emoji, imageUri: item.imageUri, wasMinor: item.wasMinor, nowMinor: item.nowMinor })),
+    ]);
+    // one offer of each store first, then their second ones, so one store with many offers does not fill the card
+    const out: HomeOffer[] = [];
+    for (let round = 0; out.length < SALE_CARD_MAX && open.some((entries) => entries.length > round); round += 1) {
+      for (const entries of open) { if (entries[round] && out.length < SALE_CARD_MAX) out.push(entries[round]); }
     }
     return out;
   }, [stores, now]);
@@ -172,26 +177,32 @@ export function HomeSaleCard({ stores, theme, onOpen }: { stores: Store[] | null
   }, [count, fade, reduce]);
   if (!count) return null;
   const at = turn % count;
-  const { store, item } = list[at];
-  const localPhoto = item.imageUri ? null : localItemImage(item.name, store.name);
+  const entry = list[at];
+  const { store } = entry;
+  const localPhoto = entry.imageUri ? null : localItemImage(entry.name, store.name);
+  const title = entry.kind === 'gift' && entry.need > 1 ? `${entry.need} × ${entry.name}` : entry.name;
+  const label = entry.kind === 'gift' ? `عرض: اطلب ${title} من ${store.name} وخد ${entry.reward}. افتح المحل` : `خصم: ${entry.name} من ${store.name}، ${amountLabel(entry.nowMinor)} بدل ${amountLabel(entry.wasMinor)}. افتح المحل`;
   return <View style={{ direction: 'rtl', marginBottom: 18, gap: 8 }}>
-    <Pressable onPress={() => onOpen(store.id, item.id)} accessibilityRole="button" accessibilityLabel={`خصم: ${item.name} من ${store.name}، ${amountLabel(item.nowMinor)} بدل ${amountLabel(item.wasMinor)}. افتح المحل`} android_ripple={{ color: 'rgba(183,255,48,0.12)' }} style={{ borderRadius: 18, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, overflow: 'hidden' }}>
+    <Pressable onPress={() => onOpen(store.id, entry.itemId)} accessibilityRole="button" accessibilityLabel={label} android_ripple={{ color: 'rgba(183,255,48,0.12)' }} style={{ borderRadius: 18, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, overflow: 'hidden' }}>
       <Animated.View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12, opacity: fade }}>
         <View style={{ width: 52, height: 52, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-          <Text style={{ fontSize: 27 }}>{item.emoji}</Text>
-          {localPhoto || item.imageUri ? <StoreItemPhoto key={item.imageUri ?? item.name} uri={item.imageUri} source={localPhoto} /> : null}
+          <Text style={{ fontSize: 27 }}>{entry.emoji}</Text>
+          {localPhoto || entry.imageUri ? <StoreItemPhoto key={entry.imageUri ?? entry.name} uri={entry.imageUri} source={localPhoto} /> : null}
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: '900' }}>{item.name}</Text>
+          <Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: '900' }}>{title}</Text>
           <Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, fontWeight: '700' }}>من {store.name}</Text>
         </View>
-        <View style={{ alignItems: 'flex-end', gap: 1 }}>
-          <Text style={{ color: p.muted, fontSize: 12, fontWeight: '700', textDecorationLine: 'line-through', fontVariant: ['tabular-nums'] }}>{amountLabel(item.wasMinor).replace(' ل.س', '')}</Text>
-          <Text style={{ color: SALE, fontSize: 17, fontWeight: '900', fontVariant: ['tabular-nums'] }}>{amountLabel(item.nowMinor)}</Text>
-        </View>
+        {entry.kind === 'gift' ? <View style={{ alignItems: 'flex-end', gap: 3, maxWidth: '44%' }}>
+          <View style={{ paddingHorizontal: 8, paddingVertical: 1, borderRadius: 8, backgroundColor: p.tint }}><Text style={{ color: p.accent, fontSize: 11, fontWeight: '900' }}>هدية</Text></View>
+          <Text numberOfLines={1} style={{ color: p.accent, fontSize: 15, fontWeight: '900' }}>{entry.rewardEmoji} {entry.reward}</Text>
+        </View> : <View style={{ alignItems: 'flex-end', gap: 1 }}>
+          <Text style={{ color: p.muted, fontSize: 12, fontWeight: '700', textDecorationLine: 'line-through', fontVariant: ['tabular-nums'] }}>{amountLabel(entry.wasMinor).replace(' ل.س', '')}</Text>
+          <Text style={{ color: SALE, fontSize: 17, fontWeight: '900', fontVariant: ['tabular-nums'] }}>{amountLabel(entry.nowMinor)}</Text>
+        </View>}
       </Animated.View>
     </Pressable>
-    {count > 1 ? <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: 'row', justifyContent: 'center', gap: 5 }}>{list.map((entry, index) => <View key={entry.item.id} style={{ width: index === at ? 16 : 6, height: 6, borderRadius: 3, backgroundColor: index === at ? SALE : p.border }} />)}</View> : null}
+    {count > 1 ? <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: 'row', justifyContent: 'center', gap: 5 }}>{list.map((item, index) => <View key={item.key} style={{ width: index === at ? 16 : 6, height: 6, borderRadius: 3, backgroundColor: index !== at ? p.border : item.kind === 'gift' ? p.accent : SALE }} />)}</View> : null}
   </View>;
 }
 

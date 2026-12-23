@@ -18,6 +18,10 @@ const REALTIME_DEBOUNCE_MS = 2000;
 const STALE_OK_MS = 24 * 60 * 60 * 1000;
 const MENU_STALE_OK_MS = 3 * 24 * 60 * 60 * 1000;
 const LIST_COLUMNS = 'id,name,kind,area,open_hour,close_hour,tags,icon,tone,logo_path,cover_path,paused_until,sort_order,created_at,store_offers(id,item_id,need,reward,emoji,ends_at,created_at)';
+// Each offer with the little the home page shows of its item, inside the same request. Asked for first, and
+// dropped for good when this database cannot join the two.
+const LIST_COLUMNS_WITH_OFFER_ITEM = LIST_COLUMNS.replace('ends_at,created_at)', 'ends_at,created_at,store_items(name,emoji,image_path,sold_out_until))');
+let offerItemJoin: boolean | null = null;
 const ITEM_COLUMNS = 'id,store_id,category,name,unit,description,emoji,image_path,sort_order,sold_out_until,fixed_price_minor,created_at';
 // The offer price comes with a newer database: asked for first, dropped when the column is missing.
 const ITEM_COLUMNS_WITH_OFFER = `${ITEM_COLUMNS},offer_price_minor`;
@@ -49,7 +53,11 @@ export async function fetchStores(): Promise<Store[]> {
       }
       return byStore;
     }, () => new Map<string, SaleItem[]>());
-  let { data, error } = await query(LIST_COLUMNS);
+  let { data, error } = await query(offerItemJoin === false ? LIST_COLUMNS : LIST_COLUMNS_WITH_OFFER_ITEM);
+  if (offerItemJoin !== false) {
+    if (!error) offerItemJoin = true;
+    else if (isSchemaError(error) || error.code === 'PGRST201') { if (offerItemJoin === null) offerItemJoin = false; ({ data, error } = await query(LIST_COLUMNS)); }
+  }
   if (error && isSchemaError(error)) ({ data, error } = await query(LIST_COLUMNS.replace('cover_path,', '')));
   // Older databases lack the newer columns: fall back step by step. Only for a missing column:
   // a network failure or timeout is thrown straight away instead of repeating the slow request.
@@ -91,14 +99,15 @@ export async function fetchStoreItems(storeId: string, storeName?: string): Prom
 
 /**
  * Whether a changed menu row changes what the store list says about offers (the «تخفيضات» badge and the home
- * page's «خصم» card): the row is on an offer price now, or the list still shows it as one.
+ * page's offers card): the row is on an offer price now, the list still shows it as one, or a gift offer shown
+ * on the home page is tied to it.
  */
 export function itemChangeTouchesSales(list: Store[] | null, payload: { new: unknown; old: unknown }): boolean {
   const row = (payload.new ?? {}) as { id?: unknown; offer_price_minor?: unknown };
   const old = (payload.old ?? {}) as { id?: unknown };
   if (row.offer_price_minor != null) return true;
   const itemId = typeof row.id === 'string' ? row.id : typeof old.id === 'string' ? old.id : null;
-  return !!itemId && (list ?? []).some((store) => store.saleItems?.some((item) => item.id === itemId));
+  return !!itemId && (list ?? []).some((store) => store.saleItems?.some((item) => item.id === itemId) || store.offers.some((offer) => offer.itemId === itemId && !!offer.item));
 }
 
 type Menu = { items: StoreItem[]; at: number };
