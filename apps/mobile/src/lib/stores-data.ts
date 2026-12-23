@@ -73,6 +73,18 @@ export async function fetchStoreItems(storeId: string, storeName?: string): Prom
   return mapItemRows((data ?? []) as unknown as ItemRow[], storeItemImageUrl, storeName);
 }
 
+/**
+ * Whether a changed menu row changes what the store list says about offers (the «تخفيضات» badge and the home
+ * page's «خصم» card): the row is on an offer price now, or the list still shows it as one.
+ */
+export function itemChangeTouchesSales(list: Store[] | null, payload: { new: unknown; old: unknown }): boolean {
+  const row = (payload.new ?? {}) as { id?: unknown; offer_price_minor?: unknown };
+  const old = (payload.old ?? {}) as { id?: unknown };
+  if (row.offer_price_minor != null) return true;
+  const itemId = typeof row.id === 'string' ? row.id : typeof old.id === 'string' ? old.id : null;
+  return !!itemId && (list ?? []).some((store) => store.saleItems?.some((item) => item.id === itemId));
+}
+
 type Menu = { items: StoreItem[]; at: number };
 export type StoresState = {
   stores: Store[] | null; loading: boolean; failed: boolean; refresh: (force?: boolean) => Promise<void>;
@@ -87,6 +99,8 @@ export function useStores(userId: string, enabled = true): StoresState {
   const [menus, setMenus] = useState<Record<string, Menu>>({});
   const [menuFailed, setMenuFailed] = useState<Record<string, boolean>>({});
   const menusRef = useRef<Record<string, Menu>>({});
+  const listRef = useRef<Store[] | null>(list);
+  useEffect(() => { listRef.current = list; }, [list]);
   const menuRequests = useRef(new Map<string, Promise<void>>());
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -152,6 +166,7 @@ export function useStores(userId: string, enabled = true): StoresState {
       const row = (payload.new ?? {}) as { store_id?: unknown };
       const old = (payload.old ?? {}) as { store_id?: unknown };
       const storeId = typeof row.store_id === 'string' ? row.store_id : typeof old.store_id === 'string' ? old.store_id : null;
+      if (itemChangeTouchesSales(listRef.current, payload)) refreshSoon(); // the offers shown from the list follow at once
       if (!storeId) return;
       if (!menusRef.current[storeId]) return;
       const pending = menuTimers.get(storeId);
