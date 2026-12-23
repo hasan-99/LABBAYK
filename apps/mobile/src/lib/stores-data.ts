@@ -60,6 +60,22 @@ export async function fetchStores(): Promise<Store[]> {
   return mapStoreRows((data ?? []) as unknown as StoreRow[], storeLogoUrl, storeItemImageUrl, storeCoverUrl).map((store) => { const saleItems = onSale.get(store.id); return saleItems ? { ...store, sale: true, saleItems } : store; });
 }
 
+/**
+ * What these items cost the customer right now (the offer price while one is on). One small request, made right
+ * before an order from a store is sent. Null when it could not be read in time: sending never waits on it for long.
+ */
+export async function fetchItemPrices(itemIds: string[], timeoutMs = 4000): Promise<Map<string, number | null> | null> {
+  if (!supabase || !itemIds.length) return null;
+  const read = async (): Promise<Map<string, number | null> | null> => {
+    const query = (columns: string) => supabase!.from('store_items').select(columns).in('id', itemIds.slice(0, 100));
+    let { data, error } = await query(offerPriceColumn === false ? 'id,fixed_price_minor' : 'id,fixed_price_minor,offer_price_minor');
+    if (error && isSchemaError(error) && offerPriceColumn !== false) { offerPriceColumn = false; ({ data, error } = await query('id,fixed_price_minor')); }
+    if (error) return null;
+    return new Map(((data ?? []) as unknown as { id: string; fixed_price_minor: number | null; offer_price_minor?: number | null }[]).map((row) => [row.id, itemPrices(row.fixed_price_minor ?? null, row.offer_price_minor ?? null).fixedPriceMinor]));
+  };
+  try { return await Promise.race([read(), new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs))]); } catch { return null; }
+}
+
 /** One store's menu. */
 export async function fetchStoreItems(storeId: string, storeName?: string): Promise<StoreItem[]> {
   if (!supabase) throw new Error('not configured');

@@ -3,7 +3,9 @@ import { getOfflineItem, removeOfflineItem, setOfflineItem } from './offline-sto
 
 export type CustomerOrderImageDraft = { id: string; mimeType: string; extension: string; uploaded: boolean };
 /** The partner store an order is for, so a draft restored after the app was closed is still an order from that store. */
-export type CustomerOrderStoreDraft = { block: string; store: string; storeId: string; summary: string };
+export type CustomerOrderStoreDraft = { block: string; store: string; storeId: string; summary: string;
+  /** The fixed-price items the block was written with, so the prices can be checked again right before sending. */
+  priced?: { itemId: string; name: string; value: number }[] };
 export type CustomerOrderDraft = {
   schemaVersion: 1;
   savedAt: string;
@@ -62,7 +64,8 @@ export const loadCustomerOrderDraft = (userId: string) => enqueue(async (): Prom
     const storeOrder = so && typeof so === 'object' && typeof so.block === 'string' && so.block.length > 0 && so.block.length <= 3000 && draft.request.startsWith(so.block)
       && typeof so.store === 'string' && so.store.length <= 120 && typeof so.summary === 'string' && so.summary.length <= 300
       && typeof so.storeId === 'string' && /^[a-f0-9-]{36}$/i.test(so.storeId)
-      ? { block: so.block, store: so.store, storeId: so.storeId, summary: so.summary } : undefined;
+      ? { block: so.block, store: so.store, storeId: so.storeId, summary: so.summary,
+          priced: Array.isArray(so.priced) ? so.priced.filter((line) => line && typeof line.itemId === 'string' && typeof line.name === 'string' && line.name.length <= 200 && Number.isSafeInteger(line.value) && line.value > 0).slice(0, 100).map((line) => ({ itemId: line.itemId, name: line.name, value: line.value })) : undefined } : undefined;
     return { schemaVersion: 1, savedAt: new Date(savedAt).toISOString(), request: draft.request, addressId: draft.addressId, idempotencyKey: draft.idempotencyKey, pendingOrderId, images, storeOrder };
   } catch {
     // This catch only covers parsing/validation. Storage read failures are handled above.

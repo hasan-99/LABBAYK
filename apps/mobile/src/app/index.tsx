@@ -39,7 +39,7 @@ import { permissionRefusal, useAdminAccess } from '@/lib/admin-access';
 import { DownloadCountsTable, downloadCountsHint, downloadCountsSeen, useDownloadCounts } from '@/components/DownloadCountsCard';
 import { LoginPhoneCard } from '@/components/LoginPhoneCard';
 import { LoginEmailCard } from '@/components/LoginEmailCard';
-import { clearCustomerOrderDraft, clearCustomerOrdersSnapshot, loadCustomerOrderDraft, loadCustomerOrdersSnapshot, saveCustomerOrderDraft, saveCustomerOrdersSnapshot, type CustomerOrderImageDraft, type CustomerOrderSnapshot } from '@/lib/customer-order-draft';
+import { clearCustomerOrderDraft, clearCustomerOrdersSnapshot, loadCustomerOrderDraft, loadCustomerOrdersSnapshot, saveCustomerOrderDraft, saveCustomerOrdersSnapshot, type CustomerOrderImageDraft, type CustomerOrderSnapshot, type CustomerOrderStoreDraft } from '@/lib/customer-order-draft';
 import { clearDriverOrdersSnapshot, loadDriverOrdersSnapshot, saveDriverOrdersSnapshot } from '@/lib/driver-orders-cache';
 import { checkPushStatus, ensureAndroidAlertChannels, enablePushNotifications, hasRegisteredPushToken, peekPushFailureStage, peekPushStatus, refreshPushRegistrationIfDue, subscribePushStatus, unregisterPushNotifications, webNotificationPermission, type PushFailureStage, type PushRegistrationResult } from '@/lib/push-notifications';
 import { AuthScreen, PasswordRecoveryScreen, type PasswordStep } from '@/components/AuthScreen';
@@ -69,12 +69,12 @@ import { useLivingLook } from '@/lib/app-look';
 import { ToastProvider, useAppToast, useToastMessage } from '@/components/Toast';
 import { OnboardingFlow } from '@/components/Onboarding';
 import { HomeSaleCard, StoreBasket, StoreCelebration, StoreCirclesRow, StoreLogoBadge, StoresFlow, type Celebration } from '@/components/Stores';
-import { useStores } from '@/lib/stores-data';
+import { fetchItemPrices, useStores } from '@/lib/stores-data';
 import { AdminStoresPage } from '@/components/AdminStores';
 import { MyStoreCard, MyStorePage } from '@/components/MyStore';
 import { AcceptForStoreSheet, MyStoreOrdersBar, MyStoreOrdersPage, SHOP_OWNER_EVENTS, useMyStoreOrders } from '@/components/MyStoreOrders';
 import { onRoleRefresh } from '@/lib/role-refresh';
-import { addCustomLine, addLine, buildOrderBlock, changeLineQty, earnedOffers, isSoldOut, lineDetailLabel, orderTextTotal, parseOrderText, qtyByItem, setLineNote, stripOrderBlock, type Store, type StoreLine, type StoreMode } from '@/lib/stores';
+import { addCustomLine, addLine, buildOrderBlock, changeLineQty, earnedOffers, isSoldOut, lineDetailLabel, orderTextTotal, parseOrderText, priceChangeNotice, pricedLines, qtyByItem, repriceLines, repriceOrderBlock, setLineNote, stripOrderBlock, type Store, type StoreLine, type StoreMode } from '@/lib/stores';
 import { AppExtrasSection } from '@/components/AppExtrasSection';
 import { DriverJoinCard } from '@/components/DriverJoin';
 import { WelcomeOfferModal, WelcomeOfferStrip, isFreeDelivery, markWelcomeOfferSeen, ordersLabel, wasWelcomeOfferSeen, type WelcomeOffer } from '@/components/WelcomeOffer';
@@ -5155,7 +5155,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [storeCart, setStoreCart] = useState<{ storeId: string | null; lines: StoreLine[] }>({ storeId: null, lines: [] });
   const [celebration, setCelebration] = useState<Celebration | null>(null);
   const celebrationSeq = useRef(0);
-  const [storeOrder, setStoreOrder] = useState<{ block: string; store: string; storeId: string; summary: string } | null>(null);
+  const [storeOrder, setStoreOrder] = useState<CustomerOrderStoreDraft | null>(null);
   const [tab, setTab] = useState(() => inviteToken ? 'profile' : 'home');
   const [tabHistory, setTabHistory] = useState<string[]>([]);
   const handledOpenOrderId = useRef<string | null>(null);
@@ -5238,6 +5238,18 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       setRequestMessage(notice);
     });
   }, [openStoreObj, storeCart, setRequestMessage]);
+  // A price that moved while the item sat in the basket (an offer started or ended) is brought to today's price,
+  // and the customer is told: the basket never orders at a price the shop no longer has.
+  useEffect(() => {
+    if (!openStoreObj || storeCart.storeId !== openStoreObj.id || !storeCart.lines.length) return;
+    const { changes } = repriceLines(openStoreObj, storeCart.lines);
+    if (!changes.length) return;
+    const store = openStoreObj;
+    void Promise.resolve().then(() => {
+      setStoreCart((cart) => cart.storeId === store.id ? { ...cart, lines: repriceLines(store, cart.lines).lines } : cart);
+      setRequestMessage(priceChangeNotice(changes, 'عدّلناه بسلتك.'));
+    });
+  }, [openStoreObj, storeCart, setRequestMessage]);
   // The basket survives closing the app (or the system killing it on a low-memory phone) for two days.
   const cartRestored = useRef(false);
   useEffect(() => {
@@ -5294,7 +5306,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     const previous = storeOrder?.block ?? '';
     draftDirty.current = true;
     setRequest((current) => text + stripOrderBlock(current, previous));
-    setStoreOrder({ block: text, store: store.name, storeId: store.id, summary: `${count} ${count === 1 ? 'صنف' : 'أصناف'}${gifts.length ? ' + ' + gifts.map((gift) => `${gift.emoji} ${gift.reward}`).join('، ') : ''}` });
+    setStoreOrder({ block: text, store: store.name, storeId: store.id, priced: pricedLines(store, linesForOpenStore), summary: `${count} ${count === 1 ? 'صنف' : 'أصناف'}${gifts.length ? ' + ' + gifts.map((gift) => `${gift.emoji} ${gift.reward}`).join('، ') : ''}` });
     setStoreCart({ storeId: null, lines: [] }); setOpenStoreId(null);
     scrollToSendRef.current = true;
     navigate('home');
@@ -5703,11 +5715,35 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     : !pendingOrderId && !addressReadyForOrder ? 'أضف عنوان تسليم بدمشق أو ريف دمشق حتى نكمل الطلب.'
     : !pendingOrderId && (!addressId || !request.trim()) ? 'اختار العنوان واكتب تفاصيل طلبك.'
     : closedForNewOrder && closed ? `${closed.title}. ${closed.detail}.` : '';
+  // An order from a store was written with the prices of the moment it left the basket. Right before it is sent the
+  // prices are read once more: if one moved, the order text is corrected, the customer is told, and nothing is sent
+  // until they press send again. A check that cannot finish in a few seconds never holds the order back.
+  const priceCheck = useRef<{ block: string; at: number; result: Promise<boolean> } | null>(null);
+  const checkStorePrices = (): Promise<boolean> => {
+    const order = storeOrder;
+    if (!order?.priced?.length || pendingOrderId) return Promise.resolve(false);
+    const running = priceCheck.current;
+    if (running && running.block === order.block && Date.now() - running.at < 60_000) return running.result;
+    const result = fetchItemPrices([...new Set(order.priced.map((line) => line.itemId))]).then((current) => {
+      if (!current) { if (priceCheck.current?.result === result) priceCheck.current = null; return false; }
+      const fixed = repriceOrderBlock(order.block, order.priced ?? [], current);
+      if (!fixed.changes.length) return false;
+      draftDirty.current = true;
+      setRequest((text) => text.startsWith(order.block) ? fixed.block + text.slice(order.block.length) : text);
+      setStoreOrder((now) => now && now.block === order.block ? { ...now, block: fixed.block, priced: fixed.priced } : now);
+      setConfirm((now) => now === 'ask' ? null : now);
+      setRequestMessage(priceChangeNotice(fixed.changes, 'عدّلنا طلبك، راجعو وارجع اكبس إرسال.'));
+      return true;
+    });
+    priceCheck.current = { block: order.block, at: Date.now(), result };
+    return result;
+  };
   // A new order is checked by the customer first (address + order); finishing or repeating one already sent is not asked again.
   const askBeforeSending = () => {
     const blocker = sendBlocker();
     if (blocker) { setRequestMessage(blocker); if (living && !pendingOrderId && !request.trim()) shakeOrderField(); return; }
     Keyboard.dismiss(); setRequestMessage(''); setConfirm('ask');
+    void checkStorePrices(); // the window opens at once; a moved price closes it again with the corrected order
   };
   const submitOrder = async () => {
     const blocker = sendBlocker();
@@ -5715,6 +5751,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (!supabase) return;
     // Feedback first: the button switches to its busy state before any storage or network work.
     setSending(true); setRequestMessage('');
+    if (await checkStorePrices()) { setSending(false); return; }
     await saveCustomerOrderDraft(userId, { storeOrder: storeOrder ?? undefined, schemaVersion: 1, savedAt: new Date().toISOString(), request, addressId, idempotencyKey: requestKey.current, pendingOrderId: pendingOrderId || undefined, images: orderImages.map(({ id, mimeType, extension, uploaded }) => ({ id, mimeType, extension, uploaded })) }).catch(() => setDraftSaveError(true));
     let orderId = pendingOrderId;
     if (!orderId) {

@@ -197,6 +197,51 @@ export function buildOrderBlock(store: Store, lines: StoreLine[], now: Date = ne
   for (const offer of gifts) out.push(`• ${offer.emoji} ${offer.reward} (عرض: ${offerTitle(store, offer)})`);
   return { text: out.length ? `${out.join('\n')}\n` : '', count: linesCount(kept), gifts };
 }
+/** A fixed-price item as the order block was written with it. */
+export type PricedLine = { itemId: string; name: string; value: number };
+export type PriceChange = { name: string; from: number; to: number };
+/** The fixed-price lines of a basket, as remembered beside the order block. */
+export function pricedLines(store: Store, lines: StoreLine[], now: Date = new Date()): PricedLine[] {
+  const seen = new Set<string>(); const out: PricedLine[] = [];
+  for (const line of lines) {
+    const item = itemOf(store, line.itemId);
+    if (line.mode !== 'fixed' || line.customName || !item || line.qty <= 0 || line.value <= 0 || isSoldOut(item, now)) continue;
+    const key = `${line.itemId}:${line.value}`;
+    if (!seen.has(key)) { seen.add(key); out.push({ itemId: line.itemId, name: item.name, value: line.value }); }
+  }
+  return out;
+}
+/** Basket lines whose item now costs something else, with the lines brought to today's price. */
+export function repriceLines(store: Store, lines: StoreLine[]): { lines: StoreLine[]; changes: PriceChange[] } {
+  const changes: PriceChange[] = [];
+  const next = lines.map((line) => {
+    if (line.mode !== 'fixed' || line.customName) return line;
+    const item = itemOf(store, line.itemId); const price = item?.fixedPriceMinor;
+    if (!item || price == null || price <= 0 || price === line.value) return line;
+    if (!changes.some((change) => change.name === item.name && change.from === line.value)) changes.push({ name: item.name, from: line.value, to: price });
+    return { ...line, value: price };
+  });
+  return { lines: changes.length ? next : lines, changes };
+}
+/**
+ * An order block written earlier, brought to today's prices: `current` is what each item costs now (missing = unknown,
+ * left alone). Only the price written after the item's own name is replaced, nothing the customer typed.
+ */
+export function repriceOrderBlock(block: string, priced: PricedLine[], current: Map<string, number | null>): { block: string; priced: PricedLine[]; changes: PriceChange[] } {
+  const changes: PriceChange[] = []; let text = block;
+  const next = priced.map((line) => {
+    const price = current.get(line.itemId);
+    if (price == null || price <= 0 || price === line.value) return line;
+    const old = `× ${line.name} — ${amountLabel(line.value)}`;
+    if (!text.includes(old)) return line;
+    text = text.split(old).join(`× ${line.name} — ${amountLabel(price)}`);
+    changes.push({ name: line.name, from: line.value, to: price });
+    return { ...line, value: price };
+  });
+  return { block: text, priced: next, changes };
+}
+/** What the customer is told about prices that moved. */
+export const priceChangeNotice = (changes: PriceChange[], tail: string) => `${changes.map((change) => `سعر ${change.name} تغيّر من ${amountLabel(change.from)} لـ ${amountLabel(change.to)}`).join('، ')}. ${tail}`;
 export type OrderTextItem = { qty: string; name: string; detail: string; note: string };
 /** Reads an order request back into its item lines (as buildOrderBlock wrote them) and whatever the customer typed around them. */
 export function parseOrderText(body: string): { items: OrderTextItem[]; extra: string } {
