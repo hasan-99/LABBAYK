@@ -55,6 +55,7 @@ import { PhotoPickerHost } from '@/components/PhotoPickerHost';
 import { cacheKey, clearUserCache, createRefreshScheduler, isFresh, readMemory, readPersisted, writeMemory, writePersisted } from '@/lib/data-cache';
 import { loadAppBoot, sharedAppBoot } from '@/lib/app-boot';
 import { failureKind, useRetryWhile, withRetry } from '@/lib/net-retry';
+import { editedOrderBlock, sendNewOrder, storeOrderUnavailable } from '@/lib/store-order-link';
 import { isNetworkError, isSchemaError } from '@/lib/postgrest-errors';
 import { OnScrollEnd, ScrollEndProvider, useOnScrollEnd, useScrollEndHub } from '@/lib/scroll-end';
 import { createStickySlot, StickySlotHost, StickySlotProvider } from '@/lib/sticky-slot';
@@ -5367,7 +5368,11 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   };
   const changeRequestText = (value: string) => {
     draftDirty.current = true; setRequest(value);
-    if (storeOrder && !value.startsWith(storeOrder.block)) setStoreOrder(null);
+    if (!storeOrder) return;
+    // The order stays tied to its store while any of its lines is left, also when the customer types inside them.
+    const block = editedOrderBlock(request, storeOrder.block, value);
+    if (block === null) setStoreOrder(null);
+    else if (block !== storeOrder.block) setStoreOrder({ ...storeOrder, block });
   };
   const continueStoreOrder = () => {
     const store = openStoreObj; if (!store) return;
@@ -5829,8 +5834,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       // An order built from a partner store is tied to that store (the driver buys it there); everything else is the usual order.
       const client = supabase;
       // The server keeps one order per request key, so a busy server or a lost answer is retried safely.
-      let sent = await withRetry(() => storeOrder ? client.rpc('create_store_order', { p_store_id: storeOrder.storeId, ...orderArgs }) : client.rpc('create_customer_order', orderArgs));
-      if (storeOrder && sent.result.error && /create_store_order|schema cache|Could not find the function/i.test(sent.result.error.message)) sent = await withRetry(() => client.rpc('create_customer_order', orderArgs));
+      // A store order that fails stays a store order (it is never sent again as an ordinary one): the draft is kept and the customer sends again.
+      const sent = await sendNewOrder((call) => call.fn === 'create_store_order' ? client.rpc('create_store_order', call.args) : client.rpc('create_customer_order', call.args), withRetry, storeOrder?.storeId, orderArgs);
       const { data, error } = sent.result;
       const sendKind = failureKind(sent.result);
       if (error || !data) {
@@ -5859,7 +5864,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
         // Delivery closed in the meantime: nothing was saved, the request stays, and the home shows why.
         const closedRejected = reason.includes('Delivery is closed');
         if (closedRejected) { delivery.refresh(); }
-        setRequestMessage(reason.includes('blocked from ordering') ? 'حسابك موقوف عن الطلب حالياً. تواصل مع الإدارة.'
+        setRequestMessage(storeOrder && storeOrderUnavailable(reason) ? `ما قدرنا نبعت طلبك لـ${storeOrder.store} هلق. طلبك محفوظ متل ما هو، اضغط إرسال مرة ثانية بعد لحظات.`
+          : reason.includes('blocked from ordering') ? 'حسابك موقوف عن الطلب حالياً. تواصل مع الإدارة.'
           : limitRejected ? 'عندك 3 طلبات جارية هلأ. بس يوصل واحد منهن فيك ترسل طلب جديد.'
           : closedRejected ? 'التوصيل مسكّر هلق. طلبك بعدو مكتوب عندك، ابعتو بس نفتح.'
           : reason.includes('Store is not accepting orders') ? 'المحل وقّف استقبال الطلبات مؤقتاً. جرّب بعد شوي أو اطلب من محل غيره.'

@@ -247,6 +247,8 @@ export function repriceOrderBlock(block: string, priced: PricedLine[], current: 
 /** What the customer is told about prices that moved. */
 export const priceChangeNotice = (changes: PriceChange[], tail: string) => `${changes.map((change) => `سعر ${change.name} تغيّر من ${amountLabel(change.from)} لـ ${amountLabel(change.to)}`).join('، ')}. ${tail}`;
 export type OrderTextItem = { qty: string; name: string; detail: string; note: string };
+/** A price as the basket writes it after an item's name. */
+const PRICE_DETAIL = /^(?:بمبلغ )?[\d,]+ ل\.س(?: للوحدة)?$/;
 /** Reads an order request back into its item lines (as buildOrderBlock wrote them) and whatever the customer typed around them. */
 export function parseOrderText(body: string): { items: OrderTextItem[]; extra: string } {
   const items: OrderTextItem[] = [];
@@ -260,7 +262,14 @@ export function parseOrderText(body: string): { items: OrderTextItem[]; extra: s
     const noteAt = text.indexOf(' — ملاحظة: ');
     if (noteAt >= 0) { note = text.slice(noteAt + ' — ملاحظة: '.length).trim(); text = text.slice(0, noteAt).trim(); }
     const match = /^(\d+)\s*×\s*(.+?)(?:\s+—\s+(.+))?$/.exec(text);
-    items.push(match ? { qty: match[1], name: match[2], detail: match[3] ?? '', note } : { qty: '', name: text, detail: '', note });
+    let detail = match?.[3] ?? '';
+    // Words the customer typed after a price («400 ل.س بدون شوكولا») are a note on that item: the price stays a price
+    // (it used to stop counting in the total), as long as the line is not one of the forms the basket itself writes.
+    if (match && !note && !PRICE_DETAIL.test(detail) && !/\(الإجمالي [\d,]+ ل\.س\)$/.test(detail)) {
+      const typed = /^((?:بمبلغ )?[\d,]+ ل\.س(?: للوحدة)?)\s+(\S.*)$/.exec(detail);
+      if (typed) { detail = typed[1]; note = typed[2].replace(/^[—\-–:،,]\s*/, '').trim(); }
+    }
+    items.push(match ? { qty: match[1], name: match[2], detail, note } : { qty: '', name: text, detail: '', note });
   }
   return { items, extra: extra.join('\n') };
 }

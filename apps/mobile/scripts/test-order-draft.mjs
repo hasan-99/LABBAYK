@@ -27,6 +27,21 @@ assert.equal((await m.loadCustomerOrderDraft('u')).storeOrder, undefined, 'a nor
 await m.saveCustomerOrderDraft('u', { ...base, request: 'نص آخر', storeOrder: store });
 assert.equal((await m.loadCustomerOrderDraft('u')).storeOrder, undefined, 'the link is dropped once its lines are no longer at the start of the text');
 
+// A draft whose store lines the customer edited (a note typed after a price): the link comes back with it.
+const edited = '• 1 × سلطة فواكة — 400 ل.س بدون شوكولا\n';
+await m.saveCustomerOrderDraft('u', { ...base, request: edited + 'ربطة خبز', storeOrder: { ...store, block: edited, priced: [{ itemId: 'i1', name: 'سلطة فواكة', value: 400 }] } });
+draft = await m.loadCustomerOrderDraft('u');
+assert.equal(draft.storeOrder.storeId, STORE, 'an edited store order is still a store order after a restart');
+assert.equal(draft.storeOrder.block, edited);
+assert.deepEqual(draft.storeOrder.priced, [{ itemId: 'i1', name: 'سلطة فواكة', value: 400 }]);
+assert.equal(draft.idempotencyKey, KEY, 'the request key comes back, so a retry after a restart cannot make a second order');
+
+// A long store order (the store's part can be as long as the request itself).
+const long = Array.from({ length: 55 }, (_, i) => `• 1 × صنف رقم ${i + 1} — 1,000 ل.س — ملاحظة: بدون إضافات أبداً لو سمحت`).join('\n') + '\n';
+assert.ok(long.length > 3000 && long.length <= 4000);
+await m.saveCustomerOrderDraft('u', { ...base, request: long, storeOrder: { ...store, block: long } });
+assert.equal((await m.loadCustomerOrderDraft('u')).storeOrder?.storeId, STORE, 'a long store order keeps its store after a restart');
+
 await m.saveCustomerOrderDraft('u', { ...base, storeOrder: { ...store, storeId: 'not-a-uuid' } });
 assert.equal((await m.loadCustomerOrderDraft('u')).storeOrder, undefined, 'a malformed store id is ignored');
 

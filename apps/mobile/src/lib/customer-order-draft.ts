@@ -59,13 +59,14 @@ export const loadCustomerOrderDraft = (userId: string) => enqueue(async (): Prom
     if (!validImages) { await removeOfflineItem(storageKey(userId)); return null; }
     const images = (draft.images ?? []) as CustomerOrderImageDraft[];
     const pendingOrderId = typeof draft.pendingOrderId === 'string' && /^[a-f0-9-]{36}$/i.test(draft.pendingOrderId) ? draft.pendingOrderId : undefined;
-    // The store link only counts while the order lines it wrote are still at the start of the text.
+    // The store link only counts while the store's part (its lines, as the customer left them) is still the start of the text.
+    // That part may be as long as the request itself: a shorter limit dropped the link of a long order at the next start.
     const so = draft.storeOrder as Partial<CustomerOrderStoreDraft> | undefined;
-    const storeOrder = so && typeof so === 'object' && typeof so.block === 'string' && so.block.length > 0 && so.block.length <= 3000 && draft.request.startsWith(so.block)
+    const storeOrder = so && typeof so === 'object' && typeof so.block === 'string' && so.block.length > 0 && so.block.length <= 4000 && draft.request.startsWith(so.block)
       && typeof so.store === 'string' && so.store.length <= 120 && typeof so.summary === 'string' && so.summary.length <= 300
       && typeof so.storeId === 'string' && /^[a-f0-9-]{36}$/i.test(so.storeId)
       ? { block: so.block, store: so.store, storeId: so.storeId, summary: so.summary,
-          priced: Array.isArray(so.priced) ? so.priced.filter((line) => line && typeof line.itemId === 'string' && typeof line.name === 'string' && line.name.length <= 200 && Number.isSafeInteger(line.value) && line.value > 0).slice(0, 100).map((line) => ({ itemId: line.itemId, name: line.name, value: line.value })) : undefined } : undefined;
+          ...(Array.isArray(so.priced) ? { priced: so.priced.filter((line) => line && typeof line.itemId === 'string' && typeof line.name === 'string' && line.name.length <= 200 && Number.isSafeInteger(line.value) && line.value > 0).slice(0, 100).map((line) => ({ itemId: line.itemId, name: line.name, value: line.value })) } : {}) } : undefined;
     return { schemaVersion: 1, savedAt: new Date(savedAt).toISOString(), request: draft.request, addressId: draft.addressId, idempotencyKey: draft.idempotencyKey, pendingOrderId, images, storeOrder };
   } catch {
     // This catch only covers parsing/validation. Storage read failures are handled above.
