@@ -5970,6 +5970,13 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   };
   const [cancelTarget, setCancelTarget] = useState<{ id: string; label: string } | null>(null);
   const [cancelError, setCancelError] = useState('');
+  // Buying has started: the customer cannot cancel alone any more. The box sends them to the driver's phone.
+  const askDriverToCancel = async (orderId: string) => {
+    const contact = driverContactCache.get(orderId);
+    if (!contact?.phone) { await confirmDialog('السائق عم يشتري طلبك', 'ما فيك تلغي الطلب لحالك بهالمرحلة. احكي مع السائق وهو بيلغيه، أو تواصل مع الدعم.', 'تمام'); return; }
+    const call = await confirmDialog('السائق عم يشتري طلبك', `ما فيك تلغي الطلب لحالك بهالمرحلة. اتصل بـ${contact.display_name || 'السائق'} وهو بيلغيه. ما ردّ؟ تواصل مع الدعم.`, '📞 اتصل بالسائق');
+    if (call) void Linking.openURL(`tel:${contact.phone}`).catch(() => setOrderActionMessage('ما قدرنا نفتح الاتصال. اتصل بالسائق من كبسة «اتصال» بالطلب.'));
+  };
   const cancelOrder = async (orderId: string, reason: string) => {
     if (!supabase) return;
     setOrderActionBusy(orderId); setOrderActionMessage(''); setCancelError('');
@@ -6236,7 +6243,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           {cancelled && !storeInfo[order.id] && !parseOrderText(order.request_text).items.length && !ordersAreStale ? <Pressable onPress={() => { draftDirty.current = true; setRequest(splitPickup(order.request_text).body); setOpenFinished(null); navigate('home'); }} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#0B1411', fontSize: 14, fontWeight: '900' }}>🔁 اطلب مرة ثانية</Text></Pressable> : null}
           {done && !ordersAreStale ? <ReceiptButton customer data={{ id: order.id, createdAt: order.created_at, deliveredAt: order.delivered_at ?? null, deliveryProofPath: order.delivery_proof_path ?? null, request: order.request_text, address: null, purchase: order.purchase_amount_minor, fee: order.delivery_fee_minor, feeDiscount: order.loyalty_discount_minor, collected: null, note: null, driverName: driverContactCache.get(order.id)?.display_name, storeName: storeInfo[order.id] ? storesData.stores?.find((store) => store.id === storeInfo[order.id].storeId)?.name : undefined }} /> : null}
           {done && !ordersAreStale && order.delivery_proof_path !== null && <AdminImageStrip orderId={order.id} bucket="delivery-proofs" proofPath={order.delivery_proof_path} emptyText="ما في صورة تسليم لهذا الطلب." compact />}
-          {order.status === 'shopping' && order.purchase_amount_minor === null && !ordersAreStale ? <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>السائق عم يشتري طلبك هلق. إذا بدك تلغي، اتصل فيه من الكبسة فوق وهو بيلغيه. ما ردّ؟ تواصل مع الدعم.</Text> : null}
+          {/* While the driver is buying the button stays, but it says to call the driver: he (or the administration) cancels. */}
+          {order.status === 'shopping' && order.purchase_amount_minor === null && !ordersAreStale ? <Pressable onPress={() => void askDriverToCancel(order.id)} style={s.cancelOrder} accessibilityRole="button"><Text style={s.cancelOrderText}>إلغاء الطلب</Text></Pressable> : null}
           {['requested','quoted','searching','accepted','assigned','awaiting_approval'].includes(order.status) && <Pressable disabled={orderActionBusy === order.id || !online || ordersAreStale} onPress={() => setCancelTarget({ id: order.id, label: `طلب #${order.id.slice(0, 6)} · ${splitPickup(order.request_text).body}` })} style={[s.cancelOrder, (orderActionBusy === order.id || !online || ordersAreStale) && s.disabled]} accessibilityRole="button"><Text style={s.cancelOrderText}>{orderActionBusy === order.id ? 'عم نلغي الطلب…' : 'إلغاء الطلب'}</Text></Pressable>}
           <SupportIssueForm orderId={order.id} status={order.status} disabled={ordersAreStale} userId={userId} compactLink/>
         </View>; }) : <View style={s.empty}>
