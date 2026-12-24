@@ -236,6 +236,164 @@ export function HomeSaleCard({ stores, theme, onOpen, deliveryOffer }: { stores:
   </View>;
 }
 
+// ---------------------------------------------------------------- «عروض اليوم» on the home page
+const DEAL_WIDTH = 128;
+const DEAL_GAP = 9;
+const DEALS_IN_ROW = 12;
+/** The row moves on by one card this often, and waits this long after the customer touched it. */
+const DEALS_MOVE_EVERY = 3000;
+const DEALS_REST_AFTER_TOUCH = 6000;
+/** The little bar under the row that shows how far along it is. */
+const DEALS_TRACK = 52;
+const DEALS_THUMB = 22;
+/** How much a price was cut, as a whole per cent: 45,000 → 38,000 is 16. */
+export const cutPercent = (wasMinor: number, nowMinor: number) => Math.max(1, Math.round(100 * (wasMinor - nowMinor) / wasMinor));
+/**
+ * Every offer of the stores that take orders right now: one of each store first, then their second
+ * ones, so one store with many offers does not fill the row. A store's price cuts come before its gifts.
+ */
+function storeDeals(stores: Store[] | null, now: Date): HomeOffer[] {
+  const open = (stores ?? []).filter((store) => acceptsOrders(store, now)).map((store): HomeOffer[] => [
+    ...(store.saleItems ?? []).filter((item) => !isSoldOut(item, now)).map((item): HomeOffer => ({ kind: 'sale', key: `sale:${item.id}`, store, itemId: item.id, name: item.name, emoji: item.emoji, imageUri: item.imageUri, wasMinor: item.wasMinor, nowMinor: item.nowMinor })),
+    ...activeOffers(store, now).flatMap((offer): HomeOffer[] => offer.item && !isSoldOut(offer.item, now) ? [{ kind: 'gift', key: `gift:${offer.id}`, store, itemId: offer.itemId, name: offer.item.name, emoji: offer.item.emoji, imageUri: offer.item.imageUri, need: offer.need, reward: offer.reward, rewardEmoji: offer.emoji }] : []),
+  ]);
+  const out: HomeOffer[] = [];
+  for (let round = 0; open.some((entries) => entries.length > round); round += 1) {
+    for (const entries of open) { if (entries[round]) out.push(entries[round]); }
+  }
+  return out;
+}
+/**
+ * A right-to-left row counts its scroll differently on each system: the iPhone from the first card,
+ * Android from the left edge of the whole row, the browser backwards from zero. This turns "how far
+ * from the first card" into the number the system wants, and the system's number back.
+ */
+const dealsRowX = (value: number, max: number) => Platform.OS === 'ios' ? value : Platform.OS === 'web' ? -value : max - value;
+
+/** One offer as a small card: photo with the cut on it, the item, its store, the price now and before. */
+const DealCard = memo(function DealCard({ deal, theme, grid, onPress }: { deal: HomeOffer; theme: Theme; /** in «عرض الكل»: as wide as its column */ grid?: boolean; onPress: (deal: HomeOffer) => void }) {
+  const p = palettes[theme];
+  const strong = theme === 'dark' ? LIME : p.accent;
+  const { store } = deal;
+  const localPhoto = deal.imageUri ? null : localItemImage(deal.name, store.name);
+  const title = deal.kind === 'gift' && deal.need > 1 ? `${deal.need} × ${deal.name}` : deal.name;
+  const label = deal.kind === 'gift' ? `عرض: اطلب ${title} من ${store.name} وخد ${deal.reward}. افتح المحل` : `خصم ${cutPercent(deal.wasMinor, deal.nowMinor)} بالمية: ${deal.name} من ${store.name}، ${amountLabel(deal.nowMinor)} بدل ${amountLabel(deal.wasMinor)}. افتح المحل`;
+  return <Pressable onPress={() => onPress(deal)} accessibilityRole="button" accessibilityLabel={label} android_ripple={{ color: 'rgba(183,255,48,0.12)' }} style={[{ minWidth: 0, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, overflow: 'hidden' }, grid ? { flex: 1 } : { width: DEAL_WIDTH }]}>
+    <View style={{ height: grid ? 92 : 76, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+      <Text style={{ fontSize: 32 }}>{deal.emoji}</Text>
+      {localPhoto || deal.imageUri ? <StoreItemPhoto key={deal.imageUri ?? deal.name} uri={deal.imageUri} source={localPhoto} /> : null}
+      <View style={[{ position: 'absolute', top: 6, paddingHorizontal: 7, paddingVertical: 1, borderRadius: 8, backgroundColor: deal.kind === 'gift' ? LIME : SALE }, Platform.OS === 'web' ? { right: 6 } : { start: 6 }]}>
+        {/* the minus stays in front of the number in a right-to-left line */}
+        <Text style={{ color: deal.kind === 'gift' ? INK : '#FFFFFF', fontSize: 11.5, fontWeight: '900', fontVariant: ['tabular-nums'] }}>{deal.kind === 'gift' ? 'هدية' : `\u202A-${cutPercent(deal.wasMinor, deal.nowMinor)}%\u202C`}</Text>
+      </View>
+    </View>
+    <View style={{ paddingHorizontal: 9, paddingTop: 7, paddingBottom: 9, gap: 2 }}>
+      <Text numberOfLines={1} style={{ color: p.text, fontSize: 13.5, fontWeight: '900' }}>{title}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+        {store.logoUri ? <Image key={store.logoUri} source={{ uri: store.logoUri }} cachePolicy="memory-disk" contentFit="cover" accessible={false} style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: p.raised }} /> : null}
+        <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: p.muted, fontSize: 11, fontWeight: '700' }}>{store.name}</Text>
+      </View>
+      {deal.kind === 'gift' ? <Text numberOfLines={2} style={{ color: strong, fontSize: 12.5, fontWeight: '900', lineHeight: 19, marginTop: 2 }}>وخد {deal.reward} {deal.rewardEmoji}</Text> : <>
+        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 3, marginTop: 2 }}>
+          <Text style={{ color: strong, fontSize: 15.5, fontWeight: '900', fontVariant: ['tabular-nums'] }}>{amountLabel(deal.nowMinor).replace(' ل.س', '')}</Text>
+          <Text style={{ color: strong, fontSize: 10, fontWeight: '800' }}>ل.س</Text>
+        </View>
+        <Text numberOfLines={1} style={{ color: p.muted, fontSize: 11, fontWeight: '600', textDecorationLine: 'line-through', fontVariant: ['tabular-nums'] }}>{amountLabel(deal.wasMinor)}</Text>
+      </>}
+    </View>
+  </Pressable>;
+});
+
+/**
+ * Home page, while the owner has «عروض اليوم» switched on: the stores' offers as a row of small cards
+ * that moves on by itself, «عرض الكل» for the whole list, and the timed delivery offer as a strip under
+ * them. With no offer and no delivery offer there is nothing here.
+ */
+export function HomeDeals({ stores, theme, onOpen, deliveryOffer }: { stores: Store[] | null; theme: Theme; onOpen: (storeId: string, itemId: string) => void; deliveryOffer?: TimeOffer | null }) {
+  const p = palettes[theme];
+  const now = useClock();
+  const reduce = useReduceMotion();
+  const all = useMemo(() => storeDeals(stores, now), [stores, now]);
+  const [showAll, setShowAll] = useState(false);
+  const [progress] = useState(() => new Animated.Value(0));
+  const listRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const row = useRef({ view: 0, content: 0, fromStart: 0, touchedAt: 0 });
+  const count = Math.min(all.length, DEALS_IN_ROW);
+  useEffect(() => {
+    if (reduce || count < 2) return;
+    const id = setInterval(() => {
+      const { view, content, fromStart, touchedAt } = row.current;
+      const max = content - view;
+      if (!view || max <= 4 || Date.now() - touchedAt < DEALS_REST_AFTER_TOUCH) return;
+      const step = DEAL_WIDTH + DEAL_GAP;
+      // on by one card; from the last one back to the first
+      const next = fromStart >= max - 4 ? 0 : Math.min(max, (Math.floor(fromStart / step + 0.5) + 1) * step);
+      listRef.current?.scrollTo({ x: dealsRowX(next, max), animated: true });
+    }, DEALS_MOVE_EVERY);
+    return () => clearInterval(id);
+  }, [reduce, count]);
+  const delivery = deliveryOffer?.active === true ? deliveryOffer : null;
+  if (!all.length && !delivery) return null;
+  const strong = theme === 'dark' ? LIME : p.accent;
+  const open = (deal: HomeOffer) => onOpen(deal.store.id, deal.itemId);
+  const openFromAll = (deal: HomeOffer) => { setShowAll(false); onOpen(deal.store.id, deal.itemId); };
+  const touched = () => { row.current.touchedAt = Date.now(); };
+  return <View style={{ direction: 'rtl', marginBottom: 18, gap: 10 }}>
+    {all.length ? <>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+        <Text style={{ color: p.text, fontSize: 17, fontWeight: '900' }}>🔥 عروض اليوم</Text>
+        <View style={{ paddingHorizontal: 7, paddingVertical: 1, borderRadius: 8, backgroundColor: p.tint }}><Text style={{ color: strong, fontSize: 11.5, fontWeight: '900', fontVariant: ['tabular-nums'] }}>{all.length}</Text></View>
+        <View style={{ flex: 1 }} />
+        {all.length > 2 ? <Pressable onPress={() => setShowAll(true)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`عرض كل العروض، ${all.length}`}><Text style={{ color: strong, fontSize: 12.5, fontWeight: '800' }}>عرض الكل ›</Text></Pressable> : null}
+      </View>
+      <ScrollView ref={listRef} horizontal showsHorizontalScrollIndicator={false} scrollEventThrottle={32} style={{ direction: 'rtl', marginHorizontal: -22 }} contentContainerStyle={{ flexDirection: 'row', gap: DEAL_GAP, paddingHorizontal: 22 }}
+        onLayout={(event) => { row.current.view = event.nativeEvent.layout.width; }}
+        onContentSizeChange={(width) => { row.current.content = width; }}
+        onTouchStart={touched} onScrollBeginDrag={touched}
+        onScroll={(event) => {
+          const max = row.current.content - row.current.view;
+          if (max <= 0) return;
+          const fromStart = Math.min(max, Math.max(0, dealsRowX(event.nativeEvent.contentOffset.x, max)));
+          row.current.fromStart = fromStart;
+          progress.setValue(fromStart / max);
+        }}>
+        {all.slice(0, DEALS_IN_ROW).map((deal) => <DealCard key={deal.key} deal={deal} theme={theme} onPress={open} />)}
+      </ScrollView>
+      {count > 2 ? <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ alignSelf: 'center', width: DEALS_TRACK, height: 4, borderRadius: 2, backgroundColor: p.border, flexDirection: 'row', overflow: 'hidden' }}>
+        <Animated.View style={{ width: DEALS_THUMB, height: 4, borderRadius: 2, backgroundColor: strong, transform: [{ translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [0, DEALS_THUMB - DEALS_TRACK] }) }] }} />
+      </View> : null}
+    </> : null}
+    {delivery ? <View accessible accessibilityLabel={`عرض: التوصيل هلق بـ ${amountLabel(delivery.feeMinor)} على كل الطلبات، لحد ${clockLabel(delivery.toMinute)}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 16, borderWidth: 1, borderColor: p.tintLine, backgroundColor: p.tint, paddingHorizontal: 12, paddingVertical: 10 }}>
+      <Text style={{ fontSize: 24 }}>🛵</Text>
+      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+        <Text numberOfLines={1} style={{ color: p.text, fontSize: 14, fontWeight: '900' }}>التوصيل هلق بـ {amountLabel(delivery.feeMinor)}</Text>
+        <Text numberOfLines={1} style={{ color: p.muted, fontSize: 11.5, fontWeight: '700' }}>على كل الطلبات لحد {clockLabel(delivery.toMinute)}</Text>
+      </View>
+      <View style={{ paddingHorizontal: 9, paddingVertical: 4, borderRadius: 10, backgroundColor: p.surface }}><Text style={{ color: strong, fontSize: 12, fontWeight: '900' }}>عرض ⚡</Text></View>
+    </View> : null}
+    <Modal visible={showAll} transparent animationType="slide" statusBarTranslucent onRequestClose={() => setShowAll(false)}>
+      <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: p.scrim }}>
+        <Pressable style={{ flex: 1 }} onPress={() => setShowAll(false)} accessibilityLabel="إغلاق" />
+        <View style={{ direction: 'rtl', maxHeight: '86%', width: '100%', maxWidth: 560, alignSelf: 'center', backgroundColor: p.sheet, borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: p.border, paddingTop: 10, paddingBottom: 22 }}>
+          <View style={{ alignSelf: 'center', width: 44, height: 5, borderRadius: 3, backgroundColor: p.border, marginBottom: 10 }} />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 18, paddingBottom: 10 }}>
+            <Text style={{ color: p.text, fontSize: 18, fontWeight: '900' }}>🔥 عروض اليوم</Text>
+            <View style={{ paddingHorizontal: 7, paddingVertical: 1, borderRadius: 8, backgroundColor: p.tint }}><Text style={{ color: strong, fontSize: 11.5, fontWeight: '900', fontVariant: ['tabular-nums'] }}>{all.length}</Text></View>
+            <View style={{ flex: 1 }} />
+            <Pressable onPress={() => setShowAll(false)} hitSlop={10} accessibilityRole="button" accessibilityLabel="إغلاق"><Text style={{ color: p.muted, fontSize: 13, fontWeight: '800' }}>إغلاق</Text></Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ paddingHorizontal: 14, gap: 10, paddingBottom: 6 }}>
+            {showAll ? Array.from({ length: Math.ceil(all.length / 2) }, (_, index) => <View key={all[index * 2].key} style={{ flexDirection: 'row', gap: 10 }}>
+              <DealCard deal={all[index * 2]} theme={theme} grid onPress={openFromAll} />
+              {all[index * 2 + 1] ? <DealCard deal={all[index * 2 + 1]} theme={theme} grid onPress={openFromAll} /> : <View style={{ flex: 1 }} />}
+            </View>) : null}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  </View>;
+}
+
 /**
  * Home page: «الأكتر طلباً» — the two or three items customers ordered most, side by side in one row, in
  * their order. The numbers of orders are not shown to customers (only the owner sees them).

@@ -1623,6 +1623,7 @@ export type Database = {
       set_app_look: { Args: { p_living: boolean }; Returns: Json }
       get_delivery_status: { Args: never; Returns: Json }
       set_top_ordered: { Args: { p_enabled: boolean }; Returns: Json }
+      set_home_deals: { Args: { p_enabled: boolean }; Returns: Json }
       set_delivery_time_offer: { Args: { p_enabled: boolean; p_from_minute: number; p_to_minute: number; p_fee_minor: number }; Returns: Json }
       admin_order_timed_delivery_fee: { Args: { p_order_id: string }; Returns: number | null }
       set_delivery_hours: { Args: { p_open_minute: number; p_close_minute: number }; Returns: Json }

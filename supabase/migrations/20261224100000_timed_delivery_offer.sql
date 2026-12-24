@@ -81,6 +81,13 @@ begin
     exception when others then null;
     end;
   end if;
+  if to_regprocedure('private.home_deals_state()') is not null then
+    begin
+      execute 'select private.home_deals_state()' into v_part;
+      v := v || jsonb_build_object('home_deals', v_part);
+    exception when others then null;
+    end;
+  end if;
   return v;
 end;
 $$;

@@ -30,7 +30,7 @@ import { AdminAnnouncement } from '@/components/AdminAnnouncement';
 import { AdminOrderBlocks } from '@/components/AdminOrderBlocks';
 import { DeliveryHoursCard, deliveryHoursSeen, useDeliveryHoursSummary } from '@/components/DeliveryHoursCard';
 import { closedCopy, useDeliveryStatus } from '@/lib/delivery-hours';
-import { TimedDeliveryOfferCard, TopOrderedSwitchCard } from '@/components/TimedDeliveryOfferCard';
+import { HomeDealsSwitchCard, TimedDeliveryOfferCard, TopOrderedSwitchCard } from '@/components/TimedDeliveryOfferCard';
 import { AdminDutyBar, adminDutySeen } from '@/components/AdminDutyBar';
 import { OwnerAnalytics } from '@/components/OwnerAnalytics';
 import { AdminActivityPage } from '@/components/AdminActivity';
@@ -69,7 +69,7 @@ import { FlyLayer, TabHop, TabPill, useShake, Wiggle } from '@/components/Motion
 import { useLivingLook } from '@/lib/app-look';
 import { ToastProvider, useAppToast, useToastMessage } from '@/components/Toast';
 import { OnboardingFlow } from '@/components/Onboarding';
-import { HomeSaleCard, HomeTopOrdered, StoreBasket, StoreCelebration, StoreCirclesRow, StoreLogoBadge, StoresFlow, type Celebration } from '@/components/Stores';
+import { HomeDeals, HomeSaleCard, HomeTopOrdered, StoreBasket, StoreCelebration, StoreCirclesRow, StoreLogoBadge, StoresFlow, type Celebration } from '@/components/Stores';
 import { fetchItemPrices, useStores } from '@/lib/stores-data';
 import { AdminStoresPage } from '@/components/AdminStores';
 import { MyStoreCard, MyStorePage } from '@/components/MyStore';
@@ -3585,6 +3585,7 @@ function AdminOffersPage({ onBack, owner, light }: { onBack: () => void; owner: 
   const { colors } = useMobileTheme();
   return <AdminTabShell title="عروض لَبّيك" subtitle="هدايا التوصيل للزبائن" keyboard onBack={onBack}>
     {owner ? <TimedDeliveryOfferCard palette={colors} light={light} /> : null}
+    {owner ? <HomeDealsSwitchCard palette={colors} /> : null}
     {owner ? <TopOrderedSwitchCard palette={colors} /> : null}
     <AdminWelcomeOfferCard />
     <AdminDeliveryGiftCard />
@@ -6066,7 +6067,9 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       {closed && <DeliveryClosedBanner light={theme === 'light'} title={closed.title} detail={closed.detail} />}
       {living ? <HomeGreeting name={profileName} color={c.text} /> : null}
       <View style={[s.heroImageWrap, sending && { opacity: 0.45 }]}><Image source={require('../../assets/images/labbayk-hero.jpg')} style={s.heroImage} contentFit="cover" contentPosition={{ top: '12%' }} accessibilityLabel="لَبّيك لتلبية احتياجاتك اليومية. كل شي ناقصك، بطلب واحد. اطلب منتجاتك الآن واستلمها بسرعة وأمان."/></View>
-      <HomeSaleCard stores={storesData.stores} theme={theme} deliveryOffer={delivery.status?.timeOffer ?? null} onOpen={(storeId, itemId) => { setStoreFocus({ storeId, itemId }); setOpenStoreId(storeId); navigate('stores'); }} />
+      {delivery.status?.homeDeals
+        ? <HomeDeals stores={storesData.stores} theme={theme} deliveryOffer={delivery.status.timeOffer ?? null} onOpen={(storeId, itemId) => { setStoreFocus({ storeId, itemId }); setOpenStoreId(storeId); navigate('stores'); }} />
+        : <HomeSaleCard stores={storesData.stores} theme={theme} deliveryOffer={delivery.status?.timeOffer ?? null} onOpen={(storeId, itemId) => { setStoreFocus({ storeId, itemId }); setOpenStoreId(storeId); navigate('stores'); }} />}
       <StoreCirclesRow stores={storesData.stores} loading={storesData.loading} theme={theme} onOpenStore={(id) => { setStoreFocus(null); setOpenStoreId(id); navigate('stores'); }} onSeeAll={() => { setOpenStoreId(null); navigate('stores'); }} />
       <HomeTopOrdered top={delivery.status?.topOrdered ?? null} stores={storesData.stores} theme={theme} onOpen={(storeId, itemId) => { setStoreFocus({ storeId, itemId }); setOpenStoreId(storeId); navigate('stores'); }} />
       <ShamTripTeaser palette={c} light={theme === 'light'} />

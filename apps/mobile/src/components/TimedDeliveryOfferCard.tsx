@@ -154,6 +154,65 @@ export function TopOrderedSwitchCard({ palette: c }: { palette: Palette }) {
   );
 }
 
+/**
+ * The app owner's switch for «عروض اليوم»: the shops' offers on the customers' home page as a row of cards
+ * instead of the one card that turns. Shows nothing on a database without the feature. Switching asks once.
+ */
+export function HomeDealsSwitchCard({ palette: c }: { palette: Palette }) {
+  const [saved, setSaved] = useState<boolean | null>(null);
+  const [asking, setAsking] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  // the part is an object with a yes/no in it; a database without the feature sends no such part
+  const read = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) && typeof (value as Record<string, unknown>).enabled === 'boolean' ? (value as { enabled: boolean }).enabled : null;
+  useEffect(() => {
+    if (!supabase) return;
+    let live = true;
+    void Promise.resolve(supabase.rpc('get_delivery_status')).then(({ data, error }) => {
+      const on = error || !data || typeof data !== 'object' || Array.isArray(data) ? null : read((data as Record<string, unknown>).home_deals);
+      if (live && on !== null) setSaved(on);
+    }, () => {});
+    return () => { live = false; };
+  }, []);
+  if (saved === null) return null;
+  const save = async (enabled: boolean) => {
+    if (!supabase || busy) return;
+    setBusy(true); setMessage('');
+    let next: boolean | null = null;
+    try {
+      const { data, error } = await supabase.rpc('set_home_deals', { p_enabled: enabled });
+      next = error ? null : read(data);
+    } catch { next = null; }
+    setBusy(false); setAsking(null);
+    if (next === null) { setMessage('ما انحفظ التغيير. تأكد من الاتصال وجرّب مرة ثانية.'); return; }
+    setSaved(next);
+    setMessage(next ? 'انحفظ. «عروض اليوم» شغّالة.' : 'انحفظ. «عروض اليوم» موقّفة والعروض رجعت للكرت القديم.');
+  };
+  return (
+    <View style={[styles.card, { backgroundColor: c.surface, borderColor: c.border }]}>
+      <View style={styles.head}>
+        <Text style={styles.emoji}>🔥</Text>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={[styles.title, { color: c.text }]}>عروض اليوم بالرئيسية</Text>
+          <Text style={[styles.hint, { color: c.muted }]}>{saved ? 'شغّالة' : 'موقّفة'}</Text>
+        </View>
+        <Switch value={asking ?? saved} disabled={busy} onValueChange={(enabled) => { setMessage(''); setAsking(enabled === saved ? null : enabled); }} accessibilityLabel="تشغيل عروض اليوم بالرئيسية" trackColor={{ false: c.border, true: c.primary }} thumbColor="#FFFFFF" />
+      </View>
+      <Text style={[styles.note, { color: c.muted }]}>وهي شغّالة: عروض المحلات (خصم السعر والهدايا) بتطلع للزبون بالرئيسية كروت جنب بعض بالصورة ونسبة الخصم والسعر، وبتتحرك لحالها كل 3 ثواني، وعرض التوصيل بيطلع شريط تحتها. وهي موقّفة: بتضل متل ما كانت، كرت واحد بيقلّب. إذا ما في ولا عرض ما بيطلع شي.</Text>
+      {message ? <Text accessibilityLiveRegion="polite" style={[styles.note, { color: c.text, fontWeight: '800' }]}>{message}</Text> : null}
+      {asking !== null ? (
+        <View style={[styles.ask, { backgroundColor: c.raised }]}>
+          <Text style={[styles.askText, { color: c.text }]}>{asking ? 'تشغيل «عروض اليوم»؟ العروض بتطلع لكل الزباين بالرئيسية بالشكل الجديد.' : 'توقيف «عروض اليوم»؟ العروض بترجع للكرت القديم عند كل الزباين.'}</Text>
+          <View style={styles.askButtons}>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => void save(asking)} style={[styles.askButton, { backgroundColor: c.primary }]}>{busy ? <ActivityIndicator color={c.background} /> : <Text style={[styles.askButtonText, { color: c.background }]}>{asking ? 'إي، شغّل' : 'إي، وقّف'}</Text>}</Pressable>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => setAsking(null)} style={[styles.askButton, { borderWidth: 1.5, borderColor: c.border }]}><Text style={[styles.askButtonText, { color: c.text }]}>رجوع</Text></Pressable>
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   card: { direction: 'rtl', borderWidth: 1, borderRadius: 18, padding: 14, gap: 10 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 10 },

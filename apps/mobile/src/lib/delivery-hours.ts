@@ -23,6 +23,8 @@ export type DeliveryStatus = {
   timeOffer: TimeOffer | null;
   /** «الأكتر طلباً», read in the same answer; null on a database without it. */
   topOrdered: TopOrdered | null;
+  /** «عروض اليوم»: the shops' offers as a row of cards on the home page. Off on a database without it. */
+  homeDeals: boolean;
 };
 
 /** The items ordered most from the shops, today or over the last seven days. */
@@ -90,6 +92,11 @@ export function readTopOrdered(value: unknown): TopOrdered | null {
   return { enabled: row.enabled === true, period: items.length ? period : null, items: period ? items : [] };
 }
 
+/** Reads the «عروض اليوم» switch; anything but a clear "on" is off, so the home page keeps the card it always had. */
+export function readHomeDeals(value: unknown): boolean {
+  return !!value && typeof value === 'object' && !Array.isArray(value) && (value as Record<string, unknown>).enabled === true;
+}
+
 /** Reads the database answer; anything unexpected gives null (treated as "no restriction"). */
 export function readDeliveryStatus(value: unknown): DeliveryStatus | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -112,6 +119,7 @@ export function readDeliveryStatus(value: unknown): DeliveryStatus | null {
     closesDay: dayOf(closesAt),
     timeOffer: readTimeOffer(row.time_offer, now),
     topOrdered: readTopOrdered(row.top_ordered),
+    homeDeals: readHomeDeals(row.home_deals),
   };
 }
 
