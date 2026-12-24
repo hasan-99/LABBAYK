@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import { AccessibilityInfo, Animated, Easing, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, TextInput, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 import { Pressable } from '@/components/PressableFeedback';
-import { useItemSearch } from '@/lib/stores-data';
+import { storeItemImageUrl, useItemSearch } from '@/lib/stores-data';
 import { Image } from 'expo-image';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { AppText as Text } from '@/components/AppText';
@@ -13,7 +13,7 @@ import {
   AMOUNT_PRESETS, MAX_AMOUNT, MAX_LINE_QTY, MAX_WEIGHT_GRAMS, PRICE_BY_SHOP, STORE_KINDS, WEIGHT_PRESETS, activeOffers, amountLabel, earnedOffers, isFixedMenuStore, linesCount, lineValueLabel, parseWhole, qtyByItem, requestedAmount, weightLabel, filterStores, groupItems, normalizeArabic, acceptsOrders, hoursLabel, isOpenNow, isPaused, isSoldOut, pauseEndLabel, itemOf, localItemImage, kindLabel, offerProgress, opensLabel, perkText, untilLabel,
   type Cart, type Store, type StoreIcon, type StoreKind, type StoreLine, type StoreMode, type StoreOffer, type StoreTone,
 } from '@/lib/stores';
-import { clockLabel, type TimeOffer } from '@/lib/delivery-hours';
+import { clockLabel, type TimeOffer, type TopOrdered } from '@/lib/delivery-hours';
 
 // Customer side of the partner stores: circles on the home page, the stores tab, one store page with
 // its hanging «عروض» ribbon, the basket bar and the celebration when an offer becomes active.
@@ -233,6 +233,42 @@ export function HomeSaleCard({ stores, theme, onOpen, deliveryOffer }: { stores:
       </Animated.View>
     </Pressable>
     {dots}
+  </View>;
+}
+
+/**
+ * Home page: «الأكتر طلباً» — the two or three items customers ordered most, side by side in one row.
+ * Shown only while the owner has it switched on and the database found enough orders; an item whose
+ * store this customer cannot see is left out, and with fewer than two left the row is not there.
+ */
+export function HomeTopOrdered({ top, stores, theme, onOpen }: { top: TopOrdered | null; stores: Store[] | null; theme: Theme; onOpen: (storeId: string, itemId: string) => void }) {
+  const p = palettes[theme];
+  if (!top?.enabled || !top.period || !stores) return null;
+  const entries = top.items.flatMap((item) => { const store = stores.find((row) => row.id === item.storeId); return store ? [{ item, store }] : []; }).slice(0, 3);
+  if (entries.length < 2) return null;
+  const area = entries[0].store.area.trim();
+  const town = area && entries.every((entry) => entry.store.area.trim() === area) ? ` ب${area}` : '';
+  const ordersWord = (n: number) => n >= 3 && n <= 10 ? 'طلبات' : 'طلب';
+  return <View style={{ direction: 'rtl', marginBottom: 20, gap: 10 }}>
+    <Text style={{ color: p.text, fontSize: 17, fontWeight: '900' }}>🔥 الأكتر طلباً {top.period === 'today' ? 'اليوم' : 'هالأسبوع'}{town}</Text>
+    <View style={{ flexDirection: 'row', gap: 8 }}>
+      {entries.map(({ item, store }, index) => {
+        const uri = item.imagePath ? storeItemImageUrl(item.imagePath) || null : null;
+        const localPhoto = uri ? null : localItemImage(item.name, store.name);
+        return <Pressable key={item.itemId} onPress={() => onOpen(store.id, item.itemId)} accessibilityRole="button" accessibilityLabel={`رقم ${index + 1}: ${item.name} من ${store.name}، ${item.orders} ${ordersWord(item.orders)}. افتح المحل`} android_ripple={{ color: 'rgba(183,255,48,0.12)' }} style={{ flex: 1, minWidth: 0, borderRadius: 16, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, overflow: 'hidden' }}>
+          <View style={{ height: 64, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+            <Text style={{ fontSize: 30 }}>{item.emoji}</Text>
+            {localPhoto || uri ? <StoreItemPhoto key={uri ?? item.name} uri={uri} source={localPhoto} /> : null}
+            <View style={{ position: 'absolute', top: 6, right: 6, width: 22, height: 22, borderRadius: 11, backgroundColor: LIME, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: INK, fontSize: 12.5, fontWeight: '900' }}>{index + 1}</Text></View>
+          </View>
+          <View style={{ paddingHorizontal: 8, paddingVertical: 7, gap: 1 }}>
+            <Text numberOfLines={1} style={{ color: p.text, fontSize: 13, fontWeight: '900' }}>{item.name}</Text>
+            <Text numberOfLines={1} style={{ color: p.muted, fontSize: 11, fontWeight: '700' }}>{store.name}</Text>
+            <Text numberOfLines={1} style={{ color: p.accent, fontSize: 12, fontWeight: '900', fontVariant: ['tabular-nums'] }}>{item.orders} {ordersWord(item.orders)}</Text>
+          </View>
+        </Pressable>;
+      })}
+    </View>
   </View>;
 }
 

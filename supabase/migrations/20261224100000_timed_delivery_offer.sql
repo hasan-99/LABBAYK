@@ -55,15 +55,35 @@ end;
 $$;
 revoke all on function private.delivery_time_offer_state(timestamptz) from public, anon, authenticated;
 
--- The app already reads the delivery hours once when it opens: the offer rides along in the same
--- answer, so it costs no extra request.
+-- The app reads the delivery hours once when it opens: whatever else the home page needs rides along
+-- in the same answer, so it costs no extra request. Each part is looked up when the function runs, so
+-- the migrations that add them can be applied in any order, and none of them can break the answer.
 create or replace function public.get_delivery_status()
 returns jsonb
-language sql
+language plpgsql
 stable
 security definer
 set search_path = ''
-as $$ select private.delivery_state(now()) || jsonb_build_object('time_offer', private.delivery_time_offer_state(now())); $$;
+as $$
+declare v jsonb := private.delivery_state(now()); v_part jsonb;
+begin
+  if to_regprocedure('private.delivery_time_offer_state(timestamp with time zone)') is not null then
+    begin
+      execute 'select private.delivery_time_offer_state(now())' into v_part;
+      v := v || jsonb_build_object('time_offer', v_part);
+    exception when others then null;
+    end;
+  end if;
+  if to_regprocedure('private.top_ordered_state()') is not null then
+    begin
+      execute 'select private.top_ordered_state()' into v_part;
+      v := v || jsonb_build_object('top_ordered', v_part);
+    exception when others then null;
+    end;
+  end if;
+  return v;
+end;
+$$;
 revoke all on function public.get_delivery_status() from public, anon;
 grant execute on function public.get_delivery_status() to authenticated;
 

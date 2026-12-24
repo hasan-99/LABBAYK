@@ -21,6 +21,18 @@ export type DeliveryStatus = {
   closesDay: 'today' | 'tomorrow' | null;
   /** The timed delivery offer, read in the same answer; null on a database without it. */
   timeOffer: TimeOffer | null;
+  /** «الأكتر طلباً», read in the same answer; null on a database without it. */
+  topOrdered: TopOrdered | null;
+};
+
+/** The items ordered most from the shops, today or over the last seven days. */
+export type TopOrderedItem = { itemId: string; storeId: string; name: string; emoji: string; imagePath: string | null; orders: number };
+export type TopOrdered = {
+  /** Switched on by the owner. */
+  enabled: boolean;
+  /** Which orders were counted; null when there are too few to show anything. */
+  period: 'today' | 'week' | null;
+  items: TopOrderedItem[];
 };
 
 /** «Delivery for one price between two hours» as the database reports it. */
@@ -62,6 +74,22 @@ export function readTimeOffer(value: unknown, now: number | null = null): TimeOf
   return { enabled: row.enabled === true, active: row.active, fromMinute, toMinute, feeMinor, changesIn: readAt !== null && changesAt !== null ? Math.max(0, changesAt - readAt) : null };
 }
 
+/** Reads the «most ordered» part of the answer; anything unexpected gives null (treated as "nothing to show"). */
+export function readTopOrdered(value: unknown): TopOrdered | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  const text = (v: unknown) => typeof v === 'string' && v ? v : null;
+  const items = (Array.isArray(row.items) ? row.items : []).flatMap((entry): TopOrderedItem[] => {
+    if (!entry || typeof entry !== 'object') return [];
+    const e = entry as Record<string, unknown>;
+    const itemId = text(e.item_id), storeId = text(e.store_id), name = text(e.name);
+    const orders = typeof e.orders === 'number' && Number.isSafeInteger(e.orders) && e.orders > 0 ? e.orders : null;
+    return itemId && storeId && name && orders ? [{ itemId, storeId, name, emoji: text(e.emoji) ?? '🛍️', imagePath: text(e.image_path), orders }] : [];
+  });
+  const period = row.period === 'today' || row.period === 'week' ? row.period : null;
+  return { enabled: row.enabled === true, period: items.length ? period : null, items: period ? items : [] };
+}
+
 /** Reads the database answer; anything unexpected gives null (treated as "no restriction"). */
 export function readDeliveryStatus(value: unknown): DeliveryStatus | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -83,6 +111,7 @@ export function readDeliveryStatus(value: unknown): DeliveryStatus | null {
     opensDay: dayOf(opensAt),
     closesDay: dayOf(closesAt),
     timeOffer: readTimeOffer(row.time_offer, now),
+    topOrdered: readTopOrdered(row.top_ordered),
   };
 }
 

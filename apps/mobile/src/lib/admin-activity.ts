@@ -116,6 +116,7 @@ export function describeActivity(row: ActivityRow): ActivityLine {
     case 'owner_admin_unavailable': return { icon: '⚪', what: 'خلّى أدمن مو متاح للشغل', more: row.person };
     case 'update_user_profile': return { icon: '✏️', what: 'عدّل بيانات مستخدم', more: row.person };
     case 'set_welcome_offer': return { icon: '🎁', what: 'عدّل عرض أول طلب', more: after.welcome_enabled === true ? join('شغّال', typeof after.welcome_free_orders === 'number' ? `${after.welcome_free_orders} طلبات ببلاش` : '') : 'موقّف' };
+    case 'set_top_ordered': return { icon: '🔥', what: after.enabled === true ? 'شغّل «الأكتر طلباً» بالرئيسية' : 'وقّف «الأكتر طلباً» بالرئيسية', more: '' };
     case 'set_delivery_time_offer': {
       const at = (value: unknown) => typeof value === 'number' ? `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}` : '';
       const hours = at(after.from_minute) && at(after.to_minute) ? `من ${at(after.from_minute)} لـ ${at(after.to_minute)}` : '';

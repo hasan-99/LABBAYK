@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Switch, View } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
 import { Pressable } from '@/components/PressableFeedback';
-import { clockLabel, readTimeOffer, type TimeOffer } from '@/lib/delivery-hours';
+import { clockLabel, readTimeOffer, readTopOrdered, type TimeOffer, type TopOrdered } from '@/lib/delivery-hours';
 import { supabase } from '@/lib/supabase';
 
 type Palette = { text: string; muted: string; surface: string; raised: string; border: string; primary: string; background: string; accent: string };
@@ -88,6 +88,67 @@ export function TimedDeliveryOfferCard({ palette: c, light }: { palette: Palette
         </View>
       ) : dirty ? (
         <Pressable accessibilityRole="button" disabled={busy} onPress={() => { setMessage(''); setAsking(true); }} style={[styles.big, { backgroundColor: c.primary }]}><Text style={[styles.bigText, { color: c.background }]}>حفظ</Text></Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * The app owner's switch for «الأكتر طلباً» on the customers' home page, with what customers see right now.
+ * Shows nothing on a database without the feature. Switching asks once before it is saved.
+ */
+export function TopOrderedSwitchCard({ palette: c }: { palette: Palette }) {
+  const [saved, setSaved] = useState<TopOrdered | null>(null);
+  const [asking, setAsking] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  useEffect(() => {
+    if (!supabase) return;
+    let live = true;
+    void Promise.resolve(supabase.rpc('get_delivery_status')).then(({ data, error }) => {
+      const top = error || !data || typeof data !== 'object' || Array.isArray(data) ? null : readTopOrdered((data as Record<string, unknown>).top_ordered);
+      if (live && top) setSaved(top);
+    }, () => {});
+    return () => { live = false; };
+  }, []);
+  if (!saved) return null;
+  const save = async (enabled: boolean) => {
+    if (!supabase || busy) return;
+    setBusy(true); setMessage('');
+    let next: TopOrdered | null = null;
+    try {
+      const { data, error } = await supabase.rpc('set_top_ordered', { p_enabled: enabled });
+      next = error ? null : readTopOrdered(data);
+    } catch { next = null; }
+    setBusy(false); setAsking(null);
+    if (!next) { setMessage('ما انحفظ التغيير. تأكد من الاتصال وجرّب مرة ثانية.'); return; }
+    setSaved(next);
+    setMessage(next.enabled ? 'انحفظ. «الأكتر طلباً» شغّالة.' : 'انحفظ. «الأكتر طلباً» موقّفة وما بتطلع للزباين.');
+  };
+  const now = !saved.enabled ? '' : saved.period
+    ? `الزبون بيشوف هلق (${saved.period === 'today' ? 'طلبات اليوم' : 'آخر 7 أيام'}): ${saved.items.map((item) => `${item.name} ${item.orders}`).join(' · ')}`
+    : 'ما في طلبات كفاية لتطلع للزبون هلق.';
+  return (
+    <View style={[styles.card, { backgroundColor: c.surface, borderColor: c.border }]}>
+      <View style={styles.head}>
+        <Text style={styles.emoji}>🔥</Text>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={[styles.title, { color: c.text }]}>الأكتر طلباً بالرئيسية</Text>
+          <Text style={[styles.hint, { color: c.muted }]}>{saved.enabled ? 'شغّالة' : 'موقّفة'}</Text>
+        </View>
+        <Switch value={asking ?? saved.enabled} disabled={busy} onValueChange={(enabled) => { setMessage(''); setAsking(enabled === saved.enabled ? null : enabled); }} accessibilityLabel="تشغيل الأكتر طلباً بالرئيسية" trackColor={{ false: c.border, true: c.primary }} thumbColor="#FFFFFF" />
+      </View>
+      {now ? <Text style={[styles.note, { color: c.text, fontWeight: '800' }]}>{now}</Text> : null}
+      <Text style={[styles.note, { color: c.muted }]}>بيطلع للزبون تحت «اطلب من المحلات» أكتر صنفين أو تلاتة انطلبو من المحلات مع عدد الطلبات. بيعدّ طلبات اليوم، وإذا كانت قليلة بيعدّ آخر 7 أيام. الصنف لازم ينطلب 3 مرات على الأقل، وإذا ما في طلبات كفاية ما بيطلع شي.</Text>
+      {message ? <Text accessibilityLiveRegion="polite" style={[styles.note, { color: c.text, fontWeight: '800' }]}>{message}</Text> : null}
+      {asking !== null ? (
+        <View style={[styles.ask, { backgroundColor: c.raised }]}>
+          <Text style={[styles.askText, { color: c.text }]}>{asking ? 'تشغيل «الأكتر طلباً»؟ بتطلع لكل الزباين بالرئيسية مع عدد الطلبات الحقيقي.' : 'توقيف «الأكتر طلباً»؟ بتختفي من عند الزباين.'}</Text>
+          <View style={styles.askButtons}>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => void save(asking)} style={[styles.askButton, { backgroundColor: c.primary }]}>{busy ? <ActivityIndicator color={c.background} /> : <Text style={[styles.askButtonText, { color: c.background }]}>{asking ? 'إي، شغّل' : 'إي، وقّف'}</Text>}</Pressable>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => setAsking(null)} style={[styles.askButton, { borderWidth: 1.5, borderColor: c.border }]}><Text style={[styles.askButtonText, { color: c.text }]}>رجوع</Text></Pressable>
+          </View>
+        </View>
       ) : null}
     </View>
   );
