@@ -1593,6 +1593,7 @@ export type Database = {
       my_store_respond_order: { Args: { p_order_id: string; p_accept: boolean; p_prep_minutes?: number | null; p_price_minor?: number | null; p_reason?: string | null }; Returns: string }
       my_store_mark_order_ready: { Args: { p_order_id: string }; Returns: string }
       my_store_hand_order: { Args: { p_order_id: string }; Returns: string }
+      driver_cancel_order: { Args: { p_order_id: string; p_reason: string }; Returns: undefined }
       driver_collect_store_order: { Args: { p_order_id: string; p_amount_minor?: number | null }; Returns: string }
       my_admin_duty: { Args: never; Returns: boolean }
       set_my_admin_duty: { Args: { p_available: boolean }; Returns: boolean }
