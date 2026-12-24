@@ -139,11 +139,11 @@ export function TopOrderedSwitchCard({ palette: c }: { palette: Palette }) {
         <Switch value={asking ?? saved.enabled} disabled={busy} onValueChange={(enabled) => { setMessage(''); setAsking(enabled === saved.enabled ? null : enabled); }} accessibilityLabel="تشغيل الأكتر طلباً بالرئيسية" trackColor={{ false: c.border, true: c.primary }} thumbColor="#FFFFFF" />
       </View>
       {now ? <Text style={[styles.note, { color: c.text, fontWeight: '800' }]}>{now}</Text> : null}
-      <Text style={[styles.note, { color: c.muted }]}>بيطلع للزبون تحت «اطلب من المحلات» أكتر صنفين أو تلاتة انطلبو من المحلات مع عدد الطلبات. بيعدّ طلبات اليوم، وإذا كانت قليلة بيعدّ آخر 7 أيام. الصنف لازم ينطلب 3 مرات على الأقل، وإذا ما في طلبات كفاية ما بيطلع شي.</Text>
+      <Text style={[styles.note, { color: c.muted }]}>بيطلع للزبون تحت «اطلب من المحلات» أكتر صنفين أو تلاتة انطلبو من المحلات بالترتيب، بلا عدد الطلبات (العدد بتشوفو إنت بس هون). بيعدّ طلبات اليوم، وإذا كانت قليلة بيعدّ آخر 7 أيام. الصنف لازم ينطلب 3 مرات على الأقل، وإذا ما في طلبات كفاية ما بيطلع شي.</Text>
       {message ? <Text accessibilityLiveRegion="polite" style={[styles.note, { color: c.text, fontWeight: '800' }]}>{message}</Text> : null}
       {asking !== null ? (
         <View style={[styles.ask, { backgroundColor: c.raised }]}>
-          <Text style={[styles.askText, { color: c.text }]}>{asking ? 'تشغيل «الأكتر طلباً»؟ بتطلع لكل الزباين بالرئيسية مع عدد الطلبات الحقيقي.' : 'توقيف «الأكتر طلباً»؟ بتختفي من عند الزباين.'}</Text>
+          <Text style={[styles.askText, { color: c.text }]}>{asking ? 'تشغيل «الأكتر طلباً»؟ بتطلع لكل الزباين بالرئيسية، بلا عدد الطلبات.' : 'توقيف «الأكتر طلباً»؟ بتختفي من عند الزباين.'}</Text>
           <View style={styles.askButtons}>
             <Pressable accessibilityRole="button" disabled={busy} onPress={() => void save(asking)} style={[styles.askButton, { backgroundColor: c.primary }]}>{busy ? <ActivityIndicator color={c.background} /> : <Text style={[styles.askButtonText, { color: c.background }]}>{asking ? 'إي، شغّل' : 'إي، وقّف'}</Text>}</Pressable>
             <Pressable accessibilityRole="button" disabled={busy} onPress={() => setAsking(null)} style={[styles.askButton, { borderWidth: 1.5, borderColor: c.border }]}><Text style={[styles.askButtonText, { color: c.text }]}>رجوع</Text></Pressable>
