@@ -7,7 +7,7 @@ const load = async (path) => {
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
   return import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
 };
-const { createUpdateEngine, restartSafety, TIMING } = await load('../src/lib/ota-engine.ts');
+const { createUpdateEngine, readUpdateMode, restartSafety, TIMING } = await load('../src/lib/ota-engine.ts');
 const holds = await load('../src/lib/update-holds.ts');
 
 const unhandled = [];
@@ -459,12 +459,12 @@ for (const junk of ['text', 7, [1, 2], { reloads: 'x', failedIds: 5, activation:
 // ---------- is this moment safe? ----------
 {
   const T = 10_000_000;
-  const facts = (over = {}) => ({ now: T, awayMs: null, hardHold: false, holdNames: [], softHold: false, keyboardOpen: false, typedAt: 0, lastSaveAt: 0, lastScreenChangeAt: 0, lastTouchAt: T - 60_000, returnedAt: 0, returnedAwayMs: 0, ...over });
+  const facts = (over = {}) => ({ now: T, awayMs: null, hardHold: false, holdNames: [], softHold: false, keyboardOpen: false, typedAt: 0, lastSaveAt: 0, lastScreenChangeAt: 0, lastTouchAt: T - 10 * MIN, returnedAt: 0, returnedAwayMs: 0, ...over });
   const S = (over) => restartSafety(facts(over));
   // the app is open and nobody is touching it
   assert.equal(S(), 'safe');
-  assert.equal(S({ lastTouchAt: T - 44_000 }), 'in-use');
-  assert.equal(S({ lastTouchAt: T - 46_000 }), 'safe');
+  assert.equal(S({ lastTouchAt: T - 179_000 }), 'in-use');
+  assert.equal(S({ lastTouchAt: T - 181_000 }), 'safe');
   // coming back
   assert.equal(S({ awayMs: 5_000, lastTouchAt: T }), 'in-use', 'a glance at another app is not enough');
   assert.equal(S({ awayMs: 21_000, lastTouchAt: T }), 'safe', 'no five-minute wait');
@@ -478,8 +478,8 @@ for (const junk of ['text', 7, [1, 2], { reloads: 'x', failedIds: 5, activation:
   // an open window, an inner page, a filled basket: waits while the person is around, not for ever
   assert.equal(S({ softHold: true }), 'window-open');
   assert.equal(S({ softHold: true, awayMs: 21_000 }), 'window-open');
-  assert.equal(S({ softHold: true, awayMs: 29 * MIN }), 'window-open');
-  assert.equal(S({ softHold: true, awayMs: 31 * MIN }), 'safe', 'a basket left since yesterday does not block the update');
+  assert.equal(S({ softHold: true, awayMs: 179 * MIN }), 'window-open');
+  assert.equal(S({ softHold: true, awayMs: 181 * MIN }), 'safe', 'a basket left since yesterday does not block the update');
   // typing
   assert.equal(S({ keyboardOpen: true }), 'typing');
   assert.equal(S({ keyboardOpen: true, awayMs: 21_000 }), 'typing');
@@ -488,7 +488,7 @@ for (const junk of ['text', 7, [1, 2], { reloads: 'x', failedIds: 5, activation:
   assert.equal(S({ typedAt: T - 5 * MIN, lastScreenChangeAt: T - 4 * MIN }), 'safe', 'typed, then left that page');
   assert.equal(S({ typedAt: T - 11 * MIN }), 'safe');
   assert.equal(S({ typedAt: T - 25 * MIN, awayMs: 20 * MIN }), 'typed', 'time away does not make the text older');
-  assert.equal(S({ typedAt: T - 40 * MIN, awayMs: 35 * MIN }), 'safe', 'gone for a long while');
+  assert.equal(S({ typedAt: T - 200 * MIN, awayMs: 190 * MIN }), 'safe', 'gone for a long while');
   // back from another app while the app's own refreshes were in flight: the moment after they end still counts
   const back = { returnedAt: T - 4_000, returnedAwayMs: 25_000, lastTouchAt: T - 4_000 };
   assert.match(S({ ...back, hardHold: true, holdNames: ['saving'] }), /^busy/, 'not while the refresh is in flight');
@@ -497,6 +497,15 @@ for (const junk of ['text', 7, [1, 2], { reloads: 'x', failedIds: 5, activation:
   assert.equal(S({ ...back, returnedAt: T - 16_000, lastTouchAt: T - 16_000 }), 'in-use', 'too long ago to count as coming back');
   assert.equal(S({ ...back, returnedAwayMs: 5_000 }), 'in-use', 'a glance away stays a glance');
   assert.equal(S({ ...back, softHold: true }), 'window-open');
+}
+
+// ---------- which updater runs ----------
+{
+  assert.deepEqual(readUpdateMode({ mode: 'smart', reports: true }), { mode: 'smart', reports: true });
+  assert.deepEqual(readUpdateMode({ mode: 'classic', reports: false, latest_id: null }), { mode: 'classic', reports: false });
+  assert.deepEqual(readUpdateMode({ mode: 'smart' }), { mode: 'smart', reports: true });
+  // anything else is "not told": the phone stays on what it knew, or on the classic updater
+  for (const junk of [null, undefined, 'smart', 7, [], ['smart'], {}, { mode: 'testers' }, { mode: 'SMART' }, { mode: true }, { latest_id: 'x' }]) assert.equal(readUpdateMode(junk), null, JSON.stringify(junk));
 }
 
 // ---------- holds ----------

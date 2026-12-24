@@ -93,14 +93,24 @@ export const TIMING = {
   reloadsPerHour: 4,
 } as const;
 
+/** Which updater runs on this phone, as the backend tells it (see ota-mode.ts). */
+export type UpdateMode = { mode: 'classic' | 'smart'; reports: boolean };
+/** Only a well-formed answer counts; anything else is "not told". */
+export function readUpdateMode(value: unknown): UpdateMode | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const { mode, reports } = value as { mode?: unknown; reports?: unknown };
+  if (mode !== 'classic' && mode !== 'smart') return null;
+  return { mode, reports: reports !== false };
+}
+
 /** When the downloaded version may take over (see `restartSafety`). */
 export const SAFETY = {
   /** Away at least this long: coming back may start the new version. Shorter is a glance at another app. */
   awayFor: 20_000,
   /** Away this long: an open page or window, a filled basket or a half-typed field no longer keeps it waiting. */
-  longAway: 30 * 60_000,
+  longAway: 3 * 60 * 60_000,
   /** With the app open: nobody touched the screen for this long. */
-  idleFor: 45_000,
+  idleFor: 3 * 60_000,
   /** Something was typed and not saved since: wait this long after the keyboard closed. */
   typedFor: 10 * 60_000,
   /** A moment after a save for the screen to settle (the order page opening, a list refreshing). */

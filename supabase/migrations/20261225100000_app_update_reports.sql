@@ -109,6 +109,59 @@ revoke all on function private.app_update_uuid(text) from public, anon, authenti
 revoke all on function private.app_update_time(text) from public, anon, authenticated;
 revoke all on function private.app_update_number(text, bigint) from public, anon, authenticated;
 
+-- How the phones update, switched by the app owner without publishing anything:
+--   classic  the updater as it was before this work (the default, and what a phone does when it cannot ask)
+--   testers  the new updater on admins' phones only
+--   smart    the new updater for everyone
+-- `reports` off stops the phones from sending their update state.
+create table if not exists private.app_update_settings (
+  id boolean primary key default true check (id),
+  mode text not null default 'classic' check (mode in ('classic', 'testers', 'smart')),
+  reports boolean not null default true,
+  updated_at timestamptz not null default now(),
+  updated_by uuid
+);
+insert into private.app_update_settings (id) values (true) on conflict do nothing;
+alter table private.app_update_settings enable row level security;
+revoke all on private.app_update_settings from public, anon, authenticated;
+
+-- The mode for whoever asks.
+create or replace function private.app_update_mode() returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select coalesce((
+    select jsonb_build_object(
+      'mode', case when s.mode = 'smart' or (s.mode = 'testers' and coalesce(private.is_admin(), false)) then 'smart' else 'classic' end,
+      'reports', s.reports)
+    from private.app_update_settings s where s.id), jsonb_build_object('mode', 'classic', 'reports', true))
+$$;
+revoke all on function private.app_update_mode() from public, anon, authenticated;
+
+create or replace function public.get_app_update_mode() returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select private.app_update_mode()
+$$;
+revoke all on function public.get_app_update_mode() from public;
+grant execute on function public.get_app_update_mode() to anon, authenticated;
+
+-- The owner's switch.
+create or replace function public.owner_set_app_update_mode(p_mode text, p_reports boolean default null)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+  if not private.is_app_owner(auth.uid()) then
+    raise exception 'Owner only' using errcode = '42501';
+  end if;
+  if p_mode is null or p_mode not in ('classic', 'testers', 'smart') then
+    raise exception 'Unknown mode' using errcode = '22023';
+  end if;
+  insert into private.app_update_settings as s (id, mode, reports, updated_at, updated_by)
+  values (true, p_mode, coalesce(p_reports, true), now(), auth.uid())
+  on conflict (id) do update set mode = excluded.mode, reports = coalesce(p_reports, s.reports), updated_at = now(), updated_by = auth.uid();
+  return (select jsonb_build_object('mode', s.mode, 'reports', s.reports, 'updated_at', s.updated_at) from private.app_update_settings s where s.id);
+end;
+$$;
+revoke all on function public.owner_set_app_update_mode(text, boolean) from public, anon;
+grant execute on function public.owner_set_app_update_mode(text, boolean) to authenticated;
+
 -- The newest update known for one platform, app version and channel.
 create or replace function private.app_update_latest(p_platform text, p_runtime text, p_channel text)
 returns table (update_id uuid, created_at timestamptz)
@@ -176,11 +229,16 @@ begin
   v_error := nullif(left(coalesce(p_report->>'error', ''), 200), '');
   v_events := case when jsonb_typeof(p_report->'events') = 'array' then p_report->'events' else '[]'::jsonb end;
 
+  -- Reports switched off by the owner: nothing is written, the phone is told so.
+  if not coalesce((private.app_update_mode()->>'reports')::boolean, true) then
+    return jsonb_build_object('latest_id', null, 'latest_created_at', null) || private.app_update_mode();
+  end if;
+
   select d.user_id, d.last_seen_at into v_owner, v_last from private.app_update_devices d where d.device_id = p_device_id;
   -- The same phone again within seconds with nothing new to tell: answered without writing.
   if found and v_owner = v_user and v_last > now() - interval '20 seconds' and jsonb_array_length(v_events) = 0 then
     select l.update_id, l.created_at into v_latest from private.app_update_latest(v_platform, v_runtime, v_channel) l;
-    return jsonb_build_object('latest_id', v_latest.update_id, 'latest_created_at', v_latest.created_at);
+    return jsonb_build_object('latest_id', v_latest.update_id, 'latest_created_at', v_latest.created_at) || private.app_update_mode();
   end if;
   -- One account keeps at most ten phones; the one silent the longest makes room.
   if not found then
@@ -296,7 +354,7 @@ begin
   end if;
 
   select l.update_id, l.created_at into v_latest from private.app_update_latest(v_platform, v_runtime, v_channel) l;
-  return jsonb_build_object('latest_id', v_latest.update_id, 'latest_created_at', v_latest.created_at);
+  return jsonb_build_object('latest_id', v_latest.update_id, 'latest_created_at', v_latest.created_at) || private.app_update_mode();
 end;
 $$;
 revoke all on function public.report_app_update(uuid, jsonb) from public, anon;
@@ -399,6 +457,7 @@ begin
     select jsonb_build_object(
       'days', v_days,
       'generated_at', now(),
+      'settings', (select jsonb_build_object('mode', s.mode, 'reports', s.reports, 'updated_at', s.updated_at) from private.app_update_settings s where s.id),
       'devices', (select count(1) from dev),
       'users', (select count(1) from per_user),
       'users_all_latest', (select count(1) from per_user u where u.all_latest),

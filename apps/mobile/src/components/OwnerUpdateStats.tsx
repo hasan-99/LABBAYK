@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, StyleSheet, TextInput, View } from 'react-native';
 import { AppText as Text } from '@/components/AppText';
+import { confirmDialog } from '@/components/ConfirmDialog';
 import { Pressable } from '@/components/PressableFeedback';
 import { isSchemaError } from '@/lib/postgrest-errors';
 import { supabase } from '@/lib/supabase';
@@ -12,7 +13,9 @@ import { supabase } from '@/lib/supabase';
 
 type Palette = Record<'text' | 'muted' | 'primary' | 'surface' | 'border' | 'accent' | 'danger' | 'raised', string>;
 type Standing = 'latest' | 'pending' | 'downloading' | 'failed' | 'old' | 'unknown';
+type Mode = 'classic' | 'testers' | 'smart';
 type Stats = {
+  settings?: { mode: Mode; reports: boolean; updated_at: string | null } | null;
   days: number; devices: number; users: number; users_all_latest: number; users_several_phones: number;
   standing: Partial<Record<Standing, number>>;
   silent: { users: number; android: number; ios: number } | null;
@@ -32,6 +35,13 @@ type Phone = {
   last_error_stage: string | null; last_error_at: string | null; first_seen_at: string; last_seen_at: string;
 };
 type Person = { user_id: string; name: string; phone: string | null; email: string | null; last_sign_in_at: string | null; roles: string[]; phones: Phone[] };
+
+// The owner's switch between the updater as it always was and the new one. Each change is confirmed first.
+const modes: { mode: Mode; label: string; about: string; ask: string }[] = [
+  { mode: 'classic', label: 'الطريقة القديمة', about: 'التحديث بيشتغل متل ما كان قبل: بيتفعّل بعد ٥ دقايق برا التطبيق أو بعد تسكيرو وفتحو.', ask: 'كل الجوالات بترجع لطريقة التحديث القديمة خلال دقايق من فتح التطبيق.' },
+  { mode: 'testers', label: 'الجديدة للأدمن بس', about: 'الطريقة الجديدة شغالة على جوالات الأدمن بس، للتجربة. الباقي عالقديمة.', ask: 'الطريقة الجديدة بتشتغل على جوالات الأدمن بس. باقي المستخدمين ما بيتغيّر عليهن شي.' },
+  { mode: 'smart', label: 'الجديدة للكل', about: 'الطريقة الجديدة شغالة عند الكل: التحديث بيتفعّل بأول لحظة آمنة.', ask: 'الطريقة الجديدة بتشتغل عند كل المستخدمين خلال دقايق من فتح التطبيق. فيك ترجع للقديمة بأي وقت من هون.' },
+];
 
 const periods: [number, string][] = [[1, 'اليوم'], [7, 'آخر ٧ أيام'], [30, 'آخر ٣٠ يوم']];
 const platformName = (platform: string) => platform === 'android' ? 'أندرويد' : platform === 'ios' ? 'آيفون' : platform;
@@ -79,7 +89,26 @@ export function OwnerUpdateStats({ palette: c, round }: { palette: Palette; /** 
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<{ query: string; people: Person[] | null }>();
   const [open, setOpen] = useState<string | null>(null);
-  const key = `${days}/${round}`;
+  const [again, setAgain] = useState(0);
+  const [switching, setSwitching] = useState<Mode | null>(null);
+  const [switchError, setSwitchError] = useState('');
+  const key = `${days}/${round}/${again}`;
+
+  const choose = async (next: typeof modes[number]) => {
+    const client = supabase;
+    if (!client || switching) return;
+    if (!await confirmDialog(`${next.label}؟`, next.ask, 'نعم، غيّر')) return;
+    setSwitching(next.mode); setSwitchError('');
+    try {
+      const { error } = await client.rpc('owner_set_app_update_mode', { p_mode: next.mode });
+      if (error) setSwitchError('ما تغيّرت الطريقة. تأكد من الاتصال وجرّب مرة تانية.');
+      else setAgain((n) => n + 1);
+    } catch {
+      setSwitchError('ما تغيّرت الطريقة. تأكد من الاتصال وجرّب مرة تانية.');
+    } finally {
+      setSwitching(null);
+    }
+  };
 
   useEffect(() => {
     const client = supabase;
@@ -145,8 +174,25 @@ export function OwnerUpdateStats({ palette: c, round }: { palette: Palette; /** 
     </View>;
   };
 
+  const settings = stats && stats !== null ? stats.settings ?? null : null;
+
   return <>
     {text('إحصائيات تحديثات التطبيق', 20)}
+    {settings ? <View style={[card, { gap: 10 }]}>
+      {text('طريقة التحديث', 16)}
+      <View style={{ gap: 8 }}>
+        {modes.map((item) => {
+          const on = settings.mode === item.mode;
+          return <Pressable key={item.mode} disabled={on || switching !== null} onPress={() => { void choose(item); }} accessibilityRole="radio" accessibilityState={{ selected: on, disabled: on || switching !== null }} accessibilityLabel={item.label}
+            style={{ minHeight: 48, borderRadius: 14, borderWidth: 1.5, borderColor: on ? c.primary : c.border, backgroundColor: on ? c.raised : 'transparent', paddingHorizontal: 14, paddingVertical: 10, gap: 2, opacity: switching !== null && !on ? 0.6 : 1 }}>
+            <View style={s.row}>{text(item.label, 15, on ? c.primary : c.text)}{switching === item.mode ? <ActivityIndicator color={c.primary} /> : on ? text('شغالة هلق', 12, c.primary) : null}</View>
+            {on ? note(item.about) : null}
+          </Pressable>;
+        })}
+      </View>
+      {switchError ? text(switchError, 13, c.danger, false) : null}
+      {note('التغيير بيوصل للجوالات لحالو خلال دقايق من فتح التطبيق، بدون نشر تحديث.')}
+    </View> : null}
     <View style={[s.row, { backgroundColor: c.surface, padding: 4, borderRadius: 16 }]}>
       {periods.map(([value, label]) => <Pressable key={value} onPress={() => setDays(value)} accessibilityRole="button" accessibilityState={{ selected: days === value }}
         style={[s.tab, { backgroundColor: days === value ? c.primary : 'transparent' }]}>{text(label, 13, days === value ? c.surface : c.text)}</Pressable>)}

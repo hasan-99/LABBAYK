@@ -3,6 +3,7 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import * as Updates from 'expo-updates';
 import type { EngineEvent, UpdateRef } from '@/lib/ota-engine';
+import { noteUpdateMode } from '@/lib/ota-mode';
 import { isSchemaError } from '@/lib/postgrest-errors';
 import { supabase } from '@/lib/supabase';
 
@@ -129,6 +130,7 @@ async function send() {
     }
     sent = { signature, at: Date.now() };
     void AsyncStorage.setItem(sentKey, JSON.stringify(sent)).catch(() => undefined);
+    noteUpdateMode(data); // the answer also says which updater the owner chose
     const latest = data && typeof data === 'object' && !Array.isArray(data) ? data as Record<string, unknown> : null;
     if (latest && isUuid(latest.latest_id)) {
       const createdAt = typeof latest.latest_created_at === 'string' ? Date.parse(latest.latest_created_at) : NaN;

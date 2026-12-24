@@ -1,10 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { createElement, useEffect, useRef, useState } from 'react';
 import { AppState, Keyboard, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Network from 'expo-network';
 import * as Updates from 'expo-updates';
+import { ClassicAppUpdates } from '@/lib/app-updates-classic';
 import { subscribeBackendHealth, type BackendHealth } from '@/lib/network-health';
 import { createUpdateEngine, restartSafety, SAFETY, type NativeState, type Saved, type UpdateEngine } from '@/lib/ota-engine';
+import { loadUpdateMode, onUpdateMode, refreshUpdateMode, type UpdateMode } from '@/lib/ota-mode';
 import { noteUpdateEvent, reportOnReturn, startUpdateReports } from '@/lib/ota-report';
 import { lastScreenChangeAt, saveResumePoint } from '@/lib/resume-point';
 import { hasHardUpdateHold, hasSoftUpdateHold, lastSaveFinishedAt, onUpdateHoldsChanged, setUpdateHold, updateHoldNames } from '@/lib/update-holds';
@@ -37,15 +39,32 @@ let lastTouchAt = Date.now();
 /** The root view reports every touch. Windows drawn above it are holds of their own. */
 export function noteTouch() { lastTouchAt = Date.now(); }
 
-/** True when the screens started again without the app being closed (a new version just took over). */
-export function useRestartedInPlace() {
-  return Updates.useUpdates().restartCount > 0;
-}
-
 const stamp = (value: unknown) => { const ms = value instanceof Date ? value.getTime() : typeof value === 'string' ? Date.parse(value) : NaN; return Number.isFinite(ms) ? ms : null; };
 
-/** Mounted once at the root, only where updates exist (an installed build). Draws nothing. */
+/**
+ * Mounted once at the root, only where updates exist (an installed build). Draws nothing.
+ * Runs the updater the app owner chose: the classic one (as it always was) unless the backend says the new
+ * one is on for this phone. Switching takes effect at once, without a restart.
+ */
 export function AppUpdates() {
+  const [mode, setMode] = useState<UpdateMode | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void loadUpdateMode().then((known) => { if (alive) setMode(known); });
+    const stop = onUpdateMode((next) => { if (alive) setMode(next); });
+    // Asked a moment after opening, and when the person comes back to the app (at most every ten minutes).
+    const first = setTimeout(() => { void refreshUpdateMode(); }, 5_000);
+    const appState = AppState.addEventListener('change', (next) => { if (next === 'active') void refreshUpdateMode(); });
+    return () => { alive = false; stop(); clearTimeout(first); appState.remove(); };
+  }, []);
+  if (!mode) return null;
+  return mode.mode === 'smart'
+    ? createElement(SmartAppUpdates, { key: `smart-${mode.reports}`, reports: mode.reports })
+    : createElement(ClassicAppUpdates, { key: 'classic', reports: mode.reports });
+}
+
+/** The new updater (ota-engine.ts) connected to the phone. */
+function SmartAppUpdates({ reports }: { reports: boolean }) {
   const updates = Updates.useUpdates();
   const waiting = updates.isUpdatePending
     // A waiting version without an id is a return to the version built into the app, asked for by the update server.
@@ -110,7 +129,7 @@ export function AppUpdates() {
     });
     engine.current = made;
     void made.start();
-    const stopReports = startUpdateReports(made.snapshot, made.onHint);
+    const stopReports = reports ? startUpdateReports(made.snapshot, made.onHint) : () => undefined;
 
     // The phone's own word on the network. "Connected" does not prove the internet works, so it is only
     // used the safe way round: no network means do not try; anything else means try and see.
@@ -154,6 +173,6 @@ export function AppUpdates() {
       made.stop(); engine.current = null; stopReports(); stopHealth(); stopHolds(); networkListener?.remove();
       appState.remove(); shown.remove(); hidden.remove(); clearInterval(quiet);
     };
-  }, []);
+  }, [reports]);
   return null;
 }

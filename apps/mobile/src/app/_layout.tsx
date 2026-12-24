@@ -1,11 +1,11 @@
 import { Stack } from 'expo-router';
 import { useFonts } from 'expo-font';
-import { Fragment, memo, useEffect, useState, type PropsWithChildren } from 'react';
+import { Fragment, useEffect, useState, type PropsWithChildren } from 'react';
 import { I18nManager, Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ConfirmHost } from '@/components/ConfirmDialog';
-import { AppUpdates, appUpdatesEnabled, noteTouch, useRestartedInPlace } from '@/lib/app-updates';
-import { AnimatedSplash, animatedSplashEnabled, holdNativeSplash, releaseNativeSplash } from '@/components/AnimatedSplash';
+import { AppUpdates, appUpdatesEnabled, noteTouch } from '@/lib/app-updates';
+import { AnimatedSplash, animatedSplashEnabled, holdNativeSplash } from '@/components/AnimatedSplash';
 
 holdNativeSplash();
 
@@ -32,11 +32,6 @@ function WebSafeArea({ children }: PropsWithChildren) {
 }
 
 export default function RootLayout() {
-  // Read here and handed down, so the updater's progress events redraw this line only, not the app.
-  return <Root restarted={useRestartedInPlace()} />;
-}
-
-const Root = memo(function Root({ restarted }: { restarted: boolean }) {
   const [loaded] = useFonts({ Tajawal_400Regular, Tajawal_500Medium, Tajawal_700Bold, Tajawal_800ExtraBold, Tajawal_900Black });
   // On web, render immediately with system fonts while Tajawal loads.
   const ready = Platform.OS === 'web' || loaded;
@@ -44,9 +39,7 @@ const Root = memo(function Root({ restarted }: { restarted: boolean }) {
     if (Platform.OS !== 'web' || __DEV__ || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     void navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => undefined);
   }, []);
-  // A new app version that took over by itself must look like a blink: no opening animation the second time.
-  const [splashDone, setSplashDone] = useState(!animatedSplashEnabled || restarted);
-  useEffect(() => { if (restarted && ready) releaseNativeSplash(); }, [restarted, ready]);
+  const [splashDone, setSplashDone] = useState(!animatedSplashEnabled);
   // Fonts load in a moment; a spinner here was a second loading screen before the skeleton.
   // The opening animation sits on top in the same place either way, so it never restarts.
   return (
@@ -58,4 +51,4 @@ const Root = memo(function Root({ restarted }: { restarted: boolean }) {
       </WebSafeArea>
     </View>
   );
-});
+}

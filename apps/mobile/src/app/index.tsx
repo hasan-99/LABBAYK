@@ -1070,6 +1070,8 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   const [deliveredReceipt, setDeliveredReceipt] = useState<ReceiptData | null>(null);
   const [offersCount, setOffersCount] = useState(0);
   const [activeOrdersCount, setActiveOrdersCount] = useState(0);
+  // A driver with an order in hand needs this screen as it is: a new app version waits until the order is done.
+  useAppUpdateHold(`driver-order:${screen}`, activeOrders.length > 0 || activeOrdersCount > 0, 'soft');
   const [orderSection, setOrderSection] = useState<'offers' | 'active' | 'history'>('offers');
   const [history, setHistory] = useState<HistoryOrder[] | null>(null);
   const [historyCancelled, setHistoryCancelled] = useState<DriverCancelledOrder[]>([]);

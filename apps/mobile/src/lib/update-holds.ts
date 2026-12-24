@@ -34,6 +34,8 @@ export function onUpdateHoldsChanged(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
+/** Anything at all in the way (the classic updater waits for every kind). */
+export const hasAnyUpdateHold = () => holds.size > 0;
 export const hasHardUpdateHold = () => { for (const kind of holds.values()) if (kind === 'hard') return true; return false; };
 export const hasSoftUpdateHold = () => { for (const kind of holds.values()) if (kind === 'soft') return true; return false; };
 /** Names only, for the update report (never what the person typed or did). */
@@ -68,7 +70,7 @@ export const savingNow = () => saving > 0;
 const methodOf = (input: RequestInfo | URL, init?: RequestInit) => (init?.method ?? (typeof Request !== 'undefined' && input instanceof Request ? input.method : 'GET')).toUpperCase();
 const urlOf = (input: RequestInfo | URL) => typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
 /** The update report itself, and pure reads that happen to use POST, do not count as saving. */
-const quietCalls = /\/rest\/v1\/rpc\/(report_app_update|get_delivery_status|app_boot)(\?|$)/;
+const quietCalls = /\/rest\/v1\/rpc\/(report_app_update|get_app_update_mode|get_delivery_status|app_boot)(\?|$)/;
 /**
  * Database functions that only read, and the session's own housekeeping. They still hold a restart back
  * while in flight (nothing is cut off), but their answer is not "the person just saved what they typed".
