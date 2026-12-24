@@ -19,6 +19,22 @@ export type DeliveryStatus = {
   /** Whether the next opening / closing falls on the server's today or tomorrow (Damascus days). */
   opensDay: 'today' | 'tomorrow' | null;
   closesDay: 'today' | 'tomorrow' | null;
+  /** The timed delivery offer, read in the same answer; null on a database without it. */
+  timeOffer: TimeOffer | null;
+};
+
+/** «Delivery for one price between two hours» as the database reports it. */
+export type TimeOffer = {
+  /** Switched on by the owner (it may still be outside its hours). */
+  enabled: boolean;
+  /** Running right now: the only state the customer is shown. */
+  active: boolean;
+  /** Minutes from midnight (Damascus). */
+  fromMinute: number;
+  toMinute: number;
+  feeMinor: number;
+  /** Milliseconds from the moment this was read until it starts or ends next; null while switched off. */
+  changesIn: number | null;
 };
 
 const DAMASCUS_OFFSET = 3 * 60 * 60 * 1000;
@@ -32,6 +48,19 @@ const timeOrNull = (value: unknown) => {
   const time = typeof value === 'string' ? Date.parse(value) : NaN;
   return Number.isFinite(time) ? time : null;
 };
+
+/** Reads the offer part of the answer; anything unexpected gives null (treated as "no offer"). */
+export function readTimeOffer(value: unknown, now: number | null = null): TimeOffer | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  const fromMinute = minuteOrNull(row.from_minute);
+  const toMinute = minuteOrNull(row.to_minute);
+  const feeMinor = typeof row.fee_minor === 'number' && Number.isSafeInteger(row.fee_minor) && row.fee_minor >= 0 ? row.fee_minor : null;
+  if (typeof row.active !== 'boolean' || fromMinute === null || toMinute === null || feeMinor === null) return null;
+  const readAt = now ?? timeOrNull(row.now);
+  const changesAt = timeOrNull(row.changes_at);
+  return { enabled: row.enabled === true, active: row.active, fromMinute, toMinute, feeMinor, changesIn: readAt !== null && changesAt !== null ? Math.max(0, changesAt - readAt) : null };
+}
 
 /** Reads the database answer; anything unexpected gives null (treated as "no restriction"). */
 export function readDeliveryStatus(value: unknown): DeliveryStatus | null {
@@ -53,6 +82,7 @@ export function readDeliveryStatus(value: unknown): DeliveryStatus | null {
     closesIn: now !== null && closesAt !== null ? Math.max(0, closesAt - now) : null,
     opensDay: dayOf(opensAt),
     closesDay: dayOf(closesAt),
+    timeOffer: readTimeOffer(row.time_offer, now),
   };
 }
 
@@ -118,7 +148,11 @@ export function useDeliveryStatus(enabled: boolean): { status: DeliveryStatus | 
     if (!enabled || !status) return;
     const change = status.open ? status.closesIn : status.opensIn;
     // No known moment of change while closed by hand: ask again every two minutes.
-    const wait = change === null ? (status.open ? null : 2 * 60 * 1000) : Math.min(change + 2000, 6 * 60 * 60 * 1000);
+    const hours = change === null ? (status.open ? null : 2 * 60 * 1000) : Math.min(change + 2000, 6 * 60 * 60 * 1000);
+    // The timed delivery offer starts and ends at its own hours: ask again then too.
+    const offer = status.timeOffer?.changesIn ?? null;
+    const offerWait = offer === null ? null : Math.min(offer + 2000, 6 * 60 * 60 * 1000);
+    const wait = hours === null ? offerWait : offerWait === null ? hours : Math.min(hours, offerWait);
     if (wait === null) return;
     const timer = setTimeout(refresh, Math.max(wait, 5000));
     return () => clearTimeout(timer);

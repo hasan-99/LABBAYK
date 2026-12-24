@@ -30,6 +30,7 @@ import { AdminAnnouncement } from '@/components/AdminAnnouncement';
 import { AdminOrderBlocks } from '@/components/AdminOrderBlocks';
 import { DeliveryHoursCard, deliveryHoursSeen, useDeliveryHoursSummary } from '@/components/DeliveryHoursCard';
 import { closedCopy, useDeliveryStatus } from '@/lib/delivery-hours';
+import { TimedDeliveryOfferCard } from '@/components/TimedDeliveryOfferCard';
 import { AdminDutyBar, adminDutySeen } from '@/components/AdminDutyBar';
 import { OwnerAnalytics } from '@/components/OwnerAnalytics';
 import { AdminActivityPage } from '@/components/AdminActivity';
@@ -3580,8 +3581,10 @@ function useDriverInvites() {
 }
 
 /** «عروض لَبّيك»: the welcome offer (a customer's first orders delivered for free). */
-function AdminOffersPage({ onBack }: { onBack: () => void }) {
+function AdminOffersPage({ onBack, owner, light }: { onBack: () => void; owner: boolean; light: boolean }) {
+  const { colors } = useMobileTheme();
   return <AdminTabShell title="عروض لَبّيك" subtitle="هدايا التوصيل للزبائن" keyboard onBack={onBack}>
+    {owner ? <TimedDeliveryOfferCard palette={colors} light={light} /> : null}
     <AdminWelcomeOfferCard />
     <AdminDeliveryGiftCard />
   </AdminTabShell>;
@@ -4000,7 +4003,7 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onRegi
     {page === 'activity' ? <AdminActivityScreen theme={theme} onBack={toAccount} /> : null}
     {page === 'feedback' ? <AdminFeedbackPage onBack={toAccount} onSeen={clearFeedbackBadge} /> : null}
     {page === 'reports' ? <AdminReportsPage userId={userId} onBack={toAccount} /> : null}
-    {page === 'offers' ? (access.can('offers') ? <AdminOffersPage onBack={toAccount} /> : <AdminTabShell title="عروض لَبّيك" subtitle="" onBack={toAccount}>{noAccess}</AdminTabShell>) : null}
+    {page === 'offers' ? (access.can('offers') ? <AdminOffersPage onBack={toAccount} owner={owner} light={theme === 'light'} /> : <AdminTabShell title="عروض لَبّيك" subtitle="" onBack={toAccount}>{noAccess}</AdminTabShell>) : null}
     {page === 'hours' ? <AdminTabShell title="أوقات التوصيل" subtitle="" onBack={toAccount}><DeliveryHoursCard palette={color} light={theme === 'light'} round={0} showLoading readOnly={!access.can('hours')} /></AdminTabShell> : null}
     {page === 'announce' && !access.can('announce') ? <AdminTabShell title="إشعار للزباين" subtitle="" onBack={toAccount}>{noAccess}</AdminTabShell> : null}
     {page === 'announce' && access.can('announce') ? <AdminTabShell title="إشعار للزباين" subtitle="" onBack={toAccount} keyboard><AdminAnnouncement palette={color} light={theme === 'light'} onSearchFocus={() => revealFocusedField(230)} onSearchBlur={() => { keyboardReveal.extra = 0; }} /></AdminTabShell> : null}
@@ -4143,6 +4146,9 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     return () => { active = false; if (timer) clearTimeout(timer); };
   }, [sheetOrderId]);
   const [fee, setFee] = useState('');
+  // The timed delivery offer's price, when this order was sent while the offer was running.
+  const [offerFee, setOfferFee] = useState<number | null>(null);
+  const offerAsked = useRef('');
   const [reason, setReason] = useState('');
   const [mode, setMode] = useState<'all' | 'driver'>('all');
   const [driverId, setDriverId] = useState('');
@@ -4418,6 +4424,16 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   };
   const openSheet = useCallback((order: AdminMobileOrder) => {
     setFee(order.delivery_quote_set_at ? String(order.delivery_fee_minor) : ''); setReason(''); setMode('all'); setDriverId(''); setDest('plain'); setDestStoreId(''); setShopFace(false); setShopQuery(''); setDestText(order.request_text); setPricingOpen(false); setStoreAcceptOpen(false); setTimelineOpen(false); setSheet(order);
+    setOfferFee(null); offerAsked.current = order.id;
+    // Not priced yet: fill the field with the offer price the order was sent with. A database without
+    // the offer, or a failed read, leaves the field as it is.
+    if (supabase && !order.delivery_quote_set_at && order.status === 'requested') {
+      void Promise.resolve(supabase.rpc('admin_order_timed_delivery_fee', { p_order_id: order.id })).then(({ data, error }) => {
+        if (error || typeof data !== 'number' || offerAsked.current !== order.id) return;
+        setOfferFee(data);
+        setFee((current) => current === '' ? String(data) : current);
+      }, () => {});
+    }
   }, []);
   useEffect(() => { onDetail(!!sheet, () => setSheet(null)); }, [sheet, onDetail]);
   useEffect(() => {
@@ -4974,7 +4990,10 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
               </> : null}
               <View style={{ height: 1, backgroundColor: color.border, marginVertical: 2 }} />
             </> : null}
-            <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'left' }}>أجرة التوصيل</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'left' }}>أجرة التوصيل</Text>
+              {offerFee !== null ? <Pressable onPress={() => setFee(String(offerFee))} accessibilityRole="button" accessibilityLabel={`عرض الوقت: التوصيل بـ ${numberFormatter.format(offerFee)} ليرة. اكبس لتحط السعر`} style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: color.raised, borderWidth: 1, borderColor: color.primary }}><Text style={{ color: color.primary, fontSize: 12, fontWeight: '900' }}>🛵 عرض الوقت · {numberFormatter.format(offerFee)} ل.س</Text></Pressable> : null}
+            </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, borderRadius: 13, paddingHorizontal: 8 }}>
               <Pressable onPress={() => setFee(String(Math.min(100000000, (Number(fee) || 0) + 1000)))} accessibilityRole="button" accessibilityLabel="زِد ألف" style={{ width: 44, height: 44, borderRadius: 12, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 22, fontWeight: '900' }}>+</Text></Pressable>
               <TextInput value={fee} onChangeText={(value) => setFee(normalizeDigits(value).slice(0, 9))} keyboardType="number-pad" placeholder="مثال: 15000" placeholderTextColor={color.muted} style={{ flex: 1, minWidth: 0, width: '100%', minHeight: 50, color: color.primary, fontSize: 20, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }} accessibilityLabel="أجرة التوصيل" />
@@ -6046,7 +6065,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       {closed && <DeliveryClosedBanner light={theme === 'light'} title={closed.title} detail={closed.detail} />}
       {living ? <HomeGreeting name={profileName} color={c.text} /> : null}
       <View style={[s.heroImageWrap, sending && { opacity: 0.45 }]}><Image source={require('../../assets/images/labbayk-hero.jpg')} style={s.heroImage} contentFit="cover" contentPosition={{ top: '12%' }} accessibilityLabel="لَبّيك لتلبية احتياجاتك اليومية. كل شي ناقصك، بطلب واحد. اطلب منتجاتك الآن واستلمها بسرعة وأمان."/></View>
-      <HomeSaleCard stores={storesData.stores} theme={theme} onOpen={(storeId, itemId) => { setStoreFocus({ storeId, itemId }); setOpenStoreId(storeId); navigate('stores'); }} />
+      <HomeSaleCard stores={storesData.stores} theme={theme} deliveryOffer={delivery.status?.timeOffer ?? null} onOpen={(storeId, itemId) => { setStoreFocus({ storeId, itemId }); setOpenStoreId(storeId); navigate('stores'); }} />
       <StoreCirclesRow stores={storesData.stores} loading={storesData.loading} theme={theme} onOpenStore={(id) => { setStoreFocus(null); setOpenStoreId(id); navigate('stores'); }} onSeeAll={() => { setOpenStoreId(null); navigate('stores'); }} />
       <ShamTripTeaser palette={c} light={theme === 'light'} />
       <View pointerEvents={sending ? 'none' : 'auto'} style={[s.formCard, sending && { opacity: 0.45 }]}><View style={s.formHeader}><View style={{ width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(183,255,48,0.1)', borderWidth: 1, borderColor: 'rgba(183,255,48,0.28)' }}><SymbolView name={{ ios: 'bag', android: 'shopping_bag', web: 'shopping_bag' }} tintColor="#B7FF30" size={15}/></View><View style={s.formHeaderCopy}><Text style={s.formTitle}>شو بدك نجيبلك؟</Text></View></View>{draftSaveError ? <Text style={s.formMessage}>تعذّر حفظ المسودة على هذا الجهاز.</Text> : null}

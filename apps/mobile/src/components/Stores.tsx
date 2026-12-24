@@ -13,6 +13,7 @@ import {
   AMOUNT_PRESETS, MAX_AMOUNT, MAX_LINE_QTY, MAX_WEIGHT_GRAMS, PRICE_BY_SHOP, STORE_KINDS, WEIGHT_PRESETS, activeOffers, amountLabel, earnedOffers, isFixedMenuStore, linesCount, lineValueLabel, parseWhole, qtyByItem, requestedAmount, weightLabel, filterStores, groupItems, normalizeArabic, acceptsOrders, hoursLabel, isOpenNow, isPaused, isSoldOut, pauseEndLabel, itemOf, localItemImage, kindLabel, offerProgress, opensLabel, perkText, untilLabel,
   type Cart, type Store, type StoreIcon, type StoreKind, type StoreLine, type StoreMode, type StoreOffer, type StoreTone,
 } from '@/lib/stores';
+import { clockLabel, type TimeOffer } from '@/lib/delivery-hours';
 
 // Customer side of the partner stores: circles on the home page, the stores tab, one store page with
 // its hanging «عروض» ribbon, the basket bar and the celebration when an offer becomes active.
@@ -144,10 +145,15 @@ export function StoreCirclesRow({ stores, loading, theme, onOpenStore, onSeeAll 
  */
 const SALE_CARD_MAX = 8;
 type HomeOffer = { key: string; store: Store; itemId: string; name: string; emoji: string; imageUri: string | null } & ({ kind: 'sale'; wasMinor: number; nowMinor: number } | { kind: 'gift'; need: number; reward: string; rewardEmoji: string });
-export function HomeSaleCard({ stores, theme, onOpen }: { stores: Store[] | null; theme: Theme; onOpen: (storeId: string, itemId: string) => void }) {
+/** The app's own offer on the card: delivery for one price until an hour of the day. It belongs to no store. */
+type HomeDelivery = { kind: 'delivery'; key: string; feeMinor: number; toMinute: number };
+export function HomeSaleCard({ stores, theme, onOpen, deliveryOffer }: { stores: Store[] | null; theme: Theme; onOpen: (storeId: string, itemId: string) => void; /** the timed delivery offer; shown first while it is running */ deliveryOffer?: TimeOffer | null }) {
   const p = palettes[theme];
   const now = useClock();
   const reduce = useReduceMotion();
+  const deliveryActive = deliveryOffer?.active === true;
+  const deliveryFee = deliveryOffer?.feeMinor ?? 0;
+  const deliveryTo = deliveryOffer?.toMinute ?? 0;
   const list = useMemo(() => {
     const open = (stores ?? []).filter((store) => acceptsOrders(store, now)).map((store): HomeOffer[] => [
       // a store's gift offers («اطلب 2 وخد …») first, then its price cuts
@@ -155,12 +161,12 @@ export function HomeSaleCard({ stores, theme, onOpen }: { stores: Store[] | null
       ...(store.saleItems ?? []).filter((item) => !isSoldOut(item, now)).map((item): HomeOffer => ({ kind: 'sale', key: `sale:${item.id}`, store, itemId: item.id, name: item.name, emoji: item.emoji, imageUri: item.imageUri, wasMinor: item.wasMinor, nowMinor: item.nowMinor })),
     ]);
     // one offer of each store first, then their second ones, so one store with many offers does not fill the card
-    const out: HomeOffer[] = [];
+    const out: (HomeOffer | HomeDelivery)[] = deliveryActive ? [{ kind: 'delivery', key: 'delivery', feeMinor: deliveryFee, toMinute: deliveryTo }] : [];
     for (let round = 0; out.length < SALE_CARD_MAX && open.some((entries) => entries.length > round); round += 1) {
       for (const entries of open) { if (entries[round] && out.length < SALE_CARD_MAX) out.push(entries[round]); }
     }
     return out;
-  }, [stores, now]);
+  }, [stores, now, deliveryActive, deliveryFee, deliveryTo]);
   const count = list.length;
   const [turn, setTurn] = useState(0);
   const [fade] = useState(() => new Animated.Value(1));
@@ -178,6 +184,26 @@ export function HomeSaleCard({ stores, theme, onOpen }: { stores: Store[] | null
   if (!count) return null;
   const at = turn % count;
   const entry = list[at];
+  const dots = count > 1 ? <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: 'row', justifyContent: 'center', gap: 5 }}>{list.map((item, index) => <View key={item.key} style={{ width: index === at ? 16 : 6, height: 6, borderRadius: 3, backgroundColor: index !== at ? p.border : item.kind === 'sale' ? SALE : p.accent }} />)}</View> : null;
+  if (entry.kind === 'delivery') {
+    const until = `لحد ${clockLabel(entry.toMinute)}`;
+    return <View style={{ direction: 'rtl', marginBottom: 18, gap: 8 }}>
+      <View accessible accessibilityLabel={`عرض: التوصيل هلق بـ ${amountLabel(entry.feeMinor)} لكل الطلبات، ${until}`} style={{ borderRadius: 18, borderWidth: 1, borderColor: p.border, backgroundColor: p.surface, overflow: 'hidden' }}>
+        <Animated.View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12, opacity: fade }}>
+          <View style={{ width: 52, height: 52, borderRadius: 14, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 27 }}>🛵</Text></View>
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: '900' }}>التوصيل هلق</Text>
+            <Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, fontWeight: '700' }}>لكل الطلبات</Text>
+          </View>
+          <View style={{ alignItems: 'flex-end', gap: 3, maxWidth: '50%' }}>
+            <View style={{ paddingHorizontal: 8, paddingVertical: 1, borderRadius: 8, backgroundColor: p.tint }}><Text numberOfLines={1} style={{ color: p.accent, fontSize: 11, fontWeight: '900' }}>{until}</Text></View>
+            <Text numberOfLines={1} style={{ color: p.accent, fontSize: 17, fontWeight: '900', fontVariant: ['tabular-nums'] }}>{amountLabel(entry.feeMinor)}</Text>
+          </View>
+        </Animated.View>
+      </View>
+      {dots}
+    </View>;
+  }
   const { store } = entry;
   const localPhoto = entry.imageUri ? null : localItemImage(entry.name, store.name);
   const title = entry.kind === 'gift' && entry.need > 1 ? `${entry.need} × ${entry.name}` : entry.name;
@@ -202,7 +228,7 @@ export function HomeSaleCard({ stores, theme, onOpen }: { stores: Store[] | null
         </View>}
       </Animated.View>
     </Pressable>
-    {count > 1 ? <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: 'row', justifyContent: 'center', gap: 5 }}>{list.map((item, index) => <View key={item.key} style={{ width: index === at ? 16 : 6, height: 6, borderRadius: 3, backgroundColor: index !== at ? p.border : item.kind === 'gift' ? p.accent : SALE }} />)}</View> : null}
+    {dots}
   </View>;
 }
 
