@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { AppState, Keyboard } from 'react-native';
 import * as Updates from 'expo-updates';
 import { startUpdateReports, type ReportState } from '@/lib/ota-report';
-import { hasAnyUpdateHold } from '@/lib/update-holds';
+import { hasClassicUpdateHold } from '@/lib/update-holds';
 
 // The updater as it was before the new one (ota-engine.ts) was written, kept line for line. It is what runs
 // unless the app owner switches the new one on, and what the app goes back to when it is switched off.
@@ -62,7 +62,7 @@ export function ClassicAppUpdates({ reports }: { reports: boolean }) {
       }
       const away = leftAt ? Date.now() - leftAt : 0;
       leftAt = 0;
-      if (state.current.pending && away >= AWAY_FOR && !hasAnyUpdateHold() && !leftWhileTyping) { void Updates.reloadAsync().catch(() => undefined); return; }
+      if (state.current.pending && away >= AWAY_FOR && !hasClassicUpdateHold() && !leftWhileTyping) { void Updates.reloadAsync().catch(() => undefined); return; }
       void look();
     });
     const timer = setInterval(() => { void look(); }, TICK);

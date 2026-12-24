@@ -35,7 +35,13 @@ export function onUpdateHoldsChanged(listener: () => void) {
 }
 
 /** Anything at all in the way (the classic updater waits for every kind). */
-export const hasAnyUpdateHold = () => holds.size > 0;
+/**
+ * The holds the updater knew before the new one was written: an order being sent, a filled basket, the
+ * sign-in screen and the photo picker. The classic updater looks at these and nothing else, so it restarts
+ * exactly when it always did.
+ */
+const CLASSIC_HOLDS = ['customer-order', 'basket', 'signed-out', 'photo-picker'];
+export const hasClassicUpdateHold = () => CLASSIC_HOLDS.some((key) => holds.has(key));
 export const hasHardUpdateHold = () => { for (const kind of holds.values()) if (kind === 'hard') return true; return false; };
 export const hasSoftUpdateHold = () => { for (const kind of holds.values()) if (kind === 'soft') return true; return false; };
 /** Names only, for the update report (never what the person typed or did). */

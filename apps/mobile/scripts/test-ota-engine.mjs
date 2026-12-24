@@ -523,6 +523,19 @@ for (const junk of ['text', 7, [1, 2], { reloads: 'x', failedIds: 5, activation:
   assert.equal(holds.hasHardUpdateHold(), false);
   holds.setUpdateHold('window:1', false, 'soft');
   assert.equal(calls, 4);
+  // the classic updater waits for what it always waited for, and for nothing the new one added
+  assert.equal(holds.hasClassicUpdateHold(), false);
+  for (const added of ['window:9', 'saving#1', 'driver-order:orders', 'admin-page', 'customer-page', 'order-unconfirmed']) {
+    holds.setUpdateHold(added, true, 'soft');
+    assert.equal(holds.hasClassicUpdateHold(), false, added);
+    holds.setUpdateHold(added, false, 'soft');
+  }
+  for (const known of ['customer-order', 'basket', 'signed-out', 'photo-picker']) {
+    holds.setUpdateHold(known, true);
+    assert.equal(holds.hasClassicUpdateHold(), true, known);
+    holds.setUpdateHold(known, false);
+  }
+  assert.equal(holds.hasClassicUpdateHold(), false);
 
   // Requests that change something hold the new version until they are answered; plain reads do not.
   let release;

@@ -57,6 +57,14 @@ export function AppUpdates() {
     const appState = AppState.addEventListener('change', (next) => { if (next === 'active') void refreshUpdateMode(); });
     return () => { alive = false; stop(); clearTimeout(first); appState.remove(); };
   }, []);
+  // While the new updater runs, a phone that stays open keeps asking (at most every ten minutes), so the
+  // owner's switch back to the classic one reaches it without the app being left and opened again.
+  const smart = mode?.mode === 'smart';
+  useEffect(() => {
+    if (!smart) return;
+    const id = setInterval(() => { if (AppState.currentState === 'active') void refreshUpdateMode(); }, 60_000);
+    return () => clearInterval(id);
+  }, [smart]);
   if (!mode) return null;
   return mode.mode === 'smart'
     ? createElement(SmartAppUpdates, { key: `smart-${mode.reports}`, reports: mode.reports })

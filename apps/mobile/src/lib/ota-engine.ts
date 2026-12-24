@@ -341,6 +341,8 @@ export function createUpdateEngine(deps: EngineDeps) {
     saved.reloads = [...(saved.reloads ?? []).filter((at) => deps.now() - at < HOUR), deps.now()];
     try {
       await deps.save(saved);
+      // Switched off while the note was being written: this updater restarts nothing any more.
+      if (stopped) throw Object.assign(new Error('stopped'), { blocked: true });
       // Something started while the note was being written (a tap, a request): not now.
       const still = deps.safety(awayMs);
       if (still !== 'safe') throw Object.assign(new Error(still), { blocked: true });
@@ -355,7 +357,7 @@ export function createUpdateEngine(deps: EngineDeps) {
       saved.reloads = (saved.reloads ?? []).slice(0, -1);
       void persist();
       // A look that came due meanwhile found this code busy and left: plan the next one.
-      if (timer === null) schedule(jitter(TIMING.regular, 0.1));
+      if (timer === null && !stopped) schedule(jitter(TIMING.regular, 0.1));
       if ((error as { blocked?: boolean } | null)?.blocked) { blockedBy = (error as Error).message; return; }
       // The restart itself did not work: tried again later and ever more rarely, not every few seconds.
       reloadFailures += 1;
