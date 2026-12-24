@@ -217,7 +217,11 @@ export function HomeSaleCard({ stores, theme, onOpen, deliveryOffer }: { stores:
         </View>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
           <Text numberOfLines={1} style={{ color: p.text, fontSize: 15, fontWeight: '900' }}>{title}</Text>
-          <Text numberOfLines={1} style={{ color: p.muted, fontSize: 12, fontWeight: '700' }}>من {store.name}</Text>
+          {/* the store's own logo before its name; a store without one keeps the plain line */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+            {store.logoUri ? <Image key={store.logoUri} source={{ uri: store.logoUri }} cachePolicy="memory-disk" contentFit="cover" accessible={false} style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: p.raised }} /> : null}
+            <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, color: p.muted, fontSize: 12, fontWeight: '700' }}>من {store.name}</Text>
+          </View>
         </View>
         {entry.kind === 'gift' ? <View style={{ alignItems: 'flex-end', gap: 3, maxWidth: '44%' }}>
           <View style={{ paddingHorizontal: 8, paddingVertical: 1, borderRadius: 8, backgroundColor: p.tint }}><Text style={{ color: p.accent, fontSize: 11, fontWeight: '900' }}>هدية</Text></View>
