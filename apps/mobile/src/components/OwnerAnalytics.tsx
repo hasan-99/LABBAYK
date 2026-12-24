@@ -3,6 +3,7 @@ import { ActivityIndicator, AppState, ScrollView, StyleSheet, TextInput, View } 
 import { SymbolView } from 'expo-symbols';
 import Svg, { Circle } from 'react-native-svg';
 import { AppText as Text } from '@/components/AppText';
+import { OwnerUpdateStats } from '@/components/OwnerUpdateStats';
 import { Pressable } from '@/components/PressableFeedback';
 import { supabase } from '@/lib/supabase';
 
@@ -89,6 +90,7 @@ export function OwnerAnalytics({palette:c,Shell,onBack,openOrder}:Props) {
   },[]);
   const [from,to]=period===3?range:[shift(now,[0,-1,-6][period]),shift(now,period===1?-1:0)];
   const {report:r,loadedDetail,busy,live,reload}=useReport(from,to,detail);
+  const [updatesRound,setUpdatesRound]=useState(0);
   const canApply=draft && draft.every(valid) && draft[0]<=draft[1] && draft[1]<=now && shift(draft[0],30)>=draft[1];
   const card=[s.card,{backgroundColor:c.surface,borderColor:c.border}];
   const line={height:1,backgroundColor:c.border};
@@ -98,7 +100,7 @@ export function OwnerAnalytics({palette:c,Shell,onBack,openOrder}:Props) {
   const max=Math.max(1,...(r?.days.flatMap(([,a,b])=>[a,b])??[]));
   const orderButton=(id:string,label:string)=><Pressable key={id} onPress={()=>openOrder(id)} style={s.action}>
     {text(label+'  #'+id.slice(0,6),14,c.primary)}</Pressable>;
-  return <Shell title="الإحصائيات" subtitle="" onBack={onBack} refreshing={busy} onRefresh={reload} keyboard
+  return <Shell title="الإحصائيات" subtitle="" onBack={onBack} refreshing={busy} onRefresh={()=>{reload();setUpdatesRound(n=>n+1);}} keyboard
     actions={text(!r?'':live?'● مباشر':'تحديث كل دقيقة',12,live?c.accent:c.muted)}>
     <View style={[s.row,{backgroundColor:c.surface,padding:4,borderRadius:16}]}>
       {labels.map((label,i)=><Pressable key={label} onPress={()=>{
@@ -202,6 +204,7 @@ export function OwnerAnalytics({palette:c,Shell,onBack,openOrder}:Props) {
       </View>
       {text('بتوقيت دمشق، بدون الأرشيف. الزباين والعروض والعمولات والمحلات حسب الطلبات المسلّمة والمسوّاة.',12,c.muted,false)}
     </>}
+    <OwnerUpdateStats palette={c} round={updatesRound}/>
   </Shell>;
 }
 

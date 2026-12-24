@@ -4,6 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import type { Database } from '@labbayk/shared/database.types';
 import { createMonitoredFetch } from './network-health';
 import { guardRefreshFetch } from './auth-refresh-guard';
+import { holdUpdatesWhileSaving } from './update-holds';
 
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const publishableKey = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
@@ -25,7 +26,9 @@ const nativeStorage = {
 export const supabase = supabaseConfigured ? createClient<Database>(url!, publishableKey!, {
   auth: { storage: Platform.OS === 'web' ? webStorage : nativeStorage, autoRefreshToken: true, persistSession: true, detectSessionInUrl: true },
   // guardRefreshFetch: only a real "this session is over" answer may sign the person out (see the file).
-  global: { fetch: guardRefreshFetch(createMonitoredFetch(fetch)) },
+  // holdUpdatesWhileSaving: a new app version never restarts the screens while a request that changes
+  // something (an order, an acceptance, a sign-in, a session refresh) is still waiting for its answer.
+  global: { fetch: holdUpdatesWhileSaving(guardRefreshFetch(createMonitoredFetch(fetch))) },
 }) : null;
 
 /**

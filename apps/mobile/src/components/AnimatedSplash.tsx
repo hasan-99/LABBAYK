@@ -208,3 +208,9 @@ export function holdNativeSplash() {
   // Safety net: if the animation never gets to hide it, the native splash still goes.
   setTimeout(() => SplashScreen.hide(), 5000);
 }
+
+/** For a start without the animation (a new app version took over while the app was open). */
+export function releaseNativeSplash() {
+  if (!native) return;
+  try { SplashScreen.hide(); } catch { /* the safety net above still hides it */ }
+}

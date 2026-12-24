@@ -2,7 +2,8 @@ import { Children, Component, Fragment, createContext, isValidElement, memo, sta
 import { confirmDialog, setConfirmTheme } from '@/components/ConfirmDialog';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import type { Metadata } from 'expo-router/server';
-import { AccessibilityInfo, ActivityIndicator, Animated, AppState, BackHandler, Easing, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, RefreshControl, ScrollView, Share, StyleSheet, Switch, TextInput, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Animated, AppState, BackHandler, Easing, Keyboard, KeyboardAvoidingView, Linking, Platform, RefreshControl, ScrollView, Share, StyleSheet, Switch, TextInput, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from 'react-native';
+import { Modal } from '@/components/TrackedModal';
 import { Pressable } from '@/components/PressableFeedback';
 import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import * as Notifications from 'expo-notifications';
@@ -64,6 +65,7 @@ import { hasCountdown } from '@/lib/delivery-countdown';
 import { HomeGreeting } from '@/components/HomeGreeting';
 import { ShamTripTeaser, shamTripVotesSeen, useShamTripVotes } from '@/components/ShamTripTeaser';
 import { useAppUpdateHold } from '@/lib/app-updates';
+import { loadResumePoint, noteScreen, resumePointKey, resumeTab } from '@/lib/resume-point';
 import { loadSeen, setSeen, useSeen, useSeenAnswered, useSeenValue, warmSeen, type Seen } from '@/lib/last-seen';
 import { FlyLayer, TabHop, TabPill, useShake, Wiggle } from '@/components/Motion';
 import { useLivingLook } from '@/lib/app-look';
@@ -1915,9 +1917,11 @@ function DriverWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onSho
   // Offline for sure (not merely "connection type still unknown"). Fixed at false while online, so the
   // profile below is not loaded a second time when the connection type resolves a moment after opening.
   const offlineConfirmed = !online && typeof network.isConnected === 'boolean';
-  const [tab, setTab] = useState<'home' | 'orders' | 'notifications' | 'profile'>('home');
-  const [visitedTabs, setVisitedTabs] = useState({ home: true, orders: false, notifications: false, profile: true });
-  const [operationsScreen, setOperationsScreen] = useState<'home' | 'orders'>('home');
+  const [startTab] = useState(() => resumeTab('driver', ['home', 'orders', 'notifications', 'profile'] as const, 'home'));
+  const [tab, setTab] = useState<'home' | 'orders' | 'notifications' | 'profile'>(startTab);
+  useEffect(() => { noteScreen('driver', tab); }, [tab]);
+  const [visitedTabs, setVisitedTabs] = useState({ home: true, orders: startTab === 'orders', notifications: startTab === 'notifications', profile: true });
+  const [operationsScreen, setOperationsScreen] = useState<'home' | 'orders'>(startTab === 'orders' ? 'orders' : 'home');
   const [notificationCount,setNotificationCount]=useState(0);
   const [profile, setProfile] = useState<DriverProfileDraft>({ name: '', phone: '', age: '', avatarPath: null, avatarUrl: null, avatarDraft: null });
   const [editingProfile, setEditingProfile] = useState(false);
@@ -1955,7 +1959,7 @@ function DriverWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onSho
   };
   const [, setMessage] = useToastMessage();
   const [tabScale] = useState(() => new Animated.Value(1));
-  const [activeTabAnimation, setActiveTabAnimation] = useState<'home' | 'orders' | 'notifications' | 'profile'>('home');
+  const [activeTabAnimation, setActiveTabAnimation] = useState<'home' | 'orders' | 'notifications' | 'profile'>(startTab);
   // The driver's own profile is cached on the device so the workspace opens without waiting for it.
   useEffect(() => {
     let active = true;
@@ -3894,10 +3898,15 @@ const handledFeedbackPushes = new Set<string>();
 const adminDetailClose: Partial<Record<AdminTabKey, () => void>> = {};
 function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onRegisterBackAction }: { userId: string; email: string; onSignOut: () => void; theme: 'dark' | 'light'; onToggleTheme: () => void; onRegisterBackAction: (action: (() => boolean) | null) => void }) {
   const { colors: color } = useMobileTheme();
-  const [tab, setTab] = useState<AdminTabKey>('orders');
+  const [startTab] = useState(() => resumeTab('admin', ['orders', 'drivers', 'money', 'stores'] as const, 'orders'));
+  const [tab, setTab] = useState<AdminTabKey>(startTab);
+  useEffect(() => { noteScreen('admin', tab); }, [tab]);
   // A sub page open inside a tab (order details, a driver's ledger, a store page) hides the tab bar.
   const [detailOpen, setDetailOpen] = useState<Record<AdminTabKey, boolean>>({ orders: false, drivers: false, money: false, stores: false });
   const [page, setPage] = useState<AdminPage | null>(null);
+  // An order, a driver's ledger, a shop or a settings page is open: a new app version waits until the
+  // admin is back on a tab's list (or has been away for a long while), so the page is not pulled away.
+  useAppUpdateHold('admin-page', page !== null || Object.values(detailOpen).some(Boolean), 'soft');
   const [badges, setBadges] = useState<Record<string, number>>({});
   const [focusOrderId, setFocusOrderId] = useState<string | null>(null);
   const setBadge = useCallback<AdminBadgeSetter>((key, count) => setBadges((current) => current[key] === count ? current : { ...current, [key]: count }), []);
@@ -3910,7 +3919,7 @@ function AdminWorkspace({ userId, email, onSignOut, theme, onToggleTheme, onRegi
     return { orders: make('orders'), money: make('money'), stores: make('stores') };
   }, []);
   // Tabs mount on first visit only, so opening the app downloads the orders screen alone.
-  const [visited, setVisited] = useState<Record<AdminTabKey, boolean>>({ orders: true, drivers: false, money: false, stores: false });
+  const [visited, setVisited] = useState<Record<AdminTabKey, boolean>>({ orders: true, drivers: startTab === 'drivers', money: startTab === 'money', stores: startTab === 'stores' });
   const openTab = useCallback((key: AdminTabKey) => { setPage(null); setTab(key); setVisited((current) => current[key] ? current : { ...current, [key]: true }); }, []);
   const online = useInternetAvailable();
   const clearFeedbackBadge = useCallback(() => setBadge('account', 0), [setBadge]);
@@ -5163,7 +5172,9 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   // «محلّي»: the page of the shop this account was linked to by the administrators (covers the customer screens).
   const [myStoreOpen, setMyStoreOpen] = useState(false);
   // «طلبات المحل»: only for the owner of a shop whose orders the administrators route to the shop first.
-  const [shopOrdersOpen, setShopOrdersOpen] = useState(false);
+  // After a new app version took over by itself: back to where the person was (see resume-point.ts).
+  const [startTab] = useState(() => inviteToken ? 'profile' : resumeTab('customer', ['home', 'stores', 'orders', 'notifications', 'profile', 'shop'] as const, 'home'));
+  const [shopOrdersOpen, setShopOrdersOpen] = useState(startTab === 'shop');
   const openShopOrders = useCallback(() => setShopOrdersOpen(true), []);
   const closeShopOrders = useCallback(() => setShopOrdersOpen(false), []);
   const [footerHeight, setFooterHeight] = useState(0);
@@ -5177,7 +5188,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [celebration, setCelebration] = useState<Celebration | null>(null);
   const celebrationSeq = useRef(0);
   const [storeOrder, setStoreOrder] = useState<CustomerOrderStoreDraft | null>(null);
-  const [tab, setTab] = useState(() => inviteToken ? 'profile' : 'home');
+  const [tab, setTab] = useState<string>(startTab === 'shop' ? 'home' : startTab);
+  useEffect(() => { noteScreen('customer', shopOrdersOpen ? 'shop' : tab); }, [tab, shopOrdersOpen]);
   const [tabHistory, setTabHistory] = useState<string[]>([]);
   const handledOpenOrderId = useRef<string | null>(null);
   const [notificationCount,setNotificationCount]=useState(0);
@@ -5222,8 +5234,13 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   const [orderActionBusy, setOrderActionBusy] = useState('');
   const [, setOrderActionMessage] = useToastMessage();
   const [sending, setSending] = useState(false);
-  // A basket that is not sent yet lives only on this screen, so a new app version waits for it.
-  useAppUpdateHold('customer-order', sending || storeCart.lines.length > 0);
+  // An order on its way out: a new app version never takes over in the middle of it.
+  useAppUpdateHold('customer-order', sending);
+  // A basket is kept on the phone and comes back after a restart, so it does not block a new version for
+  // days. It only keeps the screens from restarting while the person is around: a shop page, an address
+  // form or a filled basket waits until the app has been left alone for a long while.
+  useAppUpdateHold('basket', storeCart.lines.length > 0, 'soft');
+  useAppUpdateHold('customer-page', !!openStoreId || !['home', 'stores', 'orders', 'notifications', 'profile'].includes(tab), 'soft');
   const [, setRequestMessage] = useToastMessage();
   const [orderImages, setOrderImages] = useState<OrderImage[]>([]);
   const [pendingOrderId, setPendingOrderId] = useState('');
@@ -5231,6 +5248,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
   // so the form stays exactly as sent and the next tap repeats the same request (the server returns
   // the existing order instead of creating a second one).
   const [awaitingConfirm, setAwaitingConfirm] = useState(false);
+  // Sent on a weak connection with no answer yet, or created and still missing its photos: the person is told to press send again.
+  useAppUpdateHold('order-unconfirmed', awaitingConfirm || !!pendingOrderId, 'soft');
   const [uploadStep, setUploadStep] = useState<{ index: number; total: number } | null>(null);
   const [preparingPhotos, setPreparingPhotos] = useState(false);
   const [draftLoadedFor, setDraftLoadedFor] = useState('');
@@ -6414,7 +6433,9 @@ export default function HomeScreen() {
   }, [ready, session?.user.id, passwordRecovery, signingOut, router, promptExit]);
   useEffect(() => {
     let active = true;
-    void AsyncStorage.multiGet([mobileThemeKey, bootShellKey]).then(([[, savedTheme], [, savedShell]]) => {
+    void AsyncStorage.multiGet([mobileThemeKey, bootShellKey, resumePointKey]).then(([[, savedTheme], [, savedShell], [, savedPlace]]) => {
+      // After a new app version took over by itself, each role's screen opens on the tab it was on.
+      loadResumePoint(savedPlace);
       if (!active) return;
       if (savedTheme === 'light') setTheme('light');
       if (savedShell === 'admin') setBootShell('admin');

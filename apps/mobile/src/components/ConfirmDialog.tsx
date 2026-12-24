@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Alert, Modal, Platform, View } from 'react-native';
+import { Alert, Platform, View } from 'react-native';
+import { Modal } from '@/components/TrackedModal';
 import { Pressable } from '@/components/PressableFeedback';
 import { AppText as Text } from '@/components/AppText';
 

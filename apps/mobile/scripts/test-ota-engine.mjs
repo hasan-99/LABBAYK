@@ -1,0 +1,464 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import ts from 'typescript';
+
+const load = async (path) => {
+  const source = await readFile(new URL(path, import.meta.url), 'utf8');
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+  return import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
+};
+const { createUpdateEngine, restartSafety, TIMING } = await load('../src/lib/ota-engine.ts');
+const holds = await load('../src/lib/update-holds.ts');
+
+const unhandled = [];
+process.on('unhandledRejection', (error) => { unhandled.push(error); });
+
+const MIN = 60_000;
+const A = { id: 'aaaaaaaa', createdAt: 1000 }, B = { id: 'bbbbbbbb', createdAt: 2000 }, C = { id: 'cccccccc', createdAt: 3000 };
+
+/** A phone on a fake clock: timers run only when the test moves time forward. */
+function world(options = {}) {
+  let now = 1_000_000;
+  let seq = 0;
+  const timers = new Map();
+  const w = {
+    running: { id: options.running ?? A.id, createdAt: A.createdAt, embedded: false, emergency: false, emergencyReason: null },
+    saved: options.saved ?? null,
+    server: options.server ?? null,          // the newest version on the update server
+    native: { busy: false, pending: options.pending ?? null },
+    active: true, offline: false, safety: 'safe',
+    checks: 0, fetches: 0, reloads: 0, inFlight: 0, maxInFlight: 0,
+    checkFails: false, fetchFails: 0, checkHangs: false, fetchTakes: 0,
+    events: [], saves: 0,
+  };
+  const flight = async (work) => { w.inFlight += 1; w.maxInFlight = Math.max(w.maxInFlight, w.inFlight); try { return await work(); } finally { w.inFlight -= 1; } };
+  const sleep = (ms) => new Promise((resolve) => { timers.set(++seq, { at: now + ms, run: resolve }); });
+  w.engine = createUpdateEngine({
+    now: () => now,
+    random: () => 0.5,
+    setTimer: (run, ms) => { const id = ++seq; timers.set(id, { at: now + ms, run }); return id; },
+    clearTimer: (id) => { timers.delete(id); },
+    check: () => flight(async () => {
+      w.checks += 1;
+      if (w.checkHangs) await new Promise(() => {});
+      if (w.checkFails) throw new Error('ERR_UPDATES_CHECK Failed to check for update https://u.expo.dev/x');
+      const s = w.server;
+      if (!s || s.id === w.running.id) return { available: false };
+      return { available: true, ...s };
+    }),
+    fetch: () => flight(async () => {
+      w.fetches += 1;
+      if (w.fetchTakes) await sleep(w.fetchTakes);
+      if (w.fetchFails > 0) { w.fetchFails -= 1; throw new Error('ERR_UPDATES_FETCH Failed to download asset'); }
+      if (w.fetchSaysOld) return { isNew: false, id: null, createdAt: null };
+      w.native.pending = { ...w.server };
+      return { isNew: true, ...w.server };
+    }),
+    reload: async () => { w.reloads += 1; },
+    native: () => w.native,
+    running: w.running,
+    load: async () => w.saved,
+    save: async (saved) => { w.saves += 1; w.saved = JSON.parse(JSON.stringify(saved)); },
+    active: () => w.active,
+    offline: () => w.offline,
+    safety: () => w.safety,
+    report: (event) => { w.events.push(event); },
+  });
+  /** Moves the clock forward, running every timer that comes due, in order. */
+  w.pass = async (ms) => {
+    const end = now + ms;
+    for (;;) {
+      await new Promise((resolve) => setImmediate(resolve));
+      const due = [...timers.entries()].filter(([, t]) => t.at <= end).sort((x, y) => x[1].at - y[1].at)[0];
+      if (!due) break;
+      timers.delete(due[0]);
+      now = Math.max(now, due[1].at);
+      due[1].run();
+    }
+    now = end;
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  w.now = () => now;
+  w.types = () => w.events.map((event) => event.type);
+  return w;
+}
+
+// 1. Nothing new: one small question, no download, and the next question only at the regular pace.
+{
+  const w = world();
+  await w.engine.start();
+  await w.pass(TIMING.firstLook - 1);
+  assert.equal(w.checks, 0, 'the native start-up check has its turn first');
+  await w.pass(2);
+  assert.equal(w.checks, 1);
+  assert.equal(w.fetches, 0);
+  await w.pass(10 * MIN);
+  assert.equal(w.checks, 1, 'no second question before the regular pace');
+  await w.pass(10 * MIN);
+  assert.equal(w.checks, 2);
+  assert.equal(w.reloads, 0);
+}
+
+// 2. A new version: downloaded once, waits while the person is busy, takes over at the first quiet moment.
+{
+  const w = world({ server: B });
+  w.safety = 'in-use';
+  await w.engine.start();
+  await w.pass(TIMING.firstLook + 10);
+  assert.equal(w.fetches, 1);
+  assert.equal(w.reloads, 0, 'not while the screen is in use');
+  assert.equal(w.engine.snapshot().blockedBy, 'in-use');
+  w.engine.onQuiet(); await w.pass(10);
+  assert.equal(w.reloads, 0);
+  w.safety = 'safe';
+  w.engine.onQuiet(); await w.pass(10);
+  assert.equal(w.reloads, 1, 'no five-minute wait once it is quiet');
+  assert.equal(w.saved.activation.id, B.id);
+  w.engine.onQuiet(); w.engine.onForeground(60 * MIN); await w.pass(10);
+  assert.equal(w.reloads, 1, 'one restart, not two');
+  assert.deepEqual(w.types().filter((t) => t !== 'up-to-date'), ['download-started', 'downloaded', 'activating']);
+
+  // 3. The next start runs the new version: reported once, and the note is cleared.
+  const after = world({ running: B.id, saved: w.saved, server: B });
+  await after.engine.start();
+  assert.equal(after.events[0].type, 'activated');
+  assert.equal(after.events[0].via, 'restart');
+  assert.equal(after.saved.activation, undefined);
+  await after.pass(TIMING.firstLook + 10);
+  assert.equal(after.fetches, 0, 'what is running is not downloaded again');
+  assert.equal(after.reloads, 0);
+}
+
+// 4. The new version did not start (the old one came back): reported, and never restarted into again.
+{
+  const before = world({ server: B });
+  await before.engine.start(); await before.pass(TIMING.firstLook + 10);
+  assert.equal(before.reloads, 1);
+  const w = world({ running: A.id, saved: before.saved, server: B, pending: B });
+  await w.engine.start();
+  assert.equal(w.events[0].type, 'activation-failed');
+  assert.deepEqual(w.saved.failedIds, [B.id]);
+  await w.pass(2 * 60 * MIN);
+  w.engine.onForeground(60 * MIN); w.engine.onQuiet(); await w.pass(MIN);
+  assert.equal(w.reloads, 0, 'no restart loop into a version that failed');
+  assert.equal(w.engine.snapshot().blockedBy, 'failed-before');
+  // A later, fixed version is still taken.
+  w.server = C; w.fetchTakes = 0;
+  await w.pass(20 * MIN);
+  assert.equal(w.native.pending.id, C.id);
+  assert.equal(w.reloads, 1);
+}
+
+// 5. The update server is down for hours: a few spaced attempts, never a tight loop, and nothing thrown.
+{
+  const w = world({ server: B });
+  w.checkFails = true;
+  await w.engine.start();
+  const at = [];
+  let seen = 0;
+  for (let minute = 0; minute < 180; minute++) { await w.pass(MIN); if (w.checks > seen) { at.push(minute); seen = w.checks; } }
+  assert.ok(w.checks <= 20, `too many attempts in three hours: ${w.checks}`);
+  assert.ok(w.checks >= 10, `gave up: ${w.checks}`);
+  const firstHour = at.filter((m) => m < 60).length;
+  assert.ok(firstHour <= 9, `too many attempts in the first hour: ${firstHour}`);
+  assert.equal(w.maxInFlight, 1);
+  assert.equal(w.fetches, 0);
+  assert.match(w.engine.snapshot().lastError.error, /ERR_UPDATES_CHECK/);
+  assert.doesNotMatch(w.engine.snapshot().lastError.error, /https?:/, 'no addresses in the report');
+  // It comes back: the very next attempt succeeds and the count starts over.
+  w.checkFails = false;
+  await w.pass(16 * MIN);
+  assert.equal(w.engine.snapshot().failures, 0);
+  assert.equal(w.native.pending.id, B.id);
+}
+
+// 6. The connection drops in the middle of the download, twice: tried again later, then it works.
+{
+  const w = world({ server: B });
+  w.fetchFails = 2; w.safety = 'in-use';
+  await w.engine.start();
+  await w.pass(TIMING.firstLook + 10);
+  assert.equal(w.fetches, 1);
+  assert.equal(w.events.at(-1).type, 'download-failed');
+  await w.pass(TIMING.backoff[0] * 0.5);
+  assert.equal(w.fetches, 1, 'not retried at once');
+  await w.pass(TIMING.backoff[0]);
+  assert.equal(w.fetches, 2);
+  await w.pass(TIMING.backoff[1] * 1.3);
+  assert.equal(w.fetches, 3);
+  assert.equal(w.native.pending.id, B.id);
+  assert.equal(w.engine.snapshot().failures, 0);
+  await w.pass(60 * MIN);
+  assert.equal(w.fetches, 3, 'a finished download is not downloaded again');
+  assert.equal(w.maxInFlight, 1);
+}
+
+// 7. The network comes back: tried soon, not at the end of the long wait. Offline: no request at all.
+{
+  const w = world({ server: B });
+  w.offline = true; w.safety = 'in-use';
+  await w.engine.start();
+  await w.pass(30 * MIN);
+  assert.equal(w.checks, 0, 'no request while the phone has no network');
+  w.offline = false;
+  w.engine.onNetworkBack();
+  await w.pass(TIMING.networkSettle + 10);
+  assert.equal(w.checks, 1);
+  assert.equal(w.fetches, 1);
+}
+{
+  const w = world({ server: B });
+  w.checkFails = true;
+  await w.engine.start();
+  await w.pass(30 * MIN);
+  const before = w.checks;
+  w.checkFails = false;
+  w.engine.onNetworkBack(); w.engine.onNetworkBack(); w.engine.onNetworkBack();
+  await w.pass(TIMING.networkSettle + TIMING.minGap);
+  assert.equal(w.checks, before + 1, 'three signals, one attempt');
+}
+
+// 8. Opening and leaving the app again and again does not multiply the questions.
+{
+  const w = world();
+  await w.engine.start();
+  await w.pass(TIMING.firstLook + 10);
+  assert.equal(w.checks, 1);
+  for (let i = 0; i < 12; i++) { w.active = false; await w.pass(4_000); w.active = true; w.engine.onForeground(4_000); await w.pass(4_000); }
+  assert.equal(w.checks, 1, 'twelve quick returns inside two minutes: no new question');
+  await w.pass(2 * MIN);
+  w.active = false; await w.pass(MIN); w.active = true; w.engine.onForeground(MIN); await w.pass(100);
+  assert.equal(w.checks, 2, 'a return after three minutes asks once');
+}
+
+// 9. In the background nothing runs; the return asks at once.
+{
+  const w = world({ server: B });
+  await w.engine.start();
+  w.active = false;
+  await w.pass(3 * 60 * MIN);
+  assert.equal(w.checks, 0);
+  w.active = true; w.safety = 'in-use';
+  w.engine.onForeground(3 * 60 * MIN);
+  await w.pass(100);
+  assert.equal(w.checks, 1);
+  assert.equal(w.fetches, 1);
+}
+
+// 10. A version already downloaded before this start: not downloaded again, taken on the return to the app.
+{
+  const w = world({ server: B, pending: B });
+  w.safety = 'in-use';
+  await w.engine.start();
+  await w.pass(TIMING.firstLook + 10);
+  assert.equal(w.checks, 1);
+  assert.equal(w.fetches, 0);
+  w.safety = 'safe';
+  w.active = false; await w.pass(MIN); w.active = true;
+  w.engine.onForeground(MIN); await w.pass(10);
+  assert.equal(w.reloads, 1);
+}
+
+// 11. Two versions published one after the other: the second replaces the first, one restart into the newest.
+{
+  const w = world({ server: B });
+  w.safety = 'in-use';
+  await w.engine.start();
+  await w.pass(TIMING.firstLook + 10);
+  assert.equal(w.native.pending.id, B.id);
+  w.server = C;
+  await w.pass(16 * MIN);
+  assert.equal(w.fetches, 2);
+  assert.equal(w.native.pending.id, C.id);
+  w.safety = 'safe'; w.engine.onQuiet(); await w.pass(10);
+  assert.equal(w.reloads, 1);
+  assert.equal(w.saved.activation.id, C.id);
+}
+
+// 12. The native side is downloading by itself at start: we wait for it instead of starting a second download.
+{
+  const w = world({ server: B });
+  w.native.busy = true;
+  await w.engine.start();
+  await w.pass(MIN);
+  assert.equal(w.checks, 0);
+  w.native.busy = false; w.native.pending = { ...B };
+  w.engine.onNativeChange(); await w.pass(TIMING.nativeBusy + 10);
+  assert.equal(w.fetches, 0);
+  assert.equal(w.reloads, 1);
+  assert.ok(w.types().includes('downloaded'));
+}
+
+// 13. An order is being sent when the download finishes: nothing restarts until it has been sent.
+{
+  const w = world({ server: B });
+  w.fetchTakes = 30_000;
+  await w.engine.start();
+  await w.pass(TIMING.firstLook + 10);
+  w.safety = 'busy:saving';
+  await w.pass(31_000);
+  assert.equal(w.native.pending.id, B.id);
+  assert.equal(w.reloads, 0);
+  w.engine.onForeground(10 * MIN); await w.pass(10);
+  assert.equal(w.reloads, 0, 'not even on a return to the app');
+  w.safety = 'safe'; w.engine.onQuiet(); await w.pass(10);
+  assert.equal(w.reloads, 1);
+}
+
+// 14. Restarts are limited: a third one inside ten minutes does not happen.
+{
+  const stamp = 1_000_000;
+  const w = world({ server: B, pending: B, saved: { reloads: [stamp - 2 * MIN, stamp - MIN], runningId: A.id } });
+  await w.engine.start();
+  w.engine.onQuiet(); await w.pass(10);
+  assert.equal(w.reloads, 0);
+  assert.equal(w.engine.snapshot().blockedBy, 'restart-limit');
+  assert.equal(w.types().filter((t) => t === 'restart-limit').length, 1);
+  await w.pass(10 * MIN);
+  w.engine.onQuiet(); await w.pass(10);
+  assert.equal(w.reloads, 1, 'allowed again later');
+}
+
+// 15. A check that never answers: counted as a failure after a while, and no second one piles up on it.
+{
+  const w = world({ server: B });
+  w.checkHangs = true;
+  await w.engine.start();
+  await w.pass(TIMING.firstLook + TIMING.checkTimeout + 100);
+  assert.equal(w.engine.snapshot().failures, 1);
+  w.native.busy = true; // the native side still shows the hung check
+  await w.pass(10 * MIN);
+  assert.equal(w.checks, 1);
+}
+
+// 16. Everything at once (return, network, timer, hint): still one request in flight.
+{
+  const w = world({ server: B });
+  w.fetchTakes = 20_000; w.safety = 'in-use';
+  await w.engine.start();
+  await w.pass(TIMING.firstLook + 10);
+  for (let i = 0; i < 5; i++) { w.engine.onForeground(10 * MIN); w.engine.onNetworkBack(); w.engine.onHint(C); w.engine.onQuiet(); await w.pass(3_000); }
+  await w.pass(MIN);
+  assert.equal(w.maxInFlight, 1);
+  assert.equal(w.fetches, 1);
+}
+
+// 17. The backend says a newer version exists: looked for now, not at the end of the regular wait.
+{
+  const w = world();
+  w.safety = 'in-use';
+  await w.engine.start();
+  await w.pass(TIMING.firstLook + MIN);
+  assert.equal(w.checks, 1);
+  w.engine.onHint({ id: A.id, createdAt: A.createdAt }); await w.pass(MIN);
+  assert.equal(w.checks, 1, 'a hint about what is already running changes nothing');
+  w.server = B;
+  w.engine.onHint(B); await w.pass(100);
+  assert.equal(w.checks, 2);
+  assert.equal(w.fetches, 1);
+}
+
+// 18. Opened after being closed, with the new version started by the phone itself: reported as taken.
+{
+  const w = world({ running: B.id, saved: { runningId: A.id, downloaded: { id: B.id, at: 1_000_000 - 5 * MIN, ms: 40_000 } } });
+  await w.engine.start();
+  assert.equal(w.events[0].type, 'activated');
+  assert.equal(w.events[0].via, 'cold-start');
+  assert.equal(w.events[0].waitedMs, 5 * MIN);
+  assert.equal(w.events[0].downloadMs, 40_000);
+}
+
+// 19. The server offers a version the phone refuses to take as new: no restart, no loop, the regular pace goes on.
+{
+  const w = world({ server: B });
+  w.fetchSaysOld = true;
+  await w.engine.start();
+  await w.pass(60 * MIN);
+  assert.equal(w.reloads, 0);
+  assert.equal(w.engine.snapshot().pending, null);
+  assert.ok(w.fetches >= 2 && w.fetches <= 5, `fetches: ${w.fetches}`);
+  assert.equal(w.engine.snapshot().failures, 0);
+}
+
+// ---------- is this moment safe? ----------
+{
+  const T = 10_000_000;
+  const facts = (over = {}) => ({ now: T, awayMs: null, hardHold: false, holdNames: [], softHold: false, keyboardOpen: false, typedAt: 0, lastSaveAt: 0, lastScreenChangeAt: 0, lastTouchAt: T - 60_000, returnedAt: 0, returnedAwayMs: 0, ...over });
+  const S = (over) => restartSafety(facts(over));
+  // the app is open and nobody is touching it
+  assert.equal(S(), 'safe');
+  assert.equal(S({ lastTouchAt: T - 44_000 }), 'in-use');
+  assert.equal(S({ lastTouchAt: T - 46_000 }), 'safe');
+  // coming back
+  assert.equal(S({ awayMs: 5_000, lastTouchAt: T }), 'in-use', 'a glance at another app is not enough');
+  assert.equal(S({ awayMs: 21_000, lastTouchAt: T }), 'safe', 'no five-minute wait');
+  // work in flight always wins: an order being sent, a driver accepting, a shop pricing, an upload, a sign-in
+  for (const awayMs of [null, 21_000, 3 * 60 * MIN, 48 * 60 * MIN]) {
+    assert.match(S({ awayMs, hardHold: true, holdNames: ['saving'] }), /^busy:saving/);
+    assert.match(S({ awayMs, hardHold: true, holdNames: ['customer-order', 'signed-out'] }), /^busy:customer-order,signed-out/);
+  }
+  assert.equal(S({ lastSaveAt: T - 1_000 }), 'just-saved');
+  assert.equal(S({ lastSaveAt: T - 2_000 }), 'safe');
+  // an open window, an inner page, a filled basket: waits while the person is around, not for ever
+  assert.equal(S({ softHold: true }), 'window-open');
+  assert.equal(S({ softHold: true, awayMs: 21_000 }), 'window-open');
+  assert.equal(S({ softHold: true, awayMs: 29 * MIN }), 'window-open');
+  assert.equal(S({ softHold: true, awayMs: 31 * MIN }), 'safe', 'a basket left since yesterday does not block the update');
+  // typing
+  assert.equal(S({ keyboardOpen: true }), 'typing');
+  assert.equal(S({ keyboardOpen: true, awayMs: 21_000 }), 'typing');
+  assert.equal(S({ typedAt: T - 5 * MIN }), 'typed', 'typed five minutes ago and not saved');
+  assert.equal(S({ typedAt: T - 5 * MIN, lastSaveAt: T - 4 * MIN }), 'safe', 'typed, then saved');
+  assert.equal(S({ typedAt: T - 5 * MIN, lastScreenChangeAt: T - 4 * MIN }), 'safe', 'typed, then left that page');
+  assert.equal(S({ typedAt: T - 11 * MIN }), 'safe');
+  assert.equal(S({ typedAt: T - 25 * MIN, awayMs: 20 * MIN }), 'typed', 'time away does not make the text older');
+  assert.equal(S({ typedAt: T - 40 * MIN, awayMs: 35 * MIN }), 'safe', 'gone for a long while');
+  // back from another app while the app's own refreshes were in flight: the moment after they end still counts
+  const back = { returnedAt: T - 4_000, returnedAwayMs: 25_000, lastTouchAt: T - 4_000 };
+  assert.match(S({ ...back, hardHold: true, holdNames: ['saving'] }), /^busy/, 'not while the refresh is in flight');
+  assert.equal(S(back), 'safe', 'right after it');
+  assert.equal(S({ ...back, lastTouchAt: T - 1_000 }), 'in-use', 'the person already touched the screen');
+  assert.equal(S({ ...back, returnedAt: T - 16_000, lastTouchAt: T - 16_000 }), 'in-use', 'too long ago to count as coming back');
+  assert.equal(S({ ...back, returnedAwayMs: 5_000 }), 'in-use', 'a glance away stays a glance');
+  assert.equal(S({ ...back, softHold: true }), 'window-open');
+}
+
+// ---------- holds ----------
+{
+  let calls = 0;
+  holds.onUpdateHoldsChanged(() => { calls += 1; });
+  assert.equal(holds.hasHardUpdateHold(), false);
+  holds.setUpdateHold('basket', true);
+  holds.setUpdateHold('basket', true);
+  holds.setUpdateHold('window:1', true, 'soft');
+  assert.equal(holds.hasHardUpdateHold(), true);
+  assert.equal(holds.hasSoftUpdateHold(), true);
+  assert.deepEqual(holds.updateHoldNames(), ['basket', 'window']);
+  holds.setUpdateHold('basket', false);
+  assert.equal(holds.hasHardUpdateHold(), false);
+  holds.setUpdateHold('window:1', false, 'soft');
+  assert.equal(calls, 4);
+
+  // Requests that change something hold the new version until they are answered; plain reads do not.
+  let release;
+  const slow = holds.holdUpdatesWhileSaving(() => new Promise((resolve) => { release = () => resolve({ status: 200 }); }));
+  const sending = slow('https://x.supabase.co/rest/v1/rpc/create_customer_order', { method: 'POST' });
+  assert.equal(holds.hasHardUpdateHold(), true, 'held while an order is being sent');
+  assert.equal(holds.savingNow(), true);
+  release(); await sending;
+  assert.equal(holds.hasHardUpdateHold(), false);
+  assert.ok(holds.lastSaveFinishedAt() > 0);
+  const failing = holds.holdUpdatesWhileSaving(async () => { throw new Error('offline'); });
+  await assert.rejects(failing('https://x.supabase.co/auth/v1/token?grant_type=refresh_token', { method: 'POST' }));
+  assert.equal(holds.hasHardUpdateHold(), false, 'released when the request fails too');
+  let seenDuring = null;
+  const read = holds.holdUpdatesWhileSaving(async () => { seenDuring = holds.hasHardUpdateHold(); return { status: 200 }; });
+  await read('https://x.supabase.co/rest/v1/orders?select=id');
+  assert.equal(seenDuring, false, 'a read is not a hold');
+  await read('https://x.supabase.co/rest/v1/rpc/report_app_update', { method: 'POST' });
+  assert.equal(seenDuring, false, 'the update report never holds the update back');
+}
+
+await new Promise((resolve) => setImmediate(resolve));
+assert.equal(unhandled.length, 0, `unhandled rejection: ${unhandled[0]}`);
+console.log('ota engine: all scenarios passed');

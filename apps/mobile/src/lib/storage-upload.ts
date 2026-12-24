@@ -1,4 +1,5 @@
 import { supabase, supabasePublishableKey, supabaseUrl } from './supabase';
+import { beginSaving } from './update-holds';
 
 /**
  * Uploads a file to a Supabase Storage bucket over XMLHttpRequest so the caller can show real
@@ -19,6 +20,8 @@ export async function uploadWithProgress(options: {
   const token = data.session?.access_token;
   if (!token) throw new Error('Not signed in');
   const target = `${supabaseUrl.replace(/\/$/, '')}/storage/v1/object/${options.bucket}/${options.path.split('/').map(encodeURIComponent).join('/')}`;
+  // A photo on its way up: a new app version waits until it has arrived or failed.
+  const finished = beginSaving();
   await new Promise<void>((resolve, reject) => {
     const request = new XMLHttpRequest();
     request.open('POST', target);
@@ -38,5 +41,5 @@ export async function uploadWithProgress(options: {
     request.onerror = () => reject(new Error('Network error'));
     request.ontimeout = () => reject(new Error('Upload timed out'));
     request.send(options.body);
-  });
+  }).finally(finished);
 }
