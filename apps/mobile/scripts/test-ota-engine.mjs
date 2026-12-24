@@ -577,6 +577,57 @@ for (const junk of ['text', 7, [1, 2], { reloads: 'x', failedIds: 5, activation:
   }
 }
 
+// ---------- «حدّث الآن»: the person asks for the newest version themselves ----------
+{
+  const { updateNow } = await load('../src/lib/update-now.ts');
+  const fast = { checkTimeout: 40, fetchTimeout: 60, pause: 1 };
+  const never = () => new Promise(() => {});
+  const go = async (over = {}) => {
+    const seen = []; const did = [];
+    const deps = {
+      check: async () => { did.push('check'); return { isAvailable: true }; },
+      fetch: async () => { did.push('fetch'); return { isNew: true }; },
+      reload: async () => { did.push('reload'); },
+      busy: () => false, pending: () => false,
+      tell: (step) => seen.push(step), wait: async () => {},
+      beforeRestart: async () => { did.push('note'); },
+      ...over,
+    };
+    const ended = await updateNow(deps, fast);
+    return { ended, seen: seen.join(' > '), did: did.join(' > ') };
+  };
+  // a new version: look, download, remember the page, restart
+  assert.deepEqual(await go(), { ended: 'restarting', seen: 'checking > downloading > restarting', did: 'check > fetch > note > reload' });
+  // nothing new: no download, no restart
+  assert.deepEqual(await go({ check: async () => ({ isAvailable: false }) }), { ended: 'latest', seen: 'checking > latest', did: '' });
+  // the server offered one but the phone already runs it
+  assert.deepEqual(await go({ fetch: async () => ({ isNew: false }) }), { ended: 'latest', seen: 'checking > downloading > latest', did: 'check' });
+  // already downloaded and waiting: no look at the server at all (works without a connection), straight to the restart
+  assert.deepEqual(await go({ pending: () => true, check: async () => { throw new Error('offline'); } }), { ended: 'restarting', seen: 'restarting', did: 'note > reload' });
+  // downloaded by the app itself while this one was looking
+  let waiting = false;
+  assert.deepEqual(await go({ check: async () => { waiting = true; return { isAvailable: false }; }, pending: () => waiting }), { ended: 'restarting', seen: 'checking > restarting', did: 'note > reload' });
+  // an order is being sent: nothing is even looked at
+  assert.deepEqual(await go({ busy: () => true }), { ended: 'busy', seen: 'busy', did: '' });
+  // something started while it was downloading: downloaded, but no restart
+  let sending = false;
+  assert.deepEqual(await go({ fetch: async () => { sending = true; return { isNew: true }; }, busy: () => sending }), { ended: 'busy', seen: 'checking > downloading > busy', did: 'check' });
+  // something started while «التحديث جاهز» was on the screen: no restart
+  let late = false;
+  assert.deepEqual(await go({ wait: async () => { late = true; }, busy: () => late }), { ended: 'busy', seen: 'checking > downloading > restarting > busy', did: 'check > fetch' });
+  // no connection, a download that fails, a restart that fails: said plainly, nothing else happens
+  assert.deepEqual(await go({ check: async () => { throw new Error('network'); } }), { ended: 'failed', seen: 'checking > failed', did: '' });
+  assert.deepEqual(await go({ fetch: async () => { throw new Error('cut'); } }), { ended: 'failed', seen: 'checking > downloading > failed', did: 'check' });
+  assert.deepEqual(await go({ reload: async () => { throw new Error('no'); } }), { ended: 'failed', seen: 'checking > downloading > restarting > failed', did: 'check > fetch > note' });
+  // a look or a download that never answers does not leave the row working for ever
+  assert.equal((await go({ check: never })).ended, 'failed');
+  assert.equal((await go({ fetch: never })).ended, 'failed');
+  // a rollback to the version inside the app counts as something to restart into
+  assert.equal((await go({ check: async () => ({ isAvailable: false, isRollBackToEmbedded: true }), fetch: async () => ({ isNew: false, isRollBackToEmbedded: true }) })).ended, 'restarting');
+  // remembering the page fails: the restart still happens
+  assert.equal((await go({ beforeRestart: async () => { throw new Error('storage'); } })).did, 'check > fetch > reload');
+}
+
 await new Promise((resolve) => setImmediate(resolve));
 assert.equal(unhandled.length, 0, `unhandled rejection: ${unhandled[0]}`);
 console.log('ota engine: all scenarios passed');

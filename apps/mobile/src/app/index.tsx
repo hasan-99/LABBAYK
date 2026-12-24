@@ -64,7 +64,8 @@ import { DeliveryArrivalCard, DeliveryCountdownCard, DeliveryCountdownChip } fro
 import { hasCountdown } from '@/lib/delivery-countdown';
 import { HomeGreeting } from '@/components/HomeGreeting';
 import { ShamTripTeaser, shamTripVotesSeen, useShamTripVotes } from '@/components/ShamTripTeaser';
-import { useAppUpdateHold } from '@/lib/app-updates';
+import { appUpdatesEnabled, useAppUpdateHold } from '@/lib/app-updates';
+import { UpdateNowLabel, UpdateNowStrip, useUpdateNow } from '@/components/UpdateNow';
 import { loadResumePoint, noteScreen, resumePointKey, resumeTab } from '@/lib/resume-point';
 import { loadSeen, setSeen, useSeen, useSeenAnswered, useSeenValue, warmSeen, type Seen } from '@/lib/last-seen';
 import { FlyLayer, TabHop, TabPill, useShake, Wiggle } from '@/components/Motion';
@@ -3742,6 +3743,15 @@ function AdminWelcomeOfferCard() {
 }
 
 /** One tappable row of the account screen: icon, title, hint and a trailing pill, switch or chevron. */
+/** «تحديث التطبيق» in the admin's account page: the same press and the same small line as everyone else's. */
+function AdminUpdateNowRow() {
+  const { colors: color } = useMobileTheme();
+  const state = useUpdateNow();
+  return <View>
+    <AdminListRow title="تحديث التطبيق" hint={state.hint} symbol={{ ios: 'arrow.triangle.2.circlepath', android: 'sync', web: 'sync' }} onPress={state.working ? undefined : state.run} trailing={<UpdateNowLabel state={state} colors={{ accent: color.primary, onAccent: color.background, raised: color.raised, muted: color.muted }} />} />
+    {state.step === 'idle' ? null : <View style={{ paddingHorizontal: 14, paddingBottom: 10 }}><UpdateNowStrip state={state} colors={{ text: color.text, raised: color.raised, accent: color.primary, danger: adminTone.bad.fg }} /></View>}
+  </View>;
+}
 function AdminListRow({ title, hint, symbol, onPress, tint, trailing }: { title: string; hint?: string; symbol: { ios: SFSymbol; android: AndroidSymbol; web: AndroidSymbol }; onPress?: () => void; tint?: string; trailing?: ReactNode }) {
   const { colors: color } = useMobileTheme();
   return <Pressable disabled={!onPress} onPress={onPress} accessibilityRole="button" style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 11, minHeight: 60, paddingHorizontal: 14, paddingVertical: 10 }}>
@@ -3845,6 +3855,7 @@ function AdminAccountPage({ userId, email, owner, canAnnounce, canOffers, theme,
       {canOffers ? <AdminListRow title="عروض لَبّيك" hint="هدية الترحيب وتوصيلة لزبون واحد" symbol={{ ios: 'gift', android: 'redeem', web: 'redeem' }} onPress={() => onOpen('offers')} trailing={welcomeOn === null ? undefined : <AdminPill label={welcomeOn ? 'الترحيب شغّال' : 'الترحيب موقوف'} tone={welcomeOn ? 'ok' : 'mute'} />} /> : null}
     </AdminGroup>
     <AdminGroup title="التطبيق">
+      {appUpdatesEnabled ? <AdminUpdateNowRow /> : null}
       <AdminListRow title="المظهر" hint={`الوضع ${theme === 'dark' ? 'الداكن' : 'الفاتح'} · اضغط للتبديل`} symbol={{ ios: 'moon', android: 'dark_mode', web: 'dark_mode' }} onPress={onToggleTheme} trailing={toggle} />
       <AdminListRow title="تسجيل الخروج" hint="من حساب الإدارة على هالجهاز" symbol={{ ios: 'rectangle.portrait.and.arrow.right', android: 'logout', web: 'logout' }} tint={adminTone.bad.fg} trailing={<View />} onPress={() => { void confirmAction('تسجيل الخروج؟', 'رح تحتاج تدخل ببريد الإدارة وكلمة السر مرة ثانية.', 'خروج').then((ok) => { if (ok) onSignOut(); }); }} />
     </AdminGroup>

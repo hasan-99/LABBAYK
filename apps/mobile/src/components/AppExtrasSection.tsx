@@ -5,6 +5,8 @@ import { SymbolView, type AndroidSymbol, type SFSymbol } from 'expo-symbols';
 import { useNetworkState } from 'expo-network';
 import { AppText as Text } from '@/components/AppText';
 import { useAppToast } from '@/components/Toast';
+import { UpdateNowLabel, UpdateNowStrip, useUpdateNow } from '@/components/UpdateNow';
+import { appUpdatesEnabled } from '@/lib/app-updates';
 import { FEEDBACK_MAX, feedbackErrorText, newClientKey, validateFeedback, type FeedbackCategory } from '@/lib/app-growth';
 import { copyStoreLink, shareApp, submitAppFeedback } from '@/lib/app-growth-device';
 import { SUPPORT_EMAIL } from '@/lib/legal-contact';
@@ -68,9 +70,22 @@ export function AppExtrasSection({ theme, role, onShowGuide }: { theme: 'dark' |
       <Pressable onPress={() => void copy()} hitSlop={6} accessibilityRole="button" accessibilityLabel="نسخ رابط التطبيق" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 36, paddingHorizontal: 10, borderRadius: 11, borderWidth: 1, borderColor: p.border, backgroundColor: pressed ? p.raised : 'transparent' })}>
         <Sym ios="doc.on.doc" android="content_copy" size={14} color={p.muted} /><Text style={{ color: p.muted, fontSize: 11.5, fontWeight: '800' }}>نسخ الرابط</Text>
       </Pressable>, sharing)}
+    {appUpdatesEnabled ? <UpdateRow p={p} row={row} /> : null}
     {row('feedback', 'اقتراح أو الإبلاغ عن مشكلة', 'رسالتك بتوصل مباشرة لفريق لَبّيك', { ios: 'bubble.left.and.exclamationmark.bubble.right.fill', android: 'feedback' }, () => setFeedbackOpen(true))}
     <FeedbackSheet visible={feedbackOpen} theme={theme} role={role} onClose={() => setFeedbackOpen(false)} />
   </View>;
+}
+
+/** «تحديث التطبيق»: the row with «حدّث الآن» and the small line under it. Only in an installed build. */
+function UpdateRow({ p, row }: { p: Palette; row: (key: string, title: string, hint: string, icon: { ios: string; android: AndroidSymbol }, onPress: () => void, trailing?: React.ReactNode, busy?: boolean) => React.ReactNode }) {
+  const state = useUpdateNow();
+  return <>
+    {row('update', 'تحديث التطبيق', state.hint, { ios: 'arrow.triangle.2.circlepath', android: 'sync' }, state.run,
+      <Pressable onPress={state.run} disabled={state.working} hitSlop={6} accessibilityRole="button" accessibilityLabel="حدّث الآن" accessibilityState={{ busy: state.working, disabled: state.working }}>
+        <UpdateNowLabel state={state} colors={{ accent: LIME, onAccent: INK, raised: p.raised, muted: p.muted }} />
+      </Pressable>, state.working)}
+    {state.step === 'idle' ? null : <View style={{ paddingBottom: 9 }}><UpdateNowStrip state={state} colors={{ text: p.text, raised: p.raised, accent: p.accent, danger: p.danger }} /></View>}
+  </>;
 }
 
 type SendState = { kind: 'editing' } | { kind: 'sending' } | { kind: 'sent' } | { kind: 'error'; text: string };
