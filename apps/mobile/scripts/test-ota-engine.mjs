@@ -51,10 +51,10 @@ function world(options = {}) {
       if (w.fetchTakes) await sleep(w.fetchTakes);
       if (w.fetchFails > 0) { w.fetchFails -= 1; throw new Error('ERR_UPDATES_FETCH Failed to download asset'); }
       if (w.fetchSaysOld) return { isNew: false, id: null, createdAt: null };
-      w.native.pending = { ...w.server };
+      if (!w.nativeLags) w.native.pending = { ...w.server };
       return { isNew: true, ...w.server };
     }),
-    reload: async () => { w.reloads += 1; },
+    reload: async () => { w.reloads += 1; w.reloadedInto = JSON.parse(JSON.stringify(w.saved?.activation ?? null)); if (w.reloadFails) throw new Error('ERR_UPDATES_RELOAD'); },
     native: () => w.native,
     running: w.running,
     load: async () => w.saved,
@@ -380,6 +380,82 @@ function world(options = {}) {
   assert.equal(w.engine.snapshot().failures, 0);
 }
 
+// 20. The phone's own updater is still on a request (one this code gave up waiting for): no restart is
+// queued behind it; it happens once the updater is free.
+{
+  const w = world({ pending: B });
+  w.native.busy = true;
+  await w.engine.start();
+  await w.pass(3 * MIN);
+  w.engine.onQuiet(); w.engine.onForeground(MIN);
+  await w.pass(1000);
+  assert.equal(w.reloads, 0, 'no restart while the native updater is busy');
+  assert.equal(w.engine.snapshot().blockedBy, 'updater-busy');
+  assert.equal(w.checks, 0, 'and no second request on top of it');
+  w.native.busy = false; w.engine.onNativeChange();
+  await w.pass(1000);
+  assert.equal(w.reloads, 1);
+}
+
+// 21. A connection that comes and goes: each return of the network does not start the download again.
+{
+  const w = world({ server: B });
+  w.fetchFails = 1000; w.fetchTakes = 30_000;
+  await w.engine.start();
+  for (let i = 0; i < 90; i += 1) { await w.pass(40_000); w.engine.onNetworkBack(); }
+  assert.ok(w.fetches >= 8 && w.fetches <= 22, `between 8 and 22 download attempts in an hour of flapping, got ${w.fetches}`);
+  assert.equal(w.maxInFlight, 1);
+}
+
+// 22. An older version was waiting when a newer one finished downloading, and the phone's own state has
+// not caught up yet: the restart is recorded for the newer one.
+{
+  const w = world({ pending: B, server: C });
+  w.nativeLags = true; w.safety = 'in-use';
+  await w.engine.start();
+  await w.pass(TIMING.firstLook + 1000);
+  assert.equal(w.fetches, 1);
+  assert.equal(w.engine.snapshot().pending.id, C.id);
+  w.safety = 'safe'; w.engine.onQuiet();
+  await w.pass(100);
+  assert.equal(w.reloads, 1);
+  assert.equal(w.reloadedInto.id, C.id);
+  assert.equal(w.events.filter((e) => e.type === 'downloaded').at(-1).id, C.id);
+}
+
+// 23. The restart itself fails: tried again rarely, not every ten seconds, and the looks go on.
+{
+  const w = world({ pending: B });
+  w.reloadFails = true;
+  await w.engine.start();
+  for (let i = 0; i < 360; i += 1) { await w.pass(10_000); w.engine.onQuiet(); }
+  assert.ok(w.reloads >= 2 && w.reloads <= 8, `a handful of restart attempts in an hour, got ${w.reloads}`);
+  assert.ok(w.checks >= 3, 'the regular looks continue');
+  assert.notEqual(w.engine.snapshot().nextLookAt, null);
+  assert.equal((w.saved.reloads ?? []).length, 0, 'failed attempts do not count as restarts');
+}
+
+// 24. Storage holds something that is not this code's note: ignored, the updater still works.
+for (const junk of ['text', 7, [1, 2], { reloads: 'x', failedIds: 5, activation: 3, downloaded: 'y' }, { reloads: [1e15, 1e15, 1e15, 1e15, 1e15] }]) {
+  const w = world({ saved: junk, pending: B });
+  await w.engine.start();
+  await w.pass(TIMING.firstLook + 1000);
+  assert.equal(w.checks, 1);
+  w.engine.onQuiet(); await w.pass(100);
+  assert.equal(w.reloads, 1, `works with ${JSON.stringify(junk)} in storage (a clock that was wrong does not block restarts)`);
+}
+
+// 25. The backend keeps naming a version the update server does not offer to this phone: one look, not one per report.
+{
+  const w = world();
+  await w.engine.start();
+  await w.pass(TIMING.firstLook + 1000);
+  assert.equal(w.checks, 1);
+  for (let i = 0; i < 5; i += 1) { await w.pass(MIN); w.engine.onHint({ id: 'ffffffff', createdAt: 9000 }); }
+  await w.pass(1000);
+  assert.equal(w.checks, 2);
+}
+
 // ---------- is this moment safe? ----------
 {
   const T = 10_000_000;
@@ -457,6 +533,26 @@ function world(options = {}) {
   assert.equal(seenDuring, false, 'a read is not a hold');
   await read('https://x.supabase.co/rest/v1/rpc/report_app_update', { method: 'POST' });
   assert.equal(seenDuring, false, 'the update report never holds the update back');
+}
+
+// what counts as "the person just saved"
+{
+  const call = holds.holdUpdatesWhileSaving(async () => ({ ok: true }));
+  const before = holds.lastSaveFinishedAt();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  for (const url of ['https://x.supabase.co/rest/v1/rpc/my_store_orders', 'https://x.supabase.co/rest/v1/rpc/get_welcome_offer', 'https://x.supabase.co/rest/v1/rpc/my_store',
+    'https://x.supabase.co/rest/v1/rpc/admin_find_gift_customers', 'https://x.supabase.co/rest/v1/rpc/register_push_token', 'https://x.supabase.co/auth/v1/token?grant_type=refresh_token']) {
+    await call(url, { method: 'POST' });
+    assert.equal(holds.lastSaveFinishedAt(), before, `${url.split('/').pop()} is a read, not a save`);
+  }
+  for (const url of ['https://x.supabase.co/rest/v1/rpc/my_store_save_item', 'https://x.supabase.co/rest/v1/rpc/my_store_update_info', 'https://x.supabase.co/rest/v1/rpc/create_customer_order',
+    'https://x.supabase.co/rest/v1/rpc/accept_order_offer', 'https://x.supabase.co/rest/v1/rpc/admin_send_order_to_store', 'https://x.supabase.co/rest/v1/rpc/something_new',
+    'https://x.supabase.co/rest/v1/addresses', 'https://x.supabase.co/auth/v1/token?grant_type=password', 'https://x.supabase.co/auth/v1/verify']) {
+    const was = holds.lastSaveFinishedAt();
+    await new Promise((resolve) => setTimeout(resolve, 3));
+    await call(url, { method: 'POST' });
+    assert.ok(holds.lastSaveFinishedAt() > was, `${url.split('/').pop()} is a save`);
+  }
 }
 
 await new Promise((resolve) => setImmediate(resolve));

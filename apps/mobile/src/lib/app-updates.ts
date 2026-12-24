@@ -114,20 +114,32 @@ export function AppUpdates() {
 
     // The phone's own word on the network. "Connected" does not prove the internet works, so it is only
     // used the safe way round: no network means do not try; anything else means try and see.
+    let heard = false;
     const network = (state: { isConnected?: boolean }) => {
       const was = offline;
       offline = state.isConnected === false;
       if (was && !offline) made.onNetworkBack();
     };
-    void Network.getNetworkStateAsync().then(network, () => undefined);
+    // (an event that arrived first is newer than this first answer)
+    void Network.getNetworkStateAsync().then((state) => { if (!heard) network(state); }, () => undefined);
     let networkListener: { remove: () => void } | null = null;
-    try { networkListener = Network.addNetworkStateListener(network); } catch { networkListener = null; }
+    try { networkListener = Network.addNetworkStateListener((state) => { heard = true; network(state); }); } catch { networkListener = null; }
     // A real answer from our backend after it could not be reached is the proof that the internet is back.
     let health: BackendHealth = 'unknown';
-    const stopHealth = subscribeBackendHealth((next) => { const was = health; health = next; if (next === 'reachable' && was === 'unreachable') made.onNetworkBack(); });
+    const stopHealth = subscribeBackendHealth((next) => {
+      const was = health; health = next;
+      if (next !== 'reachable') return;
+      // An answer from the backend proves there is a network, whatever the phone said last.
+      if (offline) { offline = false; made.onNetworkBack(); } else if (was === 'unreachable') made.onNetworkBack();
+    });
 
     const stopHolds = onUpdateHoldsChanged(() => { if (!hasHardUpdateHold()) setTimeout(() => made.onQuiet(), SAFETY.afterSave + 100); });
-    const quiet = setInterval(() => { if (made.snapshot().pending && AppState.currentState === 'active') made.onQuiet(); }, QUIET_TICK);
+    const quiet = setInterval(() => {
+      if (AppState.currentState !== 'active') return;
+      // "No network" is asked again (on the phone itself, nothing is sent) in case its end was never announced.
+      if (offline) void Network.getNetworkStateAsync().then(network, () => undefined);
+      if (made.snapshot().pending) made.onQuiet();
+    }, QUIET_TICK);
     const appState = AppState.addEventListener('change', (next) => {
       if (next !== 'active') { if (!leftAt) leftAt = Date.now(); return; }
       const away = leftAt ? Date.now() - leftAt : 0;

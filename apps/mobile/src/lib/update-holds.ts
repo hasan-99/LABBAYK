@@ -50,7 +50,7 @@ let serial = 0;
 export const lastSaveFinishedAt = () => lastSavedAt;
 
 /** Marks one piece of saving work; call the returned function when it has finished, however it ended. */
-export function beginSaving(): () => void {
+export function beginSaving(changes = true): () => void {
   const key = `saving#${++serial}`;
   saving += 1;
   setUpdateHold(key, true);
@@ -59,7 +59,7 @@ export function beginSaving(): () => void {
     if (done) return;
     done = true;
     saving -= 1;
-    lastSavedAt = Date.now();
+    if (changes) lastSavedAt = Date.now();
     setUpdateHold(key, false);
   };
 }
@@ -69,6 +69,18 @@ const methodOf = (input: RequestInfo | URL, init?: RequestInit) => (init?.method
 const urlOf = (input: RequestInfo | URL) => typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
 /** The update report itself, and pure reads that happen to use POST, do not count as saving. */
 const quietCalls = /\/rest\/v1\/rpc\/(report_app_update|get_delivery_status|app_boot)(\?|$)/;
+/**
+ * Database functions that only read, and the session's own housekeeping. They still hold a restart back
+ * while in flight (nothing is cut off), but their answer is not "the person just saved what they typed".
+ * A function missing from this list is treated as a save, which only makes the updater more careful.
+ */
+const readCalls = new RegExp('/rest/v1/rpc/(' + [
+  'get_[a-z_]+', 'is_[a-z_]+', 'can_[a-z_]+', 'server_now', 'phone_login_method', 'flag_unanswered_orders', 'register_push_token',
+  'my_(password_set|store|store_orders|feature_vote|admin_duty|admin_access)',
+  'owner_(list_admins|find_accounts|feature_votes|feature_vote_list|delivery_analytics|app_update_stats|app_update_search|admin_activity)',
+  'admin_(user_names|store_managers|driver_delivery_fees|stores_for_order|store_manager|order_timed_delivery_fee|order_blocks_overview|list_users|announcement_overview|find_[a-z_]+)',
+  'driver_(store_phones|store_flow|order_shops|history_summary)',
+].join('|') + ')(\\?|$)|/auth/v1/token\\?grant_type=refresh_token');
 
 /**
  * Wraps the database client's fetch: every request that is not a plain read holds the new version back
@@ -80,7 +92,7 @@ export function holdUpdatesWhileSaving(baseFetch: typeof fetch): typeof fetch {
   return async (input, init) => {
     const method = methodOf(input, init);
     if (method === 'GET' || method === 'HEAD' || quietCalls.test(urlOf(input))) return baseFetch(input, init);
-    const finished = beginSaving();
+    const finished = beginSaving(!readCalls.test(urlOf(input)));
     try { return await baseFetch(input, init); } finally { finished(); }
   };
 }

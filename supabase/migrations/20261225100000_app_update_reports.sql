@@ -39,6 +39,8 @@ create table if not exists private.app_update_devices (
 );
 create index if not exists app_update_devices_user_idx on private.app_update_devices (user_id);
 create index if not exists app_update_devices_seen_idx on private.app_update_devices (last_seen_at);
+create index if not exists app_update_devices_update_idx on private.app_update_devices (update_id);
+create index if not exists app_update_devices_offered_idx on private.app_update_devices (seen_id);
 alter table private.app_update_devices enable row level security;
 revoke all on private.app_update_devices from public, anon, authenticated;
 
@@ -60,8 +62,10 @@ create index if not exists app_update_installs_update_idx on private.app_update_
 alter table private.app_update_installs enable row level security;
 revoke all on private.app_update_installs from public, anon, authenticated;
 
--- Every update a phone has heard of from the update server, with its publish time. The newest one per
--- platform, app version and channel is "the latest update".
+-- Every update a phone has heard of from the update server, with its publish time. The newest confirmed
+-- one per platform, app version and channel is "the latest update". A phone's word alone is not enough:
+-- an update counts once an admin's phone has reported it or three different accounts have, so that no
+-- single account can invent a "latest update" and make every phone look old.
 create table if not exists private.app_update_releases (
   platform text not null,
   runtime_version text not null,
@@ -69,8 +73,12 @@ create table if not exists private.app_update_releases (
   update_id uuid not null,
   created_at timestamptz not null,
   first_reported_at timestamptz not null default now(),
+  reported_by uuid,
+  confirmed boolean not null default false,
   primary key (platform, runtime_version, channel, update_id)
 );
+alter table private.app_update_releases add column if not exists reported_by uuid;
+alter table private.app_update_releases add column if not exists confirmed boolean not null default false;
 create index if not exists app_update_releases_latest_idx on private.app_update_releases (platform, runtime_version, channel, created_at desc);
 alter table private.app_update_releases enable row level security;
 revoke all on private.app_update_releases from public, anon, authenticated;
@@ -108,7 +116,7 @@ language sql stable security definer set search_path = '' as $$
   select r.update_id, r.created_at
   from private.app_update_releases r
   where r.platform = p_platform and r.runtime_version = p_runtime and r.channel = p_channel
-    and r.created_at <= now() + interval '10 minutes'
+    and r.confirmed and r.created_at <= now() + interval '10 minutes'
   order by r.created_at desc, r.update_id
   limit 1
 $$;
@@ -140,6 +148,10 @@ declare
   v_owner uuid;
   v_last timestamptz;
   v_latest record;
+  v_admin boolean;
+  v_release uuid;
+  v_release_at timestamptz;
+  v_known boolean;
 begin
   if v_user is null then
     raise exception 'Sign in required' using errcode = '42501';
@@ -213,14 +225,39 @@ begin
     last_seen_at = now(), reports = d.reports + 1;
 
   -- What the update server told this phone: the update it runs (unless it is the one built into the app)
-  -- and the newest one it was offered.
-  if v_update is not null and v_update_at is not null and not v_embedded then
-    insert into private.app_update_releases (platform, runtime_version, channel, update_id, created_at)
-    values (v_platform, v_runtime, v_channel, v_update, v_update_at) on conflict do nothing;
-  end if;
-  if v_seen is not null and v_seen_at is not null then
-    insert into private.app_update_releases (platform, runtime_version, channel, update_id, created_at)
-    values (v_platform, v_runtime, v_channel, v_seen, v_seen_at) on conflict do nothing;
+  -- and the newest one it was offered. Written down, and counted as real once an admin's phone says so
+  -- or three different accounts do.
+  v_admin := coalesce(private.is_admin(), false);
+  for v_release, v_release_at in
+    select x.id, x.at from (values
+      (case when not v_embedded then v_update end, v_update_at),
+      (v_seen, v_seen_at)) as x(id, at)
+    where x.id is not null and x.at is not null and x.at <= now() + interval '10 minutes'
+  loop
+    select r.confirmed into v_known from private.app_update_releases r
+    where r.platform = v_platform and r.runtime_version = v_runtime and r.channel = v_channel and r.update_id = v_release;
+    if not found then
+      -- One account cannot fill the list with updates nobody else has seen.
+      if not v_admin and (select count(1) from private.app_update_releases r
+          where r.reported_by = v_user and not r.confirmed and r.first_reported_at > now() - interval '1 day') >= 6 then
+        continue;
+      end if;
+      insert into private.app_update_releases (platform, runtime_version, channel, update_id, created_at, reported_by, confirmed)
+      values (v_platform, v_runtime, v_channel, v_release, v_release_at, v_user, v_admin) on conflict do nothing;
+      v_known := v_admin;
+    end if;
+    if not v_known and (v_admin or (select count(distinct d.user_id) from private.app_update_devices d
+        where d.platform = v_platform and d.runtime_version = v_runtime and d.channel = v_channel
+          and (d.update_id = v_release or d.seen_id = v_release)) >= 3) then
+      update private.app_update_releases r set confirmed = true
+      where r.platform = v_platform and r.runtime_version = v_runtime and r.channel = v_channel and r.update_id = v_release;
+    end if;
+  end loop;
+
+  -- One account's phones keep a bounded history, whatever they send.
+  if (select count(1) from private.app_update_installs i join private.app_update_devices d on d.device_id = i.device_id
+      where d.user_id = v_user) >= 300 then
+    v_events := '[]'::jsonb;
   end if;
 
   for v_event in select e.value from jsonb_array_elements(v_events) with ordinality as e(value, n) where e.n <= 8 loop

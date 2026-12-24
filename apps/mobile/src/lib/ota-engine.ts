@@ -178,9 +178,15 @@ export function createUpdateEngine(deps: EngineDeps) {
   let blockedBy: string | null = null;
   let limitReported = false;
   let wanted = false;
+  /** The version the last download handed over, until the native side shows the same one. */
+  let fresh: UpdateRef | null = null;
+  let busyPolls = 0;
+  let reloadFailures = 0;
+  let reloadNotBefore = 0;
+  let hintedId: string | null = null;
 
   const jitter = (ms: number, spread: number) => Math.round(ms * (1 - spread + 2 * spread * deps.random()));
-  const pendingNow = (): UpdateRef | null => deps.native().pending ?? pending;
+  const pendingNow = (): UpdateRef | null => fresh ?? deps.native().pending ?? pending;
   const persist = () => deps.save(saved).catch(() => undefined);
 
   const schedule = (ms: number) => {
@@ -192,6 +198,16 @@ export function createUpdateEngine(deps: EngineDeps) {
   };
   /** Bring the next look forward, never push it back. */
   const scheduleSooner = (ms: number) => { if (timer === null || deps.now() + ms < timerAt) schedule(ms); };
+  /**
+   * A look asked for by something that happened (back in the app, network back, a hint). After failures it
+   * still keeps a distance from the last attempt, a third of the current retry delay: a connection that
+   * comes and goes every few seconds must not turn into a download started over and over.
+   */
+  const lookSoon = (ms: number) => {
+    const floor = failures > 0 ? Math.round((TIMING.backoff[failures - 1] ?? TIMING.regular) / 3) : 0;
+    const since = deps.now() - lastAttemptAt;
+    scheduleSooner(lastAttemptAt && since >= 0 && since < floor ? Math.max(ms, floor - since) : ms);
+  };
 
   const succeeded = () => { failures = 0; lastError = null; lastCheckOkAt = deps.now(); wanted = false; };
   const failed = (stage: 'check' | 'download', error: unknown) => {
@@ -214,9 +230,13 @@ export function createUpdateEngine(deps: EngineDeps) {
     // No network at all: asking would only burn a retry. The return of the network starts a look; the slow
     // timer is only there in case the phone never tells us the network is back.
     if (deps.offline()) { wanted = true; schedule(jitter(TIMING.regular, 0.1)); return; }
-    if (deps.native().busy) { schedule(TIMING.nativeBusy); return; }
+    // The phone's own updater is at work (its start-up look, or a request this code gave up waiting for).
+    // Asked again shortly; if it never finishes, ever more rarely.
+    if (deps.native().busy) { busyPolls += 1; schedule(busyPolls <= 12 ? TIMING.nativeBusy : busyPolls <= 30 ? 60_000 : jitter(TIMING.regular, 0.1)); return; }
+    busyPolls = 0;
     const since = deps.now() - lastAttemptAt;
-    if (lastAttemptAt && since < TIMING.minGap) { schedule(TIMING.minGap - since); return; }
+    // (a clock set back makes `since` negative: no waiting for that)
+    if (lastAttemptAt && since >= 0 && since < TIMING.minGap) { schedule(TIMING.minGap - since); return; }
 
     phase = 'checking';
     lastAttemptAt = deps.now();
@@ -271,7 +291,11 @@ export function createUpdateEngine(deps: EngineDeps) {
       return;
     }
     const ms = deps.now() - startedAt;
-    pending = deps.native().pending ?? { id: got.id ?? found.id, createdAt: got.createdAt ?? found.createdAt };
+    // What this download returned is the version that waits now. The native state reaches this code a
+    // moment later and may still show an older waiting version.
+    if (got.isNew) pending = fresh = { id: got.id ?? found.id, createdAt: got.createdAt ?? found.createdAt };
+    else if (got.rollback) pending = fresh = { id: null, createdAt: null };
+    else pending = deps.native().pending ?? { id: found.id, createdAt: found.createdAt };
     seen = pending;
     saved.downloaded = { id: pending.id, at: deps.now(), ms };
     void persist();
@@ -280,7 +304,7 @@ export function createUpdateEngine(deps: EngineDeps) {
     void activate(null);
   }
 
-  const restartsWithin = (ms: number) => (saved.reloads ?? []).filter((at) => deps.now() - at < ms).length;
+  const restartsWithin = (ms: number) => (saved.reloads ?? []).filter((at) => at <= deps.now() && deps.now() - at < ms).length;
 
   /** Hands over to the downloaded version if there is one and the moment is safe. */
   async function activate(awayMs: number | null) {
@@ -289,6 +313,10 @@ export function createUpdateEngine(deps: EngineDeps) {
     if (!target) { blockedBy = null; return; }
     if (target.id && (saved.failedIds ?? []).includes(target.id)) { blockedBy = 'failed-before'; return; }
     if (!deps.active()) return;
+    // The phone's updater works through its jobs one after the other. A restart asked for while it is
+    // still on a request would wait in line and happen later, at a moment nobody checked.
+    if (deps.native().busy) { blockedBy = 'updater-busy'; return; }
+    if (deps.now() < reloadNotBefore) { blockedBy = 'restart-failed'; return; }
     if (restartsWithin(TEN_MINUTES) >= TIMING.reloadsPerTenMinutes || restartsWithin(HOUR) >= TIMING.reloadsPerHour) {
       blockedBy = 'restart-limit';
       if (!limitReported) { limitReported = true; deps.report({ type: 'restart-limit' }); }
@@ -310,15 +338,20 @@ export function createUpdateEngine(deps: EngineDeps) {
       deps.report({ type: 'activating', id: target.id });
       await deps.reload();
       // The restart is on its way. If this code is somehow still alive later, let it work again.
-      deps.setTimer(() => { if (phase === 'reloading') phase = 'idle'; }, 20_000);
+      deps.setTimer(() => { if (phase !== 'reloading' || stopped) return; phase = 'idle'; if (timer === null) schedule(jitter(TIMING.regular, 0.1)); }, 20_000);
     } catch (error) {
       phase = 'idle';
       saved.activation = undefined;
       saved.reloads = (saved.reloads ?? []).slice(0, -1);
       void persist();
+      // A look that came due meanwhile found this code busy and left: plan the next one.
+      if (timer === null) schedule(jitter(TIMING.regular, 0.1));
       if ((error as { blocked?: boolean } | null)?.blocked) { blockedBy = (error as Error).message; return; }
+      // The restart itself did not work: tried again later and ever more rarely, not every few seconds.
+      reloadFailures += 1;
+      reloadNotBefore = deps.now() + Math.min(60_000 * 2 ** (reloadFailures - 1), 30 * 60_000);
       lastError = { stage: 'reload', error: message(error), at: deps.now() };
-      deps.report({ type: 'reload-failed', error: lastError.error, failures });
+      deps.report({ type: 'reload-failed', error: lastError.error, failures: reloadFailures });
     }
   }
 
@@ -327,6 +360,12 @@ export function createUpdateEngine(deps: EngineDeps) {
     async start() {
       if (started || stopped) return;
       try { saved = (await deps.load()) ?? {}; } catch { saved = {}; }
+      // Whatever storage held, only a well-formed note is used.
+      if (typeof saved !== 'object' || saved === null || Array.isArray(saved)) saved = {};
+      if (!Array.isArray(saved.reloads) || saved.reloads.some((at) => typeof at !== 'number')) saved.reloads = [];
+      if (!Array.isArray(saved.failedIds) || saved.failedIds.some((id) => typeof id !== 'string')) saved.failedIds = [];
+      if (saved.activation !== undefined && (typeof saved.activation !== 'object' || saved.activation === null)) saved.activation = undefined;
+      if (saved.downloaded !== undefined && (typeof saved.downloaded !== 'object' || saved.downloaded === null)) saved.downloaded = undefined;
       if (stopped) return;
       started = true;
       const running = deps.running;
@@ -348,7 +387,8 @@ export function createUpdateEngine(deps: EngineDeps) {
       saved.activation = undefined;
       if (saved.downloaded && saved.downloaded.id === running.id) saved.downloaded = undefined;
       saved.runningId = running.id;
-      saved.reloads = (saved.reloads ?? []).filter((at) => deps.now() - at < HOUR);
+      // (a time in the future is a clock that was wrong: it does not count against the limit)
+      saved.reloads = (saved.reloads ?? []).filter((at) => at <= deps.now() && deps.now() - at < HOUR);
       void persist();
       pending = deps.native().pending;
       schedule(TIMING.firstLook);
@@ -364,20 +404,21 @@ export function createUpdateEngine(deps: EngineDeps) {
       if (!started || stopped) return;
       void activate(awayMs).then(() => {
         if (stopped || phase !== 'idle') return;
-        if (wanted || failures > 0 || deps.now() - Math.max(lastCheckOkAt, lastAttemptAt) >= TIMING.foregroundGap) scheduleSooner(0);
+        if (wanted || failures > 0 || deps.now() - Math.max(lastCheckOkAt, lastAttemptAt) >= TIMING.foregroundGap) lookSoon(0);
         else if (timer === null) schedule(jitter(TIMING.regular, 0.1));
       });
     },
     /** The network came back, or the backend answered again after being unreachable. */
     onNetworkBack() {
       if (!started || stopped || phase !== 'idle') return;
-      if (wanted || failures > 0 || deps.now() - Math.max(lastCheckOkAt, lastAttemptAt) >= TIMING.foregroundGap) scheduleSooner(TIMING.networkSettle);
+      if (wanted || failures > 0 || deps.now() - Math.max(lastCheckOkAt, lastAttemptAt) >= TIMING.foregroundGap) lookSoon(TIMING.networkSettle);
     },
     /** The native side changed: its own download finished, or it stopped being busy. */
     onNativeChange() {
       if (!started || stopped) return;
       const native = deps.native();
-      if (native.pending && !sameUpdate(native.pending, pending)) {
+      if (fresh && native.pending && sameUpdate(native.pending, fresh)) fresh = null;
+      if (!fresh && native.pending && !sameUpdate(native.pending, pending)) {
         pending = native.pending;
         seen = native.pending;
         if (!saved.downloaded || saved.downloaded.id !== native.pending.id) { saved.downloaded = { id: native.pending.id, at: deps.now(), ms: null }; void persist(); }
@@ -392,7 +433,10 @@ export function createUpdateEngine(deps: EngineDeps) {
       if (!started || stopped || !latest.id) return;
       if (latest.id === deps.running.id || latest.id === pendingNow()?.id || (saved.failedIds ?? []).includes(latest.id)) return;
       if (deps.running.createdAt !== null && latest.createdAt !== null && latest.createdAt <= deps.running.createdAt) return;
-      scheduleSooner(0);
+      // One look per hinted version: if the update server does not offer it to this phone, asking again changes nothing.
+      if (latest.id === hintedId) return;
+      hintedId = latest.id;
+      lookSoon(0);
     },
     snapshot() {
       const waiting = started ? pendingNow() : null;
