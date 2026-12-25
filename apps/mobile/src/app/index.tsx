@@ -3615,6 +3615,56 @@ function useDriverInvites() {
 }
 
 /** «عروض لَبّيك»: the welcome offer (a customer's first orders delivered for free). */
+/** The label of the address row a phone order carries; the admin lists tell such an order by it. */
+const PHONE_ORDER_LABEL = 'طلب هاتفي';
+/** «طلب هاتفي»: the admin writes down an order a customer gave by a call or a voice message. */
+function AdminPhoneOrderPage({ onBack, onDone }: { onBack: () => void; onDone: () => void }) {
+  const { colors: color } = useMobileTheme();
+  const towns = DELIVERY_CITIES.filter((town) => !town.off).map((town) => town.name);
+  const [phone, setPhone] = useState('');
+  const [city, setCity] = useState(towns[0] ?? '');
+  const [neighborhood, setNeighborhood] = useState('');
+  const [landmark, setLandmark] = useState('');
+  const [request, setRequest] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  // One key for this page: a second tap or a retry after a lost answer is the same order, not a new one.
+  const [requestKey] = useState(newRequestKey);
+  const cleanPhone = normalizeDigits(phone).replace(/[\s\-()]/g, '');
+  const phoneOk = /^\+?\d{7,15}$/.test(cleanPhone);
+  const submit = async () => {
+    if (!supabase || busy) return;
+    if (!phoneOk) { setError('اكتب رقم الزبون صح، أرقام بس.'); return; }
+    if (!neighborhood.trim()) { setError('اكتب عنوان الزبون.'); return; }
+    if (!request.trim()) { setError('اكتب شو بدو الزبون.'); return; }
+    setBusy(true); setError('');
+    try {
+      const { error: failure } = await supabase.rpc('admin_create_phone_order', { p_idempotency_key: requestKey, p_customer_phone: cleanPhone, p_city: city, p_neighborhood: neighborhood.trim(), p_landmark: landmark.trim() || null, p_request_text: request.trim() });
+      if (failure) {
+        setError(isSchemaError(failure) ? 'الطلب الهاتفي لسا ما تفعّل بقاعدة البيانات.' : /Delivery is closed/i.test(failure.message ?? '') ? 'التوصيل مسكّر هلق. افتح التوصيل وبعدها سجّل الطلب.' : isNetworkError(failure) ? 'ما في اتصال. جرّب مرة تانية.' : 'ما قدرنا نسجّل الطلب. جرّب مرة تانية.');
+        return;
+      }
+      onDone();
+    } catch { setError('ما في اتصال. جرّب مرة تانية.'); } finally { setBusy(false); }
+  };
+  const label = { color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl', marginBottom: 6 } as const;
+  const field = { minHeight: 50, paddingHorizontal: 14, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, textAlign: 'right', fontSize: 15 } as const;
+  return <AdminTabShell title="طلب هاتفي" subtitle="زبون طلب باتصال أو بتسجيل صوتي" keyboard onBack={onBack}>
+    <View style={{ direction: 'rtl', gap: 14, padding: 14, borderRadius: 20, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface }}>
+      <View><Text style={label}>رقم الزبون</Text><TextInput value={phone} onChangeText={(value) => { setPhone(value); setError(''); }} editable={!busy} keyboardType="phone-pad" maxLength={24} placeholder="09xxxxxxxx" placeholderTextColor={color.muted} style={[field, { writingDirection: 'ltr' }]} accessibilityLabel="رقم الزبون" /></View>
+      <View><Text style={label}>البلدة</Text><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {towns.map((town) => { const on = town === city; return <Pressable key={town} disabled={busy} onPress={() => setCity(town)} accessibilityRole="radio" accessibilityState={{ selected: on }} accessibilityLabel={town} style={{ minHeight: 40, paddingHorizontal: 14, borderRadius: 13, borderWidth: 1, borderColor: on ? color.primary : color.border, backgroundColor: on ? color.primary : color.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: on ? color.background : color.text, fontSize: 14, fontWeight: '800' }}>{town}</Text></Pressable>; })}
+      </View></View>
+      <View><Text style={label}>العنوان</Text><TextInput value={neighborhood} onChangeText={(value) => { setNeighborhood(value); setError(''); }} editable={!busy} maxLength={100} placeholder="الحي أو الشارع" placeholderTextColor={color.muted} style={field} accessibilityLabel="عنوان الزبون" /></View>
+      <View><Text style={label}>علامة قريبة (اختياري)</Text><TextInput value={landmark} onChangeText={setLandmark} editable={!busy} maxLength={160} placeholder="مثال: جنب المدرسة" placeholderTextColor={color.muted} style={field} accessibilityLabel="علامة قريبة" /></View>
+      <View><Text style={label}>شو بدو؟</Text><TextInput value={request} onChangeText={(value) => { setRequest(value); setError(''); }} editable={!busy} maxLength={4000} multiline textAlignVertical="top" placeholder="مثال: ربطة خبز وكيلو بندورة" placeholderTextColor={color.muted} style={[field, { minHeight: 96, paddingTop: 12, paddingBottom: 12 }]} accessibilityLabel="طلب الزبون" /></View>
+      {error ? <Text accessibilityLiveRegion="polite" style={{ color: color.danger ?? '#FF8A80', fontSize: 13.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{error}</Text> : null}
+      <Pressable onPress={() => void submit()} disabled={busy} accessibilityRole="button" accessibilityState={{ disabled: busy, busy }} style={{ minHeight: 52, borderRadius: 16, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.6 : 1 }}>{busy ? <ActivityIndicator color={color.background} /> : <Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>سجّل الطلب</Text>}</Pressable>
+      <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right', writingDirection: 'rtl' }}>بعد التسجيل بينزل الطلب بقائمة الطلبات. حدّد أجرة التوصيل وابعتو للسائقين متل أي طلب.</Text>
+    </View>
+  </AdminTabShell>;
+}
+
 function AdminOffersPage({ onBack, owner, light }: { onBack: () => void; owner: boolean; light: boolean }) {
   const { colors } = useMobileTheme();
   return <AdminTabShell title="عروض لَبّيك" subtitle="هدايا التوصيل للزبائن" keyboard onBack={onBack}>
@@ -4402,8 +4452,11 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const nameOf = (id: string | null) => id ? (names[id] ?? '#' + id.slice(0, 6)) : '—';
   // Customers who never set a name only have an email on file: show their phone number instead, which is
   // what the admin actually uses to reach them. The email stays as the last resort.
-  const customerTitle = (order: AdminMobileOrder) => { const name = nameOf(order.customer_id); return name.startsWith('#') || name.includes('@') ? 'الاسم غير مسجّل' : name; };
+  // A phone order belongs to the admin who wrote it down: show the caller, not that admin's name.
+  const isPhoneOrder = (order: AdminMobileOrder) => !!order.address_id && addresses[order.address_id]?.label === PHONE_ORDER_LABEL;
+  const customerTitle = (order: AdminMobileOrder) => { if (isPhoneOrder(order)) return 'زبون هاتفي'; const name = nameOf(order.customer_id); return name.startsWith('#') || name.includes('@') ? 'الاسم غير مسجّل' : name; };
   const customerLabel = (order: AdminMobileOrder) => {
+    if (isPhoneOrder(order)) { const callerPhone = order.address_id ? addresses[order.address_id]?.contact_phone : null; return callerPhone ? `هاتفي · ${ltrPhone(callerPhone)}` : 'زبون هاتفي'; }
     const name = nameOf(order.customer_id);
     if (!name.includes('@')) return name;
     const phone = order.address_id ? addresses[order.address_id]?.contact_phone : null;
@@ -4486,7 +4539,8 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       }, () => {});
     }
   }, []);
-  useEffect(() => { onDetail(!!sheet, () => setSheet(null)); }, [sheet, onDetail]);
+  const [phoneOrderOpen, setPhoneOrderOpen] = useState(false);
+  useEffect(() => { onDetail(!!sheet || phoneOrderOpen, () => { if (phoneOrderOpen) setPhoneOrderOpen(false); else setSheet(null); }); }, [sheet, phoneOrderOpen, onDetail]);
   useEffect(() => {
     if (!focusOrderId) return;
     const target = allOrders.find((order) => order.id === focusOrderId && (!order.archived || canArchive));
@@ -5156,8 +5210,9 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     </View>)}</> : lane === 'archive' ? <AdminEmpty title="ما في طلبات بالأرشيف" hint={search || filtersOn ? 'جرّب تمسح البحث أو الفلاتر.' : 'الطلبات اللي بتأرشفها بتطلع هون.'} /> : <AdminEmpty title="ما في طلبات خلصت"  hint={search || filtersOn ? 'ما لقينا نتيجة. جرّب تمسح البحث أو الفلاتر.' : 'الطلبات المسلّمة والملغية بتطلع هون، مقسومة حسب اليوم.'} />;
   }
   const laneSize = lane === 'q' ? queue.length : lane === 'live' ? running.length : 0;
+  if (phoneOrderOpen) return <AdminPhoneOrderPage onBack={() => setPhoneOrderOpen(false)} onDone={() => { setPhoneOrderOpen(false); setLaneChoice('q'); setMessage('انسجّل الطلب الهاتفي. حدّد أجرة التوصيل.'); void refresh(); }} />;
   return <SafeAreaView edges={['top']} style={[style.safe, { flex: 1 }]}>
-    <AdminHeader title="الطلبات" actions={<AdminIconButton label={searchActive ? 'إغلاق البحث والفلاتر' : 'بحث وفلترة'} symbol={searchActive ? { ios: 'xmark', android: 'close', web: 'close' } : { ios: 'magnifyingglass', android: 'search', web: 'search' }} onPress={() => { if (searchActive) { setSearchOpen(false); setSearch(''); clearFilters(); } else setSearchOpen(true); }} />} />
+    <AdminHeader title="الطلبات" actions={<><Pressable onPress={() => setPhoneOrderOpen(true)} accessibilityRole="button" accessibilityLabel="طلب هاتفي جديد" hitSlop={4} style={{ height: 42, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, flexDirection: 'row', alignItems: 'center', gap: 6 }}><SymbolView name={{ ios: 'phone.badge.plus', android: 'add_call', web: 'add_call' }} tintColor={color.primary} size={18} /><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '900' }}>طلب هاتفي</Text></Pressable><AdminIconButton label={searchActive ? 'إغلاق البحث والفلاتر' : 'بحث وفلترة'} symbol={searchActive ? { ios: 'xmark', android: 'close', web: 'close' } : { ios: 'magnifyingglass', android: 'search', web: 'search' }} onPress={() => { if (searchActive) { setSearchOpen(false); setSearch(''); clearFilters(); } else setSearchOpen(true); }} /></>} />
     <KeyboardScroll contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 2, paddingBottom: 112, gap: 12 }} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void manualRefresh()} tintColor={color.primary} colors={[color.primary]} progressBackgroundColor={color.surface} />}>
       {searchActive ? <View style={{ gap: 8 }}>
         <TextInput value={search} autoFocus={searchOpen && !search} onChangeText={(value) => { setSearch(value); setVisible(25); setFinishedShown(12); }} placeholder="ابحث برقم الطلب أو النص أو اسم الزبون" placeholderTextColor={color.muted} style={[input, { textAlign: 'right' }]} accessibilityLabel="بحث في الطلبات" />

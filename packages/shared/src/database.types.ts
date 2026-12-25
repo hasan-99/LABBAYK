@@ -1443,6 +1443,10 @@ export type Database = {
         }
         Returns: string
       }
+      admin_create_phone_order: {
+        Args: { p_idempotency_key: string; p_customer_phone: string; p_city: string; p_neighborhood: string; p_landmark: string | null; p_request_text: string }
+        Returns: string
+      }
       admin_price_and_dispatch_checked: {
         Args: { p_order_id: string; p_fee_minor: number; p_driver_id: string | null; p_reason: string; p_expected_quote_at: string | null }
         Returns: number
