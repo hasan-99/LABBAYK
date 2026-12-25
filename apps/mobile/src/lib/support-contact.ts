@@ -24,6 +24,25 @@ export function useSupportContact(): SupportContact {
   return contact;
 }
 
+// The same numbers for a tap, with no request when the app opens: asked for on the first tap, then kept.
+// A slow or failed answer falls back to the numbers already known, so the tap never hangs.
+let asking: Promise<SupportContact> | null = null;
+export function loadSupportContact(waitMs = 1200): Promise<SupportContact> {
+  if (cached) return Promise.resolve(cached);
+  const client = supabase;
+  if (!client) return Promise.resolve(defaultContact);
+  asking ??= (async () => {
+    try {
+      const { data, error } = await client.from('app_settings').select('key,value').in('key', ['support_phone', 'support_whatsapp']);
+      if (error) return defaultContact;
+      const map = Object.fromEntries((data ?? []).map((row) => [row.key, row.value]));
+      cached = { phone: map.support_phone ?? defaultContact.phone, whatsapp: map.support_whatsapp ?? map.support_phone ?? defaultContact.whatsapp };
+      return cached;
+    } catch { return defaultContact; } finally { asking = null; }
+  })();
+  return Promise.race([asking, new Promise<SupportContact>((resolve) => setTimeout(() => resolve(cached ?? defaultContact), waitMs))]);
+}
+
 export const whatsappUrl = (number: string) => `https://wa.me/${number.replace(/\D/g, '')}`;
 
 // Display Syrian phone numbers in local form and isolate them from Arabic (RTL) text.
