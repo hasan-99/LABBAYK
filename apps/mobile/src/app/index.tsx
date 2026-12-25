@@ -5669,8 +5669,17 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     if (overdue && Date.now() - lastFlagCheck.current > 60 * 1000) { lastFlagCheck.current = Date.now(); void supabase.rpc('flag_unanswered_orders').then(() => undefined, () => undefined); }
     return rows;
   }, [online, userId]);
-  // An order that waits for its shop's owner, or that he refused, is not «waiting for a driver» yet.
+  // The shop accepted (a price and a time) and no driver has the order yet: what the customer waits for is the shop.
+  const shopPreparing = (order: { id: string; status: string; driver_id?: string | null }): 'preparing' | 'ready' | null => {
+    const info = storeInfo[order.id];
+    if (!info || order.driver_id || info.price === null || !['quoted', 'searching'].includes(order.status)) return null;
+    return info.status === 'preparing' || info.status === 'ready' ? info.status : null;
+  };
+  // An order that waits for its shop's owner, or that he refused, is not «waiting for a driver» yet; and once the
+  // shop accepted, the customer reads that it is being prepared, not that a driver is being looked for.
   const shopStageLabel = (order: { id: string; status: string; driver_id?: string | null }) => {
+    const stage = shopPreparing(order);
+    if (stage) return stage === 'ready' ? 'طلبك جاهز عند المحل' : 'المحل عم يجهّز طلبك';
     const info = storeInfo[order.id];
     if (!info || order.status !== 'quoted' || order.driver_id) return null;
     return info.status === 'new' ? 'بانتظار تأكيد المحل' : info.status === 'rejected' ? 'المحل اعتذر' : null;
@@ -6125,10 +6134,10 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       }} /></EntranceSection> : tab === 'home' && !homeSettled ? <CustomerHomeSkeleton /> : tab === 'home' ? <>
       {tab === 'home' && showArrival && arrivalOrder && <DeliveryArrivalCard deliveredAt={arrivalOrder.delivered_at} online={online} onPress={() => { setSeenArrivals((ids) => [...ids, arrivalOrder.id]); setNotificationOrderId(arrivalOrder.id); navigate('orders'); }} />}
       {tab === 'home' && countdownOrder && <DeliveryCountdownCard acceptedAt={countdownOrder.accepted_at} status={countdownOrder.status} online={online} onPress={() => { setOrderFilter('live'); navigate('orders'); }} />}
-      {tab === 'home' && !countdownOrder && activeCustomerOrders.length > 0 && <Pressable onPress={() => { setOrderFilter('live'); navigate('orders'); }} accessibilityRole="button" accessibilityLabel={activeCustomerOrders.length === 1 ? `${bannerLabels[activeCustomerOrders[0].status] ?? 'طلبك جارٍ'}. تتبّع الطلب` : `لديك ${activeCustomerOrders.length} طلبات جارية. عرض`} style={{ backgroundColor: c.surface, borderColor: '#3F6A2E', borderWidth: 1, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 10, gap: 8, marginBottom: 10 }}>
+      {tab === 'home' && !countdownOrder && activeCustomerOrders.length > 0 && <Pressable onPress={() => { setOrderFilter('live'); navigate('orders'); }} accessibilityRole="button" accessibilityLabel={activeCustomerOrders.length === 1 ? `${shopStageLabel(activeCustomerOrders[0]) ?? bannerLabels[activeCustomerOrders[0].status] ?? 'طلبك جارٍ'}. تتبّع الطلب` : `لديك ${activeCustomerOrders.length} طلبات جارية. عرض`} style={{ backgroundColor: c.surface, borderColor: '#3F6A2E', borderWidth: 1, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 10, gap: 8, marginBottom: 10 }}>
         <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 9 }}>
           <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: '#B7FF30', shadowColor: '#B7FF30', shadowOpacity: 0.6, shadowRadius: 5, shadowOffset: { width: 0, height: 0 } }} />
-          <Text style={{ flex: 1, color: c.text, fontSize: 14, fontWeight: '900', textAlign: 'right' }}>{activeCustomerOrders.length === 1 ? (bannerLabels[activeCustomerOrders[0].status] ?? 'طلبك جارٍ') : `لديك ${activeCustomerOrders.length} طلبات جارية`}</Text>
+          <Text style={{ flex: 1, color: c.text, fontSize: 14, fontWeight: '900', textAlign: 'right' }}>{activeCustomerOrders.length === 1 ? (shopStageLabel(activeCustomerOrders[0]) ?? bannerLabels[activeCustomerOrders[0].status] ?? 'طلبك جارٍ') : `لديك ${activeCustomerOrders.length} طلبات جارية`}</Text>
           <Text style={{ color: c.primary, fontSize: 12, fontWeight: '900' }}>{activeCustomerOrders.length === 1 ? 'تتبّع ‹' : 'عرض ‹'}</Text>
         </View>
         {activeCustomerOrders.length === 1 ? <View style={{ flexDirection: 'row-reverse', gap: 4 }}>{trackSteps.map((label, index) => { const current = trackIndex(activeCustomerOrders[0].status); return <View key={label} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: index <= current && current >= 0 ? '#B7FF30' : c.border, opacity: index === current ? 0.65 : 1 }} />; })}</View>
@@ -6239,8 +6248,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
               </View>
             </View>; })() : null}
           {order.status === 'searching' && <View style={{ backgroundColor: waitedLong(order) ? 'rgba(240,204,131,0.12)' : c.raised, borderColor: waitedLong(order) ? '#C98A2B' : c.border, borderWidth: 1, borderRadius: 14, padding: 11, gap: 3 }}>
-            <Text style={{ color: waitedLong(order) ? '#F0CC83' : c.text, fontSize: 13.5, fontWeight: '900', textAlign: 'right' }}>{waitedLong(order) ? 'لسا ما لقينا سائق' : 'عم ندور على سائق لطلبك'}</Text>
-            <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{waitedLong(order) ? 'مرّ وقت وما لقينا سائق متاح. فيك تنتظر شوي أو تلغي الطلب، وفريقنا عم يتابعه.' : 'فيك تنتظر أو تلغي الطلب بأي وقت. رح يوصلك إشعار أول ما يقبله سائق.'}</Text>
+            <Text style={{ color: waitedLong(order) ? '#F0CC83' : c.text, fontSize: 13.5, fontWeight: '900', textAlign: 'right' }}>{waitedLong(order) ? 'لسا ما لقينا سائق' : shopPreparing(order) === 'ready' ? 'طلبك جاهز عند المحل' : shopPreparing(order) ? 'طلبك عم يتجهّز عند المحل' : 'عم ندور على سائق لطلبك'}</Text>
+            <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{waitedLong(order) ? 'مرّ وقت وما لقينا سائق متاح. فيك تنتظر شوي أو تلغي الطلب، وفريقنا عم يتابعه.' : shopPreparing(order) ? 'وبهالوقت عم نأمّن سائق يوصّلو لعندك. رح يوصلك إشعار أول ما يقبله سائق.' : 'فيك تنتظر أو تلغي الطلب بأي وقت. رح يوصلك إشعار أول ما يقبله سائق.'}</Text>
           </View>}
           {hasDriver && <CustomerDriverRow orderId={order.id} status={order.status} userId={userId} />}
           {done && !ordersAreStale ? <View style={{ backgroundColor: c.raised, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 4 }}>

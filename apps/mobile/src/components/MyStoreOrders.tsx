@@ -262,7 +262,7 @@ export function MyStoreOrdersPage({ state, theme, onClose, bottomInset = 0 }: { 
       {body}
     </ScrollView>
     {sheetOrder ? <NewOrderSheet key={sheetOrder.id} p={p} order={sheetOrder} waited={minutesSince(sheetOrder.sent_at, serverNow)} busy={busy === sheetOrder.id} error={sheetError} onClose={closeSheet}
-      onAccept={(minutes, amount) => void call(sheetOrder.id, 'my_store_respond_order', { p_accept: true, p_prep_minutes: minutes, p_price_minor: amount }, 'قبلت الطلب. عم ندوّر على سائق.')}
+      onAccept={(minutes, amount) => void call(sheetOrder.id, 'my_store_respond_order', { p_accept: true, p_prep_minutes: minutes, p_price_minor: amount }, sheetOrder.has_driver ? 'قبلت الطلب. السائق جاي لعندك.' : 'قبلت الطلب. عم ندوّر على سائق.')}
       onReject={(reason) => void call(sheetOrder.id, 'my_store_respond_order', { p_accept: false, p_reason: reason }, 'رفضت الطلب. خبّرنا الإدارة والزبون.')} /> : null}
   </View>;
 }
