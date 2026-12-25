@@ -56,7 +56,7 @@
     "typecheck": "tsc --noEmit",
     "test:network": "node scripts/test-network-health.mjs",
     "test:countdown": "node scripts/test-delivery-countdown.mjs",
-    "test": "node scripts/test-ota-engine.mjs && node scripts/test-money.mjs && node scripts/test-stores.mjs && node scripts/test-store-order-link.mjs && node scripts/test-app-growth.mjs && node scripts/test-store-listing.mjs && node scripts/test-delivery-countdown.mjs && node scripts/test-network-health.mjs && node scripts/test-order-draft.mjs && node scripts/test-postgrest-errors.mjs && node scripts/test-driver-application.mjs && node scripts/test-auth-refresh-guard.mjs && node scripts/test-phone-login.mjs && node scripts/test-keyboard-reveal.mjs"
+    "test": "node scripts/test-ota-engine.mjs && node scripts/test-money.mjs && node scripts/test-stores.mjs && node scripts/test-store-order-link.mjs && node scripts/test-app-growth.mjs && node scripts/test-store-listing.mjs && node scripts/test-delivery-countdown.mjs && node scripts/test-network-health.mjs && node scripts/test-order-draft.mjs && node scripts/test-postgrest-errors.mjs && node scripts/test-driver-application.mjs && node scripts/test-auth-refresh-guard.mjs && node scripts/test-phone-login.mjs && node scripts/test-keyboard-reveal.mjs && node scripts/test-push-retry.mjs"
   },
   "private": true
 }
