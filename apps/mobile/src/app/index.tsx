@@ -66,6 +66,7 @@ import { AppText as Text } from '@/components/AppText';
 import { DeliveryArrivalCard, DeliveryCountdownCard, DeliveryCountdownChip } from '@/components/DeliveryCountdown';
 import { hasCountdown } from '@/lib/delivery-countdown';
 import { HomeGreeting } from '@/components/HomeGreeting';
+import { OrderByVoice } from '@/components/OrderByVoice';
 import { ShamTripTeaser, shamTripVotesSeen, useShamTripVotes } from '@/components/ShamTripTeaser';
 import { appUpdatesEnabled, useAppUpdateHold } from '@/lib/app-updates';
 import { UpdateNowLabel, UpdateNowStrip, useUpdateNow } from '@/components/UpdateNow';
@@ -2329,8 +2330,8 @@ type ReceiptData = { storeName?: string; id: string; createdAt: string | null; d
 // A paper-style receipt for a finished order. Commission is read here (admins from the settlement, drivers from their own wallet).
 function CustomerHomeSkeleton() {
   return <View style={{ gap: 14, marginTop: 4 }} accessibilityLabel="عم نحمّل الصفحة">
-    <SkeletonBlock width="100%" height={200} style={{ borderRadius: 24, alignSelf: 'stretch' }} />
     <SkeletonBlock width="100%" height={380} style={{ borderRadius: 20, alignSelf: 'stretch' }} />
+    <SkeletonBlock width="100%" height={200} style={{ borderRadius: 24, alignSelf: 'stretch' }} />
   </View>;
 }
 
@@ -6049,12 +6050,19 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     await Promise.all([fetchCustomerOrders(), tab === 'stores' || tab === 'home' ? Promise.all([storesData.refresh(true), tab === 'stores' && openStoreId ? storesData.loadItems(openStoreId, true) : undefined]) : Promise.resolve()]).then(([rows]) => { if (rows) applyCustomerOrders(rows); }).finally(() => setPullRefreshing(false));
   };
   const bodyScrollRef = useRef<ScrollHandle>(null);
+  // Where the order box sits on the home page and how tall the page's window is: the basket lands the page on the send button.
+  const orderBoxRef = useRef<{ y: number; height: number } | null>(null);
+  const bodyHeightRef = useRef(0);
   // the store page's category bar stays above the page while it scrolls (see sticky-slot)
   const [storeBarSlot] = useState(createStickySlot);
   useEffect(() => {
     if (tab === 'home' && scrollToSendRef.current) {
       scrollToSendRef.current = false;
-      const timer = setTimeout(() => bodyScrollRef.current?.scrollToEnd({ animated: true }), 300);
+      const timer = setTimeout(() => {
+        // The send button closes the order box, and the box opens the page: bring the end of the box into view.
+        const box = orderBoxRef.current;
+        bodyScrollRef.current?.scrollTo({ y: box && bodyHeightRef.current ? Math.max(0, box.y + box.height - bodyHeightRef.current + 16) : 0, animated: true });
+      }, 300);
       return () => clearTimeout(timer);
     }
     bodyScrollRef.current?.scrollTo({ y: 0, animated: false });
@@ -6119,7 +6127,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       </> : <View style={s.brand}><View style={s.brandMark}><Image source={require('../../assets/images/labbayk-delivery-logo.png')} style={s.brandLogo} contentFit="contain" accessibilityLabel="شعار لَبّيك"/></View><View><Text style={s.brandName}>لَبّيك</Text><Text style={s.brandTag}>اطلب، والباقي علينا.</Text></View></View>}<View style={s.headerActions}><Pressable onPress={() => navigate('notifications')} accessibilityRole="button" accessibilityLabel={notificationCount > 0 ? `التنبيهات، ${notificationCount} غير مقروء` : 'التنبيهات'} style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface, alignItems: 'center', justifyContent: 'center', marginLeft: 6 }}><Wiggle on={living} count={notificationCount}><SymbolView name={{ ios: notificationCount > 0 ? 'bell.badge.fill' : 'bell.fill', android: notificationCount > 0 ? 'notifications_active' : 'notifications', web: notificationCount > 0 ? 'notifications_active' : 'notifications' }} tintColor={notificationCount > 0 ? c.primary : c.text} size={21} /></Wiggle>{notificationCount > 0 ? <View style={[s.navigationNotificationBadge, { top: -4, right: undefined, left: -4, backgroundColor: '#FF4D4D', borderColor: c.background }]}><Text style={[s.navigationNotificationBadgeText, { color: '#FFFFFF' }]}>{notificationCount > 99 ? '99+' : notificationCount}</Text></View> : null}</Pressable></View></View>
       <MyStoreOrdersBar state={shopOrders} theme={theme} onOpen={() => setShopOrdersOpen(true)} />
       <StickySlotProvider slot={storeBarSlot}><View style={{flex:1}}>
-      <KeyboardScroll ref={bodyScrollRef} style={s.bodyScroll} contentContainerStyle={s.content} scrollEventThrottle={tab === 'stores' ? 32 : undefined} refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={() => void pullRefresh()} tintColor={c.primary} colors={[c.primary]} progressBackgroundColor={c.surface} />}>
+      <KeyboardScroll ref={bodyScrollRef} style={s.bodyScroll} contentContainerStyle={s.content} onLayout={(event) => { bodyHeightRef.current = event.nativeEvent.layout.height; }} scrollEventThrottle={tab === 'stores' ? 32 : undefined} refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={() => void pullRefresh()} tintColor={c.primary} colors={[c.primary]} progressBackgroundColor={c.surface} />}>
       <StaggeredSections instant transitionKey={`${tab}-${tab === 'orders' && ordersLoading ? 'loading' : 'ready'}`}>
       {tab === 'stores' ? <EntranceSection transitionKey={tab}><StoresFlow stores={storesData.stores} loading={storesData.loading} failed={storesData.failed} online={online} theme={theme} openStoreId={openStoreId} onOpenStore={openStoreFromList} lines={linesForOpenStore} onAddLine={addStoreLine} onAddCustomLine={addCustomStoreLine} onRefresh={() => void storesData.refresh(true)} onLoadItems={storesData.loadItems} onAnywhere={() => navigate('home')} scrollRef={bodyScrollRef} focusItemId={storeFocus && storeFocus.storeId === openStoreId ? storeFocus.itemId : null} /></EntranceSection> : tab === 'addresses' ? <EntranceSection transitionKey={tab}><AddressBook key={addressFormTarget === 'new' ? 'new' : addressFormTarget?.id ?? 'current'} userId={userId} onBack={goBack} returnOnSave={confirmReturn || multiAddresses} multi={multiAddresses} addNew={addressFormTarget === 'new'} seedPhone={addressFormTarget === 'new' ? selectedAddress?.contact_phone ?? '' : ''} canDelete={addressList.length > 1} backLabel={`العودة إلى ${tabHistory[tabHistory.length - 1] === 'profile' ? 'حسابي' : 'الرئيسية'}`} initialAddress={addressFormTarget === 'new' ? null : addressFormTarget ?? selectedAddress} onAddressSaved={(address, replacedId) => {
         const saved = savedAddressOf(address);
@@ -6146,13 +6154,8 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       <WelcomeOfferStrip offer={welcomeOffer} light={theme === 'light'} onPress={() => setWelcomeOpen(true)} />
       {closed && <DeliveryClosedBanner light={theme === 'light'} title={closed.title} detail={closed.detail} />}
       {living ? <HomeGreeting name={profileName} color={c.text} /> : null}
-      <View style={[s.heroImageWrap, sending && { opacity: 0.45 }]}><Image source={require('../../assets/images/labbayk-hero.jpg')} style={s.heroImage} contentFit="cover" contentPosition={{ top: '12%' }} accessibilityLabel="لَبّيك لتلبية احتياجاتك اليومية. كل شي ناقصك، بطلب واحد. اطلب منتجاتك الآن واستلمها بسرعة وأمان."/></View>
-      {delivery.status?.homeDeals
-        ? <HomeDeals stores={storesData.stores} theme={theme} deliveryOffer={delivery.status.timeOffer ?? null} onOpen={(storeId, itemId) => { setStoreFocus({ storeId, itemId }); setOpenStoreId(storeId); navigate('stores'); }} />
-        : <HomeSaleCard stores={storesData.stores} theme={theme} deliveryOffer={delivery.status?.timeOffer ?? null} onOpen={(storeId, itemId) => { setStoreFocus({ storeId, itemId }); setOpenStoreId(storeId); navigate('stores'); }} />}
-      <StoreCirclesRow stores={storesData.stores} loading={storesData.loading} theme={theme} onOpenStore={(id) => { setStoreFocus(null); setOpenStoreId(id); navigate('stores'); }} onSeeAll={() => { setOpenStoreId(null); navigate('stores'); }} />
-      <HomeTopOrdered top={delivery.status?.topOrdered ?? null} stores={storesData.stores} theme={theme} onOpen={(storeId, itemId) => { setStoreFocus({ storeId, itemId }); setOpenStoreId(storeId); navigate('stores'); }} />
-      <ShamTripTeaser palette={c} light={theme === 'light'} />
+      {/* The order box opens the page: writing what you want is the nearest thing to the phone call people are used to. */}
+      <View onLayout={(event) => { orderBoxRef.current = { y: event.nativeEvent.layout.y, height: event.nativeEvent.layout.height }; }} style={{ marginTop: 23 }}>
       <View pointerEvents={sending ? 'none' : 'auto'} style={[s.formCard, sending && { opacity: 0.45 }]}><View style={s.formHeader}><View style={{ width: 28, height: 28, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(183,255,48,0.1)', borderWidth: 1, borderColor: 'rgba(183,255,48,0.28)' }}><SymbolView name={{ ios: 'bag', android: 'shopping_bag', web: 'shopping_bag' }} tintColor="#B7FF30" size={15}/></View><View style={s.formHeaderCopy}><Text style={s.formTitle}>شو بدك نجيبلك؟</Text></View></View>{draftSaveError ? <Text style={s.formMessage}>تعذّر حفظ المسودة على هذا الجهاز.</Text> : null}
         {storeOrder ? <View accessibilityRole="summary" style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12, padding: 10, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(183,255,48,0.35)', backgroundColor: 'rgba(183,255,48,0.1)' }}>{(() => { const orderStore = storesData.stores?.find((candidate) => candidate.id === storeOrder.storeId); return orderStore ? <StoreLogoBadge store={orderStore} theme={theme} /> : <Text style={{ fontSize: 22 }}>🛍️</Text>; })()}<View style={{ flex: 1, minWidth: 0 }}><Text style={{ color: c.text, fontSize: 13, fontWeight: '900' }}>طلب من {storeOrder.store}</Text><Text numberOfLines={2} style={{ color: c.muted, fontSize: 11.5, lineHeight: 18 }}>{storeOrder.summary}</Text></View><Pressable disabled={sending || !!pendingOrderId || awaitingConfirm} onPress={() => dropStoreOrder()} hitSlop={6} accessibilityRole="button" accessibilityLabel="إلغاء الطلب من المحل" style={{ width: 32, height: 32, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(11,20,17,0.8)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' }}><Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>✕</Text></Pressable></View> : null}
         <Animated.View style={living ? [s.formSection, { transform: [{ translateX: shakeX }] }] : s.formSection}><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}><Text style={s.label}>تفاصيل الطلب</Text></View><TextInput editable={draftReady && !pendingOrderId && !awaitingConfirm} value={request} onChangeText={changeRequestText} maxLength={4000} multiline textAlignVertical="top" placeholder="مثال: ربطة خبز، كيلو بندورة، وعلبة حليب." placeholderTextColor="#809087" onFocus={() => setFocusedField('request')} onBlur={() => setFocusedField((current) => current === 'request' ? null : current)} style={[s.input,s.orderRequestInput,fieldBorder(request.trim().length > 0)]} accessibilityLabel="اكتب تفاصيل طلبك" /></Animated.View>
@@ -6171,6 +6174,14 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
       </View>
       <View style={[s.note, sending && { opacity: 0.45 }]}><Text style={s.noteIcon}>ⓘ</Text><Text style={s.noteText}>الإدارة بتحدد أجرة التوصيل وبتبعت طلبك للسائقين. الدفع كاش عند الاستلام.</Text></View>
       <Pressable disabled={sending || preparingPhotos || !draftReady || !online || (closedForNewOrder && hasAddress)} onPress={() => { if (!hasAddress) { openAddressForm(null); return; } if (pendingOrderId || awaitingConfirm) { void submitOrder(); return; } askBeforeSending(); }} style={[s.submit, (sending || preparingPhotos || !draftReady || !online || (closedForNewOrder && hasAddress))&&s.disabled]} accessibilityRole="button">{sending ? <View style={{ flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 10 }}><Text style={s.submitText}>{uploadStep ? `عم نرفع الصورة ${uploadStep.index} من ${uploadStep.total}` : 'جاري إرسال طلبك'}</Text><ActivityIndicator color="#0B1411" /></View> : <Text style={s.submitText}>{!hasAddress?'إضافة عنوان تسليم':!online?'بانتظار الاتصال':preparingPhotos?'عم نجهّز الصور…':pendingOrderId?'إكمال رفع الصور وإرسال الطلب':awaitingConfirm?'أعد الإرسال':closed?closed.button:'إرسال الطلب'}</Text>}</Pressable>
+      </View>
+      {closed ? null : <OrderByVoice palette={c} />}
+      {delivery.status?.homeDeals
+        ? <HomeDeals stores={storesData.stores} theme={theme} deliveryOffer={delivery.status.timeOffer ?? null} onOpen={(storeId, itemId) => { setStoreFocus({ storeId, itemId }); setOpenStoreId(storeId); navigate('stores'); }} />
+        : <HomeSaleCard stores={storesData.stores} theme={theme} deliveryOffer={delivery.status?.timeOffer ?? null} onOpen={(storeId, itemId) => { setStoreFocus({ storeId, itemId }); setOpenStoreId(storeId); navigate('stores'); }} />}
+      <StoreCirclesRow stores={storesData.stores} loading={storesData.loading} theme={theme} onOpenStore={(id) => { setStoreFocus(null); setOpenStoreId(id); navigate('stores'); }} onSeeAll={() => { setOpenStoreId(null); navigate('stores'); }} />
+      <HomeTopOrdered top={delivery.status?.topOrdered ?? null} stores={storesData.stores} theme={theme} onOpen={(storeId, itemId) => { setStoreFocus({ storeId, itemId }); setOpenStoreId(storeId); navigate('stores'); }} />
+      <ShamTripTeaser palette={c} light={theme === 'light'} />
       </> : tab === 'orders' ? <View style={s.orderPage}><StaggeredSections transitionKey={`${tab}-orders`}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4, marginBottom: 2 }}>
           <View><Text style={s.accountPageTitle}>طلباتي</Text></View>
