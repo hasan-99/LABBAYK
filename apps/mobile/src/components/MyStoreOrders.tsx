@@ -123,12 +123,14 @@ const errorText = (message: string) => /not waiting for the store/i.test(message
   : /Invalid price/i.test(message) ? 'السعر مو صحيح.'
   : 'ما زبطت. تأكد من الاتصال وجرّب مرة تانية.';
 
+const many = (qty: string) => Number(qty) > 1;
 function Items({ p, body }: { p: Palette; body: string }) {
   const { items, extra } = parseOrderText(body);
   if (!items.length) return <Text selectable style={{ color: p.text, fontSize: 15.5, fontWeight: '800', lineHeight: 25, textAlign: 'right' }}>{orderTextInPounds(body).trim()}</Text>;
   return <View>
     {items.map((item, index) => <View key={index} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 7, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
-      <View style={{ minWidth: 36, height: 28, borderRadius: 9, paddingHorizontal: 6, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.accent, fontSize: 13, fontWeight: '900' }}>{item.qty ? `×${item.qty}` : '•'}</Text></View>
+      {/* The count is the first thing the shop reads: a big number of its own, lit up when it is more than one. */}
+      <View accessibilityLabel={item.qty ? `العدد ${item.qty}` : undefined} style={{ minWidth: 46, height: 46, borderRadius: 13, paddingHorizontal: 6, backgroundColor: many(item.qty) ? p.accent : p.raised, borderWidth: 1, borderColor: many(item.qty) ? p.accent : p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: many(item.qty) ? p.onAccent : p.text, fontSize: 24, lineHeight: 30, fontWeight: '900', fontVariant: ['tabular-nums'] }}>{item.qty ? item.qty : '•'}</Text></View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text selectable style={{ color: p.text, fontSize: 15.5, fontWeight: '900', lineHeight: 23, textAlign: 'right' }}>{item.name}</Text>
         {item.detail ? <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right' }}>{lineDetailLabel(item.detail, item.qty)}</Text> : null}
