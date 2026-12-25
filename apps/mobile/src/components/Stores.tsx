@@ -107,34 +107,37 @@ const lastStoreTap = { x: 200, y: 300 };
 const rememberStoreTap = (event: GestureResponderEvent) => { lastStoreTap.x = event.nativeEvent.pageX; lastStoreTap.y = event.nativeEvent.pageY; };
 
 // ---------------------------------------------------------------- circles on the home page
-export function StoreCirclesRow({ stores, loading, theme, onOpenStore, onSeeAll }: { stores: Store[] | null; loading: boolean; theme: Theme; onOpenStore: (id: string) => void; onSeeAll: () => void }) {
+export function StoreCirclesRow({ stores, loading, theme, onOpenStore, onSeeAll, compact }: { stores: Store[] | null; loading: boolean; theme: Theme; onOpenStore: (id: string) => void; onSeeAll: () => void; /** the strip that opens the customer's home page: smaller circles and no heading, so the order box under it stays on the first screen */ compact?: boolean }) {
   const p = palettes[theme];
+  const size = compact ? 54 : 72;
+  // The small strip has no second line under a name, so a long name takes two lines there instead of being cut.
+  const tile = compact ? size + 14 : size + 4;
   const now = useClock();
   const living = useLivingLook();
   if (!stores && !loading) return null; // never loaded and offline: say nothing rather than something wrong
   if (stores && stores.length === 0) return null; // no stores yet: the home page shows nothing about them
-  return <View style={{ direction: 'rtl', marginBottom: 20 }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+  return <View style={compact ? { direction: 'rtl', marginTop: 18, marginBottom: -11 } : { direction: 'rtl', marginBottom: 20 }}>
+    {compact ? null : <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
       <Text style={{ color: p.text, fontSize: 19, fontWeight: '900' }}>اطلب من المحلات</Text>
       <Pressable onPress={onSeeAll} hitSlop={8} accessibilityRole="button" accessibilityLabel="كل المتاجر"><Text style={{ color: LIME, fontSize: 12.5, fontWeight: '800' }}>الكل ›</Text></Pressable>
-    </View>
-    {!stores ? <View style={{ flexDirection: 'row', gap: 14 }}>{[0, 1, 2, 3].map((i) => <View key={i} style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: p.raised, opacity: 0.6 }} />)}</View>
+    </View>}
+    {!stores ? <View style={{ flexDirection: 'row', gap: compact ? 6 : 14, paddingVertical: compact ? 4 : 0 }}>{[0, 1, 2, 3].map((i) => <View key={i} style={{ width: size, height: size, borderRadius: size / 2, marginHorizontal: compact ? 7 : 0, backgroundColor: p.raised, opacity: 0.6 }} />)}</View>
       : <>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ direction: 'rtl', marginHorizontal: -22 }} contentContainerStyle={{ flexDirection: 'row', gap: 14, paddingHorizontal: 22, paddingVertical: 4 }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ direction: 'rtl', marginHorizontal: -22 }} contentContainerStyle={{ flexDirection: 'row', gap: compact ? 6 : 14, paddingHorizontal: 22, paddingVertical: 4 }}>
           {stores.map((store) => {
             const n = activeOffers(store, now).length; const paused = isPaused(store, now);
-            return <Springy on={living} key={store.id} onPressIn={rememberStoreTap} onPress={() => onOpenStore(store.id)} accessibilityRole="button" accessibilityLabel={`${store.name}${paused ? '، معلّق مؤقتاً' : n ? `، ${n} ${offersNoun(n)}` : ''}`} style={{ width: 76, alignItems: 'center', gap: 6, opacity: paused ? 0.6 : 1 }}>
-              <View style={{ width: 72, height: 72, borderRadius: 36, padding: 3, backgroundColor: n && !paused ? LIME : p.border }}>
-                <View style={{ flex: 1, borderRadius: 33, borderWidth: 3, borderColor: p.bg, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}><Mark store={store} size={28} color={theme === 'dark' ? LIME : p.accent} /></View>
+            return <Springy on={living} key={store.id} onPressIn={rememberStoreTap} onPress={() => onOpenStore(store.id)} accessibilityRole="button" accessibilityLabel={`${store.name}${paused ? '، معلّق مؤقتاً' : n ? `، ${n} ${offersNoun(n)}` : ''}`} style={{ width: tile, alignItems: 'center', gap: compact ? 5 : 6, opacity: paused ? 0.6 : 1 }}>
+              <View style={{ width: size, height: size, borderRadius: size / 2, padding: 3, backgroundColor: n && !paused ? LIME : p.border }}>
+                <View style={{ flex: 1, borderRadius: size / 2 - 3, borderWidth: 3, borderColor: p.bg, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}><Mark store={store} size={compact ? 23 : 28} color={theme === 'dark' ? LIME : p.accent} /></View>
                 {paused ? <View style={{ position: 'absolute', top: -3, right: -3, width: 26, height: 26, borderRadius: 13, backgroundColor: p.raised, borderWidth: 3, borderColor: p.bg, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 11 }}>⏸️</Text></View> : n ? <View style={{ position: 'absolute', top: -3, right: -3, width: 26, height: 26, borderRadius: 13, backgroundColor: LIME, borderWidth: 3, borderColor: p.bg, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 11 }}>🎁</Text></View> : null}
               </View>
-              <Text numberOfLines={1} style={{ color: p.text, fontSize: 12, fontWeight: '800', maxWidth: 76 }}>{store.name}</Text>
-              <Text style={{ color: n && !paused ? (theme === 'dark' ? LIME : p.accent) : p.muted, fontSize: 10.5, fontWeight: '800', marginTop: -4 }}>{paused ? 'معلّق' : n ? `${n} ${offersNoun(n)}` : kindLabel(store.kind)}</Text>
+              <Text numberOfLines={compact ? 2 : 1} style={compact ? { color: p.text, fontSize: 11.5, lineHeight: 15, fontWeight: '800', maxWidth: tile, textAlign: 'center' } : { color: p.text, fontSize: 12, fontWeight: '800', maxWidth: tile }}>{store.name}</Text>
+              {compact ? null : <Text style={{ color: n && !paused ? (theme === 'dark' ? LIME : p.accent) : p.muted, fontSize: 10.5, fontWeight: '800', marginTop: -4 }}>{paused ? 'معلّق' : n ? `${n} ${offersNoun(n)}` : kindLabel(store.kind)}</Text>}
             </Springy>;
           })}
-          <Pressable onPress={onSeeAll} accessibilityRole="button" accessibilityLabel="كل المتاجر" style={{ width: 76, alignItems: 'center', gap: 6 }}>
-            <View style={{ width: 72, height: 72, borderRadius: 36, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Sym ios="arrow.left" android="arrow_back" size={26} color={p.muted} /></View>
-            <Text style={{ color: p.text, fontSize: 12, fontWeight: '800' }}>كل المتاجر</Text>
+          <Pressable onPress={onSeeAll} accessibilityRole="button" accessibilityLabel="كل المتاجر" style={{ width: tile, alignItems: 'center', gap: compact ? 5 : 6 }}>
+            <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: 1.5, borderStyle: 'dashed', borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Sym ios="arrow.left" android="arrow_back" size={compact ? 22 : 26} color={p.muted} /></View>
+            <Text numberOfLines={1} style={compact ? { color: p.text, fontSize: 11.5, lineHeight: 15, fontWeight: '800' } : { color: p.text, fontSize: 12, fontWeight: '800' }}>كل المتاجر</Text>
           </Pressable>
         </ScrollView>
       </>}
