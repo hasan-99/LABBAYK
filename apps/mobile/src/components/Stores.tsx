@@ -11,9 +11,10 @@ import { useStickySlot } from '@/lib/sticky-slot';
 import { useLivingLook } from '@/lib/app-look';
 import { flyToBasket, onBasketLanding, PopIn, Rise, setBasketAnchor, Springy } from '@/components/Motion';
 import {
-  AMOUNT_PRESETS, MAX_AMOUNT, MAX_LINE_QTY, MAX_WEIGHT_GRAMS, PRICE_BY_SHOP, STORE_KINDS, WEIGHT_PRESETS, activeOffers, amountLabel, earnedOffers, isFixedMenuStore, linesCount, lineValueLabel, parseWhole, qtyByItem, requestedAmount, weightLabel, filterStores, groupItems, normalizeArabic, acceptsOrders, hoursLabel, isOpenNow, isPaused, isSoldOut, pauseEndLabel, itemOf, localItemImage, kindLabel, offerProgress, opensLabel, perkText, untilLabel,
+  AMOUNT_PRESETS, MAX_AMOUNT, MAX_LINE_QTY, MAX_WEIGHT_GRAMS, PRICE_BY_SHOP, STORE_KINDS, WEIGHT_PRESETS, activeOffers, amountLabel, earnedOffers, isFixedMenuStore, linesCount, lineValueLabel, parseAmount, parseWhole, qtyByItem, requestedAmount, weightLabel, filterStores, groupItems, normalizeArabic, acceptsOrders, hoursLabel, isOpenNow, isPaused, isSoldOut, pauseEndLabel, itemOf, localItemImage, kindLabel, offerProgress, opensLabel, perkText, untilLabel,
   type Cart, type Store, type StoreIcon, type StoreKind, type StoreLine, type StoreMode, type StoreOffer, type StoreTone,
 } from '@/lib/stores';
+import { oldPoundsText, poundsText } from '@/lib/money';
 import { clockLabel, type TimeOffer, type TopOrdered } from '@/lib/delivery-hours';
 
 // Customer side of the partner stores: circles on the home page, the stores tab, one store page with
@@ -1019,13 +1020,14 @@ function ItemPicker({ item, p, theme, disabled = false, onAdd }: { item: { name:
   const ink = theme === 'dark' ? LIME : '#405D1B';
   const switchMode = (next: 'amount' | 'weight') => { setMode(next); setValue(next === 'weight' ? 500 : 50000); setCustom(''); };
   const onCustom = (text: string) => {
-    const digits = text.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/\D/g, '').slice(0, 8);
-    setCustom(digits); setValue(parseWhole(digits, cap));
+    const digits = text.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/\D/g, '').slice(0, mode === 'amount' ? 6 : 8);
+    // an amount is typed in pounds and kept in hundredths; a weight is grams as typed
+    setCustom(digits); setValue(mode === 'amount' ? parseAmount(digits, cap) : parseWhole(digits, cap));
   };
   const bad = custom !== '' && value === null;
   const options: { key: string; value: number; title: string; sub: string }[] = mode === 'weight'
     ? WEIGHT_PRESETS.map((o) => ({ key: String(o.grams), value: o.grams, title: o.label, sub: weightLabel(o.grams) }))
-    : AMOUNT_PRESETS.map((a) => ({ key: String(a), value: a, title: a.toLocaleString('en-US'), sub: 'ل.س' }));
+    : AMOUNT_PRESETS.map((a) => ({ key: String(a), value: a, title: poundsText(a), sub: 'ل.س' }));
   return <Animated.View style={{ marginTop: 12, padding: 12, borderRadius: 16, backgroundColor: p.surface, borderWidth: 1, borderColor: p.border, gap: 10, opacity: enter, transform: [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }) }] }}>
     <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', gap: 4, padding: 3, borderRadius: 12, backgroundColor: p.field, borderWidth: 1, borderColor: p.border }}>
       {([['weight', 'بالوزن'], ['amount', 'بالمبلغ']] as const).map(([key, label]) => <Pressable key={key} onPress={() => switchMode(key)} accessibilityRole="radio" accessibilityState={{ selected: mode === key }} style={{ flex: 1, height: 36, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: mode === key ? LIME : 'transparent' }}><Text style={{ color: mode === key ? INK : p.muted, fontSize: 13, fontWeight: '800' }}>{label}</Text></Pressable>)}
@@ -1039,7 +1041,7 @@ function ItemPicker({ item, p, theme, disabled = false, onAdd }: { item: { name:
         : <Pressable onPress={() => setCustomOpen(true)} accessibilityRole="button" accessibilityLabel={mode === 'amount' ? 'مبلغ آخر بالليرة' : 'وزن آخر بالغرام'} style={{ flex: 1, minWidth: 0, height: '100%', justifyContent: 'center' }}><Text style={{ color: p.muted, fontSize: 14, textAlign: 'right' }}>{mode === 'amount' ? 'اكتب مبلغ تاني' : 'اكتب وزن تاني'}</Text></Pressable>}
       <Text style={{ color: p.muted, fontSize: 12, fontWeight: '700' }}>{mode === 'amount' ? 'ل.س' : 'غرام'}</Text>
     </View>
-    <Text style={{ color: bad ? '#FF8A8A' : p.muted, fontSize: 11.5, lineHeight: 19 }}>{bad ? (mode === 'amount' ? 'اكتب مبلغ صحيح.' : 'اكتب وزن صحيح بالغرام.') : mode === 'amount' ? 'المبلغ اللي بدك تشتريه من هالصنف.' : PRICE_BY_SHOP + '.'}</Text>
+    <Text style={{ color: bad ? '#FF8A8A' : p.muted, fontSize: 11.5, lineHeight: 19 }}>{bad ? (mode === 'amount' ? 'اكتب مبلغ صحيح.' : 'اكتب وزن صحيح بالغرام.') : mode === 'amount' ? (custom && value ? `المبلغ اللي بدك تشتريه من هالصنف · يعني ${oldPoundsText(value)} ليرة قديمة.` : 'المبلغ اللي بدك تشتريه من هالصنف.') : PRICE_BY_SHOP + '.'}</Text>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Pressable disabled={qty <= 1} onPress={() => setQty((v) => Math.max(1, v - 1))} accessibilityRole="button" accessibilityLabel="تقليل الكمية" style={{ width: 34, height: 34, borderRadius: 12, backgroundColor: p.raised, alignItems: 'center', justifyContent: 'center', opacity: qty <= 1 ? 0.35 : 1 }}><Text style={{ color: p.text, fontSize: 20, fontWeight: '900', lineHeight: 22 }}>−</Text></Pressable>

@@ -1,5 +1,6 @@
 import { ADMIN_PERMISSIONS } from '@/lib/admin-access';
 import { supabase } from '@/lib/supabase';
+import { moneyText } from './money';
 
 /** The owner's «سجل الأدمنية»: one line per thing an admin did. Read with `owner_admin_activity`. */
 export type ActivityKind = 'orders' | 'money' | 'stores' | 'drivers' | 'customers' | 'settings';
@@ -61,7 +62,7 @@ export async function loadActivity(filter: { admin: string | null; kind: Activit
 }
 
 const numbers = new Intl.NumberFormat('en-US');
-const amount = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? `${numbers.format(Math.abs(value))} ل.س` : '';
+const amount = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? moneyText(Math.abs(value)) : ''; // stored amounts are hundredths of a pound
 const clock = (value: unknown) => typeof value === 'number' ? `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}` : '';
 const join = (...parts: string[]) => parts.filter(Boolean).join(' · ');
 const STATUS: Record<string, string> = { shopping: 'عم يشتري', purchased: 'اشترى الأغراض', delivering: 'بالطريق للزبون', delivered: 'تم التسليم', settled: 'تم التسليم', accepted: 'استلم الطلب', assigned: 'استلم الطلب' };
@@ -121,7 +122,7 @@ export function describeActivity(row: ActivityRow): ActivityLine {
     case 'set_delivery_time_offer': {
       const at = (value: unknown) => typeof value === 'number' ? `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}` : '';
       const hours = at(after.from_minute) && at(after.to_minute) ? `من ${at(after.from_minute)} لـ ${at(after.to_minute)}` : '';
-      return { icon: '🛵', what: 'عدّل عرض التوصيل بوقت محدد', more: after.enabled === true ? join('شغّال', hours, typeof after.fee_minor === 'number' ? `التوصيل بـ ${after.fee_minor.toLocaleString('en-US')} ل.س` : '') : 'موقّف' };
+      return { icon: '🛵', what: 'عدّل عرض التوصيل بوقت محدد', more: after.enabled === true ? join('شغّال', hours, typeof after.fee_minor === 'number' ? `التوصيل بـ ${moneyText(after.fee_minor)}` : '') : 'موقّف' };
     }
     case 'set_store_owner_accepts': return { icon: '🏪', what: after.owner_accepts_orders === true ? 'فعّل استقبال الطلبات عند صاحب المحل' : 'وقّف استقبال الطلبات عند صاحب المحل', more: row.store };
     case 'stores_insert': return { icon: '🏪', what: 'ضاف محل', more: label };

@@ -9,6 +9,8 @@ import { useAppToast } from '@/components/Toast';
 import { asciiDigits } from '@/lib/driver-application';
 import { isSchemaError } from '@/lib/postgrest-errors';
 import { amountLabel, lineDetailLabel, orderTextTotal, parseOrderText } from '@/lib/stores';
+import { amountFieldText, minorFromField, oldPoundsText, orderTextInPounds, poundsField } from '@/lib/money';
+import { MoneyFieldHint } from '@/components/MoneyFieldHint';
 import { supabase } from '@/lib/supabase';
 
 // «طلبات المحل»: only for a shop the administrators switched «صاحب المحل بيقبل الطلبات» on for. An order priced by
@@ -123,7 +125,7 @@ const errorText = (message: string) => /not waiting for the store/i.test(message
 
 function Items({ p, body }: { p: Palette; body: string }) {
   const { items, extra } = parseOrderText(body);
-  if (!items.length) return <Text selectable style={{ color: p.text, fontSize: 15.5, fontWeight: '800', lineHeight: 25, textAlign: 'right' }}>{body.trim()}</Text>;
+  if (!items.length) return <Text selectable style={{ color: p.text, fontSize: 15.5, fontWeight: '800', lineHeight: 25, textAlign: 'right' }}>{orderTextInPounds(body).trim()}</Text>;
   return <View>
     {items.map((item, index) => <View key={index} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 7, borderTopWidth: index ? 1 : 0, borderTopColor: p.border }}>
       <View style={{ minWidth: 36, height: 28, borderRadius: 9, paddingHorizontal: 6, backgroundColor: p.raised, borderWidth: 1, borderColor: p.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: p.accent, fontSize: 13, fontWeight: '900' }}>{item.qty ? `×${item.qty}` : '•'}</Text></View>
@@ -278,8 +280,8 @@ function NewOrderSheet({ p, order, waited, busy, error, onAccept, onReject, onCl
   const [refusing, setRefusing] = useState(false);
   const [picked, setPicked] = useState('');
   const [reasonText, setReasonText] = useState('');
-  const amount = Number(text);
-  const valid = Number.isSafeInteger(amount) && amount > 0 && amount <= 100_000_000;
+  const amount = minorFromField(text) ?? 0; // typed in pounds, kept in hundredths
+  const valid = amount > 0 && amount <= 100_000_000;
   const reason = (reasonText.trim() || picked).slice(0, 300);
   // The field being typed in stays above the keyboard: the price row goes to the top of what is left of the sheet.
   const reveal = useCallback(() => {
@@ -321,8 +323,9 @@ function NewOrderSheet({ p, order, waited, busy, error, onAccept, onReject, onCl
             {/* The price is the one thing the shop types: one big number in the middle of its own card. */}
             <View onLayout={(event) => { priceY.current = event.nativeEvent.layout.y; }} style={{ alignItems: 'center', gap: 2, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 12, borderRadius: 20, borderWidth: 1.5, borderColor: valid ? p.accent : p.border, backgroundColor: p.bg }}>
               <Text style={{ color: p.muted, fontSize: 13.5, fontWeight: '800' }}>سعر الطلبية</Text>
-              <TextInput value={text ? Number(text).toLocaleString('en-US') : ''} onChangeText={(value) => setText(asciiDigits(value).replace(/\D/g, '').replace(/^0+/, '').slice(0, 9))} onFocus={() => focus('price')} keyboardType="number-pad" inputMode="numeric" maxLength={11} placeholder="0" placeholderTextColor={p.border} accessibilityLabel="سعر الطلبية" style={{ alignSelf: 'stretch', minWidth: 0, color: p.text, fontSize: 44, lineHeight: 54, fontWeight: '900', paddingVertical: 2, textAlign: 'center', writingDirection: 'ltr', fontVariant: ['tabular-nums'], outlineWidth: 0 }} />
-              <Text style={{ color: p.muted, fontSize: 14, fontWeight: '800' }}>ل.س</Text>
+              <TextInput value={text ? Number(text).toLocaleString('en-US') : ''} onChangeText={(value) => setText(asciiDigits(value).replace(/\D/g, '').replace(/^0+/, '').slice(0, 7))} onFocus={() => focus('price')} keyboardType="number-pad" inputMode="numeric" maxLength={9} placeholder="0" placeholderTextColor={p.border} accessibilityLabel="سعر الطلبية" style={{ alignSelf: 'stretch', minWidth: 0, color: p.text, fontSize: 44, lineHeight: 54, fontWeight: '900', paddingVertical: 2, textAlign: 'center', writingDirection: 'ltr', fontVariant: ['tabular-nums'], outlineWidth: 0 }} />
+              <Text style={{ color: p.muted, fontSize: 14, fontWeight: '800' }}>ليرة جديدة</Text>
+              <MoneyFieldHint text={text} color={p.muted} align="center" />
             </View>
             <View style={{ gap: 9, padding: 14, borderRadius: 20, borderWidth: 1, borderColor: p.border, backgroundColor: p.bg }}>
               <Text style={{ color: p.muted, fontSize: 13.5, fontWeight: '800', textAlign: 'right' }}>⏱ بيجهز خلال</Text>
@@ -335,7 +338,7 @@ function NewOrderSheet({ p, order, waited, busy, error, onAccept, onReject, onCl
           <Pressable disabled={busy} onPress={() => setRefusing(false)} accessibilityRole="button" style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : 1 }}><Text style={{ color: p.muted, fontSize: 14.5, fontWeight: '800' }}>رجوع للطلب</Text></Pressable>
         </> : <>
           {/* The button repeats what is about to be sent, so the shop reads the price and the time once more before pressing. */}
-          <Pressable disabled={!valid || busy} onPress={() => onAccept(prep, amount)} accessibilityRole="button" style={{ minHeight: 56, borderRadius: 18, paddingHorizontal: 10, backgroundColor: p.accent, alignItems: 'center', justifyContent: 'center', opacity: !valid || busy ? 0.45 : 1 }}>{busy ? <ActivityIndicator color={p.onAccent} /> : <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color: p.onAccent, fontSize: 16, fontWeight: '900', fontVariant: ['tabular-nums'] }}>{valid ? `قبول · ${amount.toLocaleString('en-US')} ل.س · جاهز خلال ${prep} د` : text ? 'السعر أكبر من المسموح' : 'اكتب سعر الطلبية لتقبل'}</Text>}</Pressable>
+          <Pressable disabled={!valid || busy} onPress={() => onAccept(prep, amount)} accessibilityRole="button" style={{ minHeight: 56, borderRadius: 18, paddingHorizontal: 10, backgroundColor: p.accent, alignItems: 'center', justifyContent: 'center', opacity: !valid || busy ? 0.45 : 1 }}>{busy ? <ActivityIndicator color={p.onAccent} /> : <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{ color: p.onAccent, fontSize: 16, fontWeight: '900', fontVariant: ['tabular-nums'] }}>{valid ? `قبول · ${amountLabel(amount)} · جاهز خلال ${prep} د` : text ? 'السعر أكبر من المسموح' : 'اكتب سعر الطلبية لتقبل'}</Text>}</Pressable>
           {keyboardUp ? null : <Pressable disabled={busy} onPress={() => setRefusing(true)} accessibilityRole="button" style={({ pressed }) => ({ minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: p.danger, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : pressed ? 0.75 : 1 })}><Text style={{ color: p.danger, fontSize: 14.5, fontWeight: '900' }}>رفض الطلب</Text></Pressable>}
         </>}
       </View>
@@ -347,14 +350,14 @@ function NewOrderSheet({ p, order, waited, busy, error, onAccept, onReject, onCl
 export function AcceptForStoreSheet({ theme, shopName, requestText, busy, onAccept, onClose }: { theme: 'dark' | 'light'; shopName: string; requestText: string; busy: boolean; onAccept: (prepMinutes: number, priceMinor: number) => void; onClose: () => void }) {
   const p = palettes[theme];
   const [prep, setPrep] = useState(10);
-  const [text, setText] = useState(() => { const amount = menuPrice(requestText); return amount ? String(amount) : ''; });
-  const amount = Number(text);
-  const valid = Number.isSafeInteger(amount) && amount > 0 && amount <= 100_000_000;
+  const [text, setText] = useState(() => poundsField(menuPrice(requestText)));
+  const amount = minorFromField(text) ?? 0; // typed in pounds, kept in hundredths
+  const valid = amount > 0 && amount <= 100_000_000;
   return <Sheet_ p={p} title={`اقبل عن ${shopName}`} onClose={onClose}>
     <Text style={{ color: p.muted, fontSize: 13, lineHeight: 21, textAlign: 'right' }}>بعد ما تحكي مع صاحب المحل: حط السعر والوقت يلي قلّك عليهن. الطلب بيروح للسائقين، وصاحب المحل لازم يكبس «الطلب جاهز» بس يجهّزو.</Text>
-    <View style={{ gap: 7 }}><Label p={p}>سعر الطلب عند المحل (ل.س)</Label>
-      <TextInput value={text} onChangeText={(value) => setText(asciiDigits(value).replace(/\D/g, '').replace(/^0+/, '').slice(0, 9))} keyboardType="number-pad" inputMode="numeric" maxLength={9} placeholder="مثال: 43000" placeholderTextColor={p.muted} accessibilityLabel="سعر الطلب عند المحل" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 20, fontWeight: '900', minHeight: 56, textAlign: 'right' }} />
-      {valid ? <Text style={{ color: p.muted, fontSize: 12.5, textAlign: 'right' }}>{amountLabel(amount)}</Text> : null}
+    <View style={{ gap: 7 }}><Label p={p}>سعر الطلب عند المحل (بالليرة الجديدة)</Label>
+      <TextInput value={text} onChangeText={(value) => setText(amountFieldText(value))} keyboardType="number-pad" inputMode="numeric" maxLength={10} placeholder="مثال: 430" placeholderTextColor={p.muted} accessibilityLabel="سعر الطلب عند المحل" style={{ color: p.text, backgroundColor: p.bg, borderColor: p.border, borderWidth: 1, borderRadius: 15, paddingHorizontal: 14, paddingVertical: 12, fontSize: 20, fontWeight: '900', minHeight: 56, textAlign: 'right' }} />
+      {valid ? <Text style={{ color: p.muted, fontSize: 12.5, lineHeight: 19, textAlign: 'right' }}>{amountLabel(amount)} · يعني {oldPoundsText(amount)} ليرة قديمة</Text> : null}
     </View>
     <View style={{ gap: 7 }}><Label p={p}>جاهز خلال</Label>
       <View style={{ flexDirection: 'row', gap: 8 }}>{PREP_CHOICES.map((minutes) => { const on = minutes === prep; return <Pressable key={minutes} onPress={() => setPrep(minutes)} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={`${minutes} دقيقة`} style={{ flex: 1, minHeight: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? p.accent : p.bg, borderWidth: 1, borderColor: on ? p.accent : p.border }}><Text style={{ color: on ? p.onAccent : p.text, fontSize: 15, fontWeight: '900' }}>{minutes} د</Text></Pressable>; })}</View>

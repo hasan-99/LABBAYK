@@ -1,18 +1,13 @@
 // An order built from a partner store stays tied to that store: while the customer types in the request,
 // when it is sent, and when the server call fails. Also how typed words after a price are read back.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import ts from 'typescript';
+import { loadTs as load } from './load-ts.mjs';
 
-const load = async (path) => {
-  const source = await readFile(new URL(path, import.meta.url), 'utf8');
-  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-  return import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
-};
+globalThis.require = () => 0; // stores.ts also lists pictures with require(); the checks here do not need them
 const { editedOrderBlock, newOrderRequest, sendNewOrder, storeOrderUnavailable } = await load('../src/lib/store-order-link.ts');
 
 const STORE = '8a7a1b52-6d6e-4a0c-8f4e-2f2b3c4d5e6f';
-const block = '• 1 × شوكولا مو — 300 ل.س\n• 1 × سلطة فواكة — 400 ل.س\n• 1 × كريب فواكة — 450 ل.س\n';
+const block = '• 1 × شوكولا مو — 300 ل.س جديدة\n• 1 × سلطة فواكة — 400 ل.س جديدة\n• 1 × كريب فواكة — 450 ل.س جديدة\n';
 
 // ---------- typing in the request ----------
 {
@@ -20,24 +15,24 @@ const block = '• 1 × شوكولا مو — 300 ل.س\n• 1 × سلطة فو�
   assert.equal(editedOrderBlock(block, block, block + 'وكمان محارم'), block);
   assert.equal(editedOrderBlock(block + 'وكمان', block, block + 'وكمان محارم'), block);
   // the case that lost the store: a note typed after a price, inside the lines
-  const noted = block.replace('400 ل.س', '400 ل.س بدون شوكولا');
+  const noted = block.replace('400 ل.س جديدة', '400 ل.س جديدة بدون شوكولا');
   assert.equal(editedOrderBlock(block, block, noted), noted, 'a note typed inside the lines keeps the order tied to its store');
   assert.equal(editedOrderBlock(block + 'وكمان محارم', block, noted + 'وكمان محارم'), noted, 'what was typed after the lines stays outside them');
   // one character at a time, the way a keyboard sends it
   let text = block; let current = block;
-  for (const ch of ' بدون شوكولا') { const at = text.indexOf('400 ل.س') + '400 ل.س'.length + (text.length - block.length); const next = text.slice(0, at) + ch + text.slice(at); current = editedOrderBlock(text, current, next); assert.ok(current, 'tied after every key'); text = next; }
-  assert.equal(current, text); assert.ok(text.includes('400 ل.س بدون شوكولا'));
+  for (const ch of ' بدون شوكولا') { const at = text.indexOf('400 ل.س جديدة') + '400 ل.س جديدة'.length + (text.length - block.length); const next = text.slice(0, at) + ch + text.slice(at); current = editedOrderBlock(text, current, next); assert.ok(current, 'tied after every key'); text = next; }
+  assert.equal(current, text); assert.ok(text.includes('400 ل.س جديدة بدون شوكولا'));
   // a line typed above the store's lines
   assert.equal(editedOrderBlock(block, block, 'بسرعة لو سمحت\n' + block), 'بسرعة لو سمحت\n' + block);
   // one of the lines deleted: still a store order
-  const two = block.replace('• 1 × كريب فواكة — 450 ل.س\n', '');
+  const two = block.replace('• 1 × كريب فواكة — 450 ل.س جديدة\n', '');
   assert.equal(editedOrderBlock(block + 'ملاحظة', block, two + 'ملاحظة'), two);
   // every line deleted: the customer took the store order away
   assert.equal(editedOrderBlock(block + 'ربطة خبز', block, 'ربطة خبز'), null);
   assert.equal(editedOrderBlock(block, block, ''), null);
   assert.equal(editedOrderBlock(block, block, 'ربطة خبز وكيلو بندورة'), null, 'everything replaced by an ordinary request');
   // both parts changed at once (a paste over a selection across them): the store part runs to the last item line
-  assert.equal(editedOrderBlock(block + 'ملاحظة قديمة', block, '• 1 × شوكولا مو — 300 ل.س\n• 1 × سلطة فواكة — 400 ل.س\nشي جديد'), '• 1 × شوكولا مو — 300 ل.س\n• 1 × سلطة فواكة — 400 ل.س\n');
+  assert.equal(editedOrderBlock(block + 'ملاحظة قديمة', block, '• 1 × شوكولا مو — 300 ل.س جديدة\n• 1 × سلطة فواكة — 400 ل.س جديدة\nشي جديد'), '• 1 × شوكولا مو — 300 ل.س جديدة\n• 1 × سلطة فواكة — 400 ل.س جديدة\n');
   assert.equal(editedOrderBlock(block, '', block), null, 'no block, no store');
   // the block is always the start of the text (the saved draft is only restored when it is)
   for (const [prev, blk, next] of [[block, block, noted], [block + 'x', block, noted + 'x'], [block, block, 'أول\n' + block]]) assert.ok(next.startsWith(editedOrderBlock(prev, blk, next)));
@@ -90,15 +85,22 @@ for (const message of ['Could not find the function public.create_store_order(p_
 {
   globalThis.require = () => 0; // stores.ts also lists pictures with require(); they are not needed here
   const stores = await load('../src/lib/stores.ts');
-  const typed = stores.parseOrderText('• 1 × شوكولا مو — 300 ل.س\n• 1 × سلطة فواكة — 400 ل.س بدون شوكولا\n• 1 × كريب فواكة — 450 ل.س\n');
-  assert.deepEqual(typed.items[1], { qty: '1', name: 'سلطة فواكة', detail: '400 ل.س', note: 'بدون شوكولا' }, 'words typed after a price are a note, the price stays a price');
-  assert.deepEqual(stores.orderTextTotal(typed.items), { total: 1150, complete: true }, 'all three items count');
-  // the forms the basket itself writes are read as before
-  const basket = stores.parseOrderText('• 2 × عصير — 8,000 ل.س للوحدة\n• 1 × كريب — 450 ل.س — ملاحظة: بلا سكر\n• 3 × بزر — بمبلغ 5,000 ل.س\n• 1 × بندق — بالوزن 250 غ\n• 2 × عصير — 8,000 ل.س للوحدة (الإجمالي 16,000 ل.س)\n');
-  assert.deepEqual(basket.items.map((i) => [i.detail, i.note]), [['8,000 ل.س للوحدة', ''], ['450 ل.س', 'بلا سكر'], ['بمبلغ 5,000 ل.س', ''], ['بالوزن 250 غ', ''], ['8,000 ل.س للوحدة (الإجمالي 16,000 ل.س)', '']]);
-  const more = stores.parseOrderText('• 2 × عصير — 8,000 ل.س للوحدة بدون سكر\n• 1 × بزر — بمبلغ 5,000 ل.س - مملح\n');
-  assert.deepEqual(more.items.map((i) => [i.detail, i.note]), [['8,000 ل.س للوحدة', 'بدون سكر'], ['بمبلغ 5,000 ل.س', 'مملح']]);
-  assert.deepEqual(stores.orderTextTotal(more.items), { total: 21000, complete: true });
+  // amounts are kept in hundredths of a pound; the basket writes pounds followed by «ل.س جديدة»
+  const typed = stores.parseOrderText('• 1 × شوكولا مو — 300 ل.س جديدة\n• 1 × سلطة فواكة — 400 ل.س جديدة بدون شوكولا\n• 1 × كريب فواكة — 450 ل.س جديدة\n');
+  assert.deepEqual(typed.items[1], { qty: '1', name: 'سلطة فواكة', detail: '400 ل.س جديدة', note: 'بدون شوكولا' }, 'words typed after a price are a note, the price stays a price');
+  assert.deepEqual(stores.orderTextTotal(typed.items), { total: 115000, complete: true }, 'all three items count: 1,150 pounds');
+  assert.equal(stores.amountLabel(stores.orderTextTotal(typed.items).total), '1,150 ل.س');
+  // the same order as it was written before the change: the numbers are the stored ones, so nothing is invented for it
+  const before = stores.parseOrderText('• 1 × شوكولا مو — 300 ل.س\n• 1 × سلطة فواكة — 400 ل.س بدون شوكولا\n• 1 × كريب فواكة — 450 ل.س\n');
+  assert.deepEqual(before.items[1], { qty: '1', name: 'سلطة فواكة', detail: '4 ل.س جديدة', note: 'بدون شوكولا' });
+  assert.deepEqual(stores.orderTextTotal(before.items), { total: 1150, complete: true }, 'all three items still count');
+  // what the basket itself writes is read as before, now and from older orders alike
+  const basket = stores.parseOrderText('• 2 × عصير — 80 ل.س جديدة للوحدة\n• 1 × كريب — 450 ل.س جديدة — ملاحظة: بلا سكر\n• 3 × بزر — بمبلغ 50 ل.س جديدة\n• 1 × بندق — بالوزن 250 غ\n• 2 × عصير — 8,000 ل.س للوحدة (الإجمالي 16,000 ل.س)\n');
+  assert.deepEqual(basket.items.map((i) => [i.detail, i.note]), [['80 ل.س جديدة للوحدة', ''], ['450 ل.س جديدة', 'بلا سكر'], ['بمبلغ 50 ل.س جديدة', ''], ['بالوزن 250 غ', ''], ['80 ل.س جديدة للوحدة (الإجمالي 160 ل.س جديدة)', '']]);
+  assert.deepEqual(stores.orderTextTotal(basket.items), { total: 16000 + 45000 + 15000 + 16000, complete: false });
+  const more = stores.parseOrderText('• 2 × عصير — 80 ل.س جديدة للوحدة بدون سكر\n• 1 × بزر — بمبلغ 50 ل.س جديدة - مملح\n• 2 × عصير — 8,000 ل.س للوحدة بدون سكر\n');
+  assert.deepEqual(more.items.map((i) => [i.detail, i.note]), [['80 ل.س جديدة للوحدة', 'بدون سكر'], ['بمبلغ 50 ل.س جديدة', 'مملح'], ['80 ل.س جديدة للوحدة', 'بدون سكر']]);
+  assert.deepEqual(stores.orderTextTotal(more.items), { total: 16000 + 5000 + 16000, complete: true });
 }
 
 console.log('store-order-link: all checks passed');

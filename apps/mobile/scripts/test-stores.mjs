@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import ts from 'typescript';
+import { loadTs } from './load-ts.mjs';
 
 globalThis.require = () => 0; // stores.ts also lists pictures with require(); the checks here do not need them
-const source = await readFile(new URL('../src/lib/stores.ts', import.meta.url), 'utf8');
-const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const m = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
+const m = await loadTs('../src/lib/stores.ts');
 
 // Damascus is UTC+3: 09:00 UTC = 12:00 local.
 const at = (utcHour, min = 0) => new Date(Date.UTC(2026, 11, 6, utcHour, min));
@@ -81,9 +78,9 @@ assert.deepEqual(m.earnedOffers(store, { i1: 2, i2: 1 }, now).map((o) => o.id).s
 const L = (id, itemId, mode, value, qty) => ({ id, itemId, mode, value, qty });
 const none = m.buildOrderBlock(store, [], now); assert.equal(none.text, ''); assert.equal(none.count, 0);
 const one = m.buildOrderBlock(store, [L('a', 'i1', 'amount', 50000, 1)], now);
-assert.equal(one.text, '• 1 × سمنة عربية — بمبلغ 50,000 ل.س\n'); assert.equal(one.gifts.length, 0);
+assert.equal(one.text, '• 1 × سمنة عربية — بمبلغ 500 ل.س جديدة\n'); assert.equal(one.gifts.length, 0);
 const full = m.buildOrderBlock(store, [L('a', 'i1', 'amount', 25000, 1), L('b', 'i1', 'weight', 500, 1), L('c', 'i3', 'weight', 1000, 2)], now);
-assert.equal(full.text, '• 1 × سمنة عربية — بمبلغ 25,000 ل.س\n• 1 × سمنة عربية — بالوزن 500 غ\n• 2 × لوز — بالوزن 1 كغ\n• 🎁 هدية (عرض: اطلب 2 × سمنة عربية وخد هدية)\n');
+assert.equal(full.text, '• 1 × سمنة عربية — بمبلغ 250 ل.س جديدة\n• 1 × سمنة عربية — بالوزن 500 غ\n• 2 × لوز — بالوزن 1 كغ\n• 🎁 هدية (عرض: اطلب 2 × سمنة عربية وخد هدية)\n');
 assert.equal(full.count, 4); assert.equal(full.gifts.length, 1, 'quantities of different selections of one item add up for offers');
 assert.equal(m.buildOrderBlock(store, [L('z', 'i1', 'amount', 5000, 0), L('y', 'ghost', 'weight', 250, 4), L('x', 'i1', 'weight', 0, 1)], now).text, '', 'zero quantities, zero values and unknown items are ignored');
 // selections: merge, edit, remove, validation
@@ -96,7 +93,8 @@ assert.equal(m.changeLineQty([m.addLine([], 'i1', 'weight', 250, 50, 'q')[0]], '
 assert.deepEqual(m.qtyByItem(ls), { i1: 4 }); assert.equal(m.linesCount(ls), 4);
 assert.equal(m.requestedAmount([L('a', 'i1', 'amount', 25000, 2), L('b', 'i1', 'weight', 500, 3)]), 50000, 'weight lines are never priced');
 assert.equal(m.weightLabel(250), '250 غ'); assert.equal(m.weightLabel(1000), '1 كغ'); assert.equal(m.weightLabel(1500), '1.5 كغ'); assert.equal(m.weightWords(500), 'نص كيلو'); assert.equal(m.weightWords(750), '750 غ');
-assert.equal(m.amountLabel(100000), '100,000 ل.س'); assert.equal(m.amountLabel(500), '500 ل.س');
+// what is stored is hundredths of a pound (one hundredth = one pound of the money used before 2026)
+assert.equal(m.amountLabel(100000), '1,000 ل.س'); assert.equal(m.amountLabel(500), '5 ل.س'); assert.equal(m.amountLabel(3333), '33.33 ل.س'); assert.equal(m.amountLabel(115000), '1,150 ل.س');
 assert.equal(m.parseWhole('٥٠٠٠٠', 1e6), 50000); assert.equal(m.parseWhole('12ab', 1e6), 12); assert.equal(m.parseWhole('', 1e6), null); assert.equal(m.parseWhole('0', 1e6), null); assert.equal(m.parseWhole('9999999', 1e6), null);
 assert.equal(m.stripOrderBlock(full.text + 'ربطة خبز', full.text), 'ربطة خبز');
 assert.equal(m.stripOrderBlock('كتبت شي ثاني', full.text), 'كتبت شي ثاني', 'a block that is no longer at the start stays untouched');
@@ -160,13 +158,14 @@ assert.equal(m.pauseUntil('tomorrow', at(22)), '2026-12-08T04:00:00.000Z', '01:0
 assert.ok(Date.parse(m.pauseUntil('tomorrow', at(8))) - at(8).getTime() < 2 * 24 * 3600 * 1000, 'within the 2-day server limit');
 assert.equal(m.agoLabel(at(8, 0).toISOString(), at(8, 0)), 'هلأ'); assert.equal(m.agoLabel(at(8, 0).toISOString(), at(8, 2)), 'قبل دقيقتين');
 assert.equal(m.agoLabel(at(8, 0).toISOString(), at(8, 30)), 'قبل 30 دقيقة'); assert.equal(m.agoLabel(at(6, 0).toISOString(), at(8, 5)), 'قبل ساعتين');
-assert.equal(m.parseAmount('45000'), 45000); assert.equal(m.parseAmount('٤٥٬٠٠٠'), 45000, 'Arabic-Indic digits and separators'); assert.equal(m.parseAmount('45,000 ل.س'), 45000);
-assert.equal(m.parseAmount(''), null); assert.equal(m.parseAmount('abc'), null); assert.equal(m.parseAmount('999999999999'), null, 'over the limit');
+assert.equal(m.parseAmount('450'), 45000, 'pounds typed, hundredths stored'); assert.equal(m.parseAmount('٤٬٥٠٠'), 450000, 'Arabic-Indic digits and separators'); assert.equal(m.parseAmount('450', 40000), null, 'over the limit given');
+assert.equal(m.parseAmount(''), null); assert.equal(m.parseAmount('abc'), null); assert.equal(m.parseAmount('0'), null); assert.equal(m.parseAmount('99999999'), null, 'over the limit');
 
 {
   const parsed = m.parseOrderText('• 2 × عصير برتقال — 8,000 ل.س للوحدة (الإجمالي 16,000 ل.س) — ملاحظة: بلا سكر\n• طلب خاص: كاسة تلج\n• 1 × تفاح — بالوزن 500 غ\n\nدقّوا الباب');
   assert.equal(parsed.items.length, 3);
-  assert.deepEqual(parsed.items[0], { qty: '2', name: 'عصير برتقال', detail: '8,000 ل.س للوحدة (الإجمالي 16,000 ل.س)', note: 'بلا سكر' });
+  // this text is from before the pound lost two zeros: its prices are read in today's pounds
+  assert.deepEqual(parsed.items[0], { qty: '2', name: 'عصير برتقال', detail: '80 ل.س جديدة للوحدة (الإجمالي 160 ل.س جديدة)', note: 'بلا سكر' });
   assert.deepEqual(parsed.items[1], { qty: '', name: 'طلب خاص: كاسة تلج', detail: '', note: '' });
   assert.equal(parsed.items[2].detail, 'بالوزن 500 غ');
   assert.equal(parsed.extra, 'دقّوا الباب', 'what the customer typed after the items');
@@ -178,12 +177,12 @@ assert.equal(m.parseAmount(''), null); assert.equal(m.parseAmount('abc'), null);
   assert.equal(m.orderTextTotal([]), null);
   const built = m.buildOrderBlock(store, [L('a', 'i1', 'fixed', 12500, 3), L('b', 'i1', 'amount', 5000, 2), L('c', 'i1', 'weight', 500, 1)], now);
   assert.deepEqual(m.orderTextTotal(m.parseOrderText(built.text).items), { total: 47500, complete: false }, 'reads back what buildOrderBlock wrote');
-  assert.equal(m.lineDetailLabel('8,000 ل.س للوحدة (الإجمالي 16,000 ل.س)'), '8,000 ل.س للوحدة', 'older orders are listed without the per-line total');
+  assert.equal(m.lineDetailLabel(parsed.items[0].detail), '80 ل.س للوحدة', 'older orders are listed without the per-line total');
   assert.equal(m.lineDetailLabel('بالوزن 500 غ'), 'بالوزن 500 غ');
-  assert.equal(m.lineDetailLabel('25,000 ل.س للوحدة (الإجمالي 25,000 ل.س)', '1'), '25,000 ل.س', 'a single piece of an older order shows just its price');
-  assert.equal(m.lineDetailLabel('8,000 ل.س للوحدة', '2'), '8,000 ل.س للوحدة');
-  assert.equal(m.orderLineText('كوكتيل فواكه', { mode: 'fixed', value: 25000, qty: 1 }), '• 1 × كوكتيل فواكه — 25,000 ل.س', 'one unit: the price alone, no line total');
-  assert.equal(m.orderLineText('عصير برتقال', { mode: 'fixed', value: 8000, qty: 2 }), '• 2 × عصير برتقال — 8,000 ل.س للوحدة', 'several units: the unit price, no line total');
+  assert.equal(m.lineDetailLabel('250 ل.س جديدة للوحدة (الإجمالي 250 ل.س جديدة)', '1'), '250 ل.س', 'a single piece of an older order shows just its price');
+  assert.equal(m.lineDetailLabel('80 ل.س جديدة للوحدة', '2'), '80 ل.س للوحدة');
+  assert.equal(m.orderLineText('كوكتيل فواكه', { mode: 'fixed', value: 25000, qty: 1 }), '• 1 × كوكتيل فواكه — 250 ل.س جديدة', 'one unit: the price alone, no line total');
+  assert.equal(m.orderLineText('عصير برتقال', { mode: 'fixed', value: 8000, qty: 2 }), '• 2 × عصير برتقال — 80 ل.س جديدة للوحدة', 'several units: the unit price, no line total');
   assert.deepEqual(m.orderTextTotal(m.parseOrderText('• 1 × كوكتيل فواكه — 25,000 ل.س\n• 2 × عصير برتقال — 8,000 ل.س للوحدة — ملاحظة: بلا سكر').items), { total: 41000, complete: true });
 }
 

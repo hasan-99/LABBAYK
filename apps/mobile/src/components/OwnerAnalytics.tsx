@@ -6,6 +6,7 @@ import { AppText as Text } from '@/components/AppText';
 import { OwnerUpdateStats } from '@/components/OwnerUpdateStats';
 import { Pressable } from '@/components/PressableFeedback';
 import { supabase } from '@/lib/supabase';
+import { moneyText } from '@/lib/money';
 
 type Palette = Record<'text'|'muted'|'primary'|'surface'|'border'|'accent'|'danger'|'raised', string>;
 type ShellProps = { title: string; subtitle: string; onBack: () => void; children: ReactNode;
@@ -23,7 +24,7 @@ const shift = (date:string,n:number) => new Date(Date.parse(date)+n*day).toISOSt
 const valid = (date:string) => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && shift(date,0)===date;
 const labels = ['اليوم','أمس','آخر ٧ أيام','مخصص'];
 const weekdays = ['أحد','إثنين','ثلاثاء','أربعاء','خميس','جمعة','سبت'];
-const money = (n:number) => n.toLocaleString('en-US')+' ل.س';
+const money = moneyText; // stored amounts are hundredths of a pound: money.ts
 const percent = (n:number,total:number) => total ? +(100*n/total).toFixed(1)+'%' : '—';
 
 function useReport(from:string,to:string,detail:string) {

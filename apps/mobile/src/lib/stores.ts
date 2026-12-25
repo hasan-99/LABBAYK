@@ -1,5 +1,6 @@
 // Partner stores: types, opening hours, offer progress and the text written into an order.
 // Pure functions only (no React Native imports) so scripts/test-stores.mjs can test them directly.
+import { minorFromField, moneyText, orderTextInPounds, writtenMoney, writtenPriceMinor } from './money';
 
 export type StoreKind = 'bazouriya' | 'roastery' | 'restaurant' | 'asroniyeh' | 'accessories_gifts' | 'bookstore' | 'butcher' | 'sweets' | 'grocery' | 'bakery' | 'cleaning' | 'juice' | 'other';
 export type StoreTone = 'lime' | 'dark' | 'mint' | 'sun' | 'rose' | 'sky';
@@ -148,8 +149,13 @@ export function parseWhole(text: string, max: number): number | null {
 const plain = (n: number) => String(n);
 /** «500 غ», «1 كغ», «1.5 كغ». */
 export const weightLabel = (grams: number) => grams >= 1000 ? `${plain(Math.round((grams / 1000) * 1000) / 1000)} كغ` : `${plain(grams)} غ`;
-/** «50,000 ل.س». */
-export const amountLabel = (amount: number) => `${plain(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ',')} ل.س`;
+/** «500 ل.س» for a stored amount (money.ts: what is stored is hundredths of a pound). */
+export const amountLabel = (amount: number) => moneyText(amount);
+/** An amount typed in pounds, as a stored amount no larger than `max`; null when it is not one. */
+export function parseAmount(text: string, max = 100000000): number | null {
+  const minor = minorFromField(text);
+  return minor !== null && minor > 0 && minor <= max ? minor : null;
+}
 export const lineValueLabel = (line: Pick<StoreLine, 'mode' | 'value'>) => line.mode === 'weight' ? weightLabel(line.value) : line.mode === 'request' ? 'طلب خاص' : amountLabel(line.value);
 export const PRICE_BY_SHOP = 'السعر بيتحدد عند الشراء من المحل';
 /** The size picked for a line, in words («نص كيلو» for 500 g) when it is one of the quick choices. */
@@ -184,7 +190,7 @@ export const setLineNote = (lines: StoreLine[], lineId: string, note: string): S
 };
 /** One order line as written in the request, so the store, the admin, the driver and the receipt all read the same words. */
 export const orderLineText = (name: string, line: Pick<StoreLine, 'mode' | 'value' | 'qty'>) =>
-  line.mode === 'request' ? `• طلب خاص: ${name}` : line.mode === 'amount' ? `• ${line.qty} × ${name} — بمبلغ ${amountLabel(line.value)}` : line.mode === 'weight' ? `• ${line.qty} × ${name} — بالوزن ${weightLabel(line.value)}` : `• ${line.qty} × ${name} — ${amountLabel(line.value)}${line.qty > 1 ? ' للوحدة' : ''}`;
+  line.mode === 'request' ? `• طلب خاص: ${name}` : line.mode === 'amount' ? `• ${line.qty} × ${name} — بمبلغ ${writtenMoney(line.value)}` : line.mode === 'weight' ? `• ${line.qty} × ${name} — بالوزن ${weightLabel(line.value)}` : `• ${line.qty} × ${name} — ${writtenMoney(line.value)}${line.qty > 1 ? ' للوحدة' : ''}`;
 /** Lines written at the top of the order request: each selection, then each gift the person earned. */
 export function buildOrderBlock(store: Store, lines: StoreLine[], now: Date = new Date()): { text: string; count: number; gifts: StoreOffer[] } {
   const out: string[] = [];
@@ -232,28 +238,29 @@ export function repriceLines(store: Store, lines: StoreLine[]): { lines: StoreLi
  * left alone). Only the price written after the item's own name is replaced, nothing the customer typed.
  */
 export function repriceOrderBlock(block: string, priced: PricedLine[], current: Map<string, number | null>): { block: string; priced: PricedLine[]; changes: PriceChange[] } {
-  const changes: PriceChange[] = []; let text = block;
+  const changes: PriceChange[] = []; let text = orderTextInPounds(block);
   const next = priced.map((line) => {
     const price = current.get(line.itemId);
     if (price == null || price <= 0 || price === line.value) return line;
-    const old = `× ${line.name} — ${amountLabel(line.value)}`;
+    const old = `× ${line.name} — ${writtenMoney(line.value)}`;
     if (!text.includes(old)) return line;
-    text = text.split(old).join(`× ${line.name} — ${amountLabel(price)}`);
+    text = text.split(old).join(`× ${line.name} — ${writtenMoney(price)}`);
     changes.push({ name: line.name, from: line.value, to: price });
     return { ...line, value: price };
   });
-  return { block: text, priced: next, changes };
+  return { block: changes.length ? text : block, priced: next, changes };
 }
 /** What the customer is told about prices that moved. */
 export const priceChangeNotice = (changes: PriceChange[], tail: string) => `${changes.map((change) => `سعر ${change.name} تغيّر من ${amountLabel(change.from)} لـ ${amountLabel(change.to)}`).join('، ')}. ${tail}`;
 export type OrderTextItem = { qty: string; name: string; detail: string; note: string };
-/** A price as the basket writes it after an item's name. */
-const PRICE_DETAIL = /^(?:بمبلغ )?[\d,]+ ل\.س(?: للوحدة)?$/;
+/** A price as the basket writes it after an item's name: pounds, then «ل.س جديدة». */
+const PRICE_DETAIL = /^(?:بمبلغ )?[\d,.]+ ل\.س جديدة(?: للوحدة)?$/;
 /** Reads an order request back into its item lines (as buildOrderBlock wrote them) and whatever the customer typed around them. */
 export function parseOrderText(body: string): { items: OrderTextItem[]; extra: string } {
   const items: OrderTextItem[] = [];
   const extra: string[] = [];
-  for (const raw of body.split('\n')) {
+  // Prices written before the pound lost two zeros are read in today's pounds, like everything else on the screen.
+  for (const raw of orderTextInPounds(body).split('\n')) {
     const line = raw.trim();
     if (!line) continue;
     if (!line.startsWith('•')) { extra.push(line); continue; }
@@ -265,8 +272,8 @@ export function parseOrderText(body: string): { items: OrderTextItem[]; extra: s
     let detail = match?.[3] ?? '';
     // Words the customer typed after a price («400 ل.س بدون شوكولا») are a note on that item: the price stays a price
     // (it used to stop counting in the total), as long as the line is not one of the forms the basket itself writes.
-    if (match && !note && !PRICE_DETAIL.test(detail) && !/\(الإجمالي [\d,]+ ل\.س\)$/.test(detail)) {
-      const typed = /^((?:بمبلغ )?[\d,]+ ل\.س(?: للوحدة)?)\s+(\S.*)$/.exec(detail);
+    if (match && !note && !PRICE_DETAIL.test(detail) && !/\(الإجمالي [\d,.]+ ل\.س جديدة\)$/.test(detail)) {
+      const typed = /^((?:بمبلغ )?[\d,.]+ ل\.س جديدة(?: للوحدة)?)\s+(\S.*)$/.exec(detail);
       if (typed) { detail = typed[1]; note = typed[2].replace(/^[—\-–:،,]\s*/, '').trim(); }
     }
     items.push(match ? { qty: match[1], name: match[2], detail, note } : { qty: '', name: text, detail: '', note });
@@ -274,16 +281,16 @@ export function parseOrderText(body: string): { items: OrderTextItem[]; extra: s
   return { items, extra: extra.join('\n') };
 }
 /** A line's detail as shown in a list: orders written before carried a per-line total, which the list's own total replaces, and said «للوحدة» even for a single piece. */
-export const lineDetailLabel = (detail: string, qty?: string) => { const text = detail.replace(/\s*\(الإجمالي [\d,]+ ل\.س\)$/, ''); return qty === '1' ? text.replace(/ للوحدة$/, '') : text; };
-/** What the priced lines of an order add up to. `complete` is false while some line still gets its price at the shop; null when no line carries a price. */
+export const lineDetailLabel = (detail: string, qty?: string) => { const text = detail.replace(/\s*\(الإجمالي [\d,.]+ ل\.س(?: جديدة)?\)$/, '').replace(/ ل\.س جديدة/, ' ل.س'); return qty === '1' ? text.replace(/ للوحدة$/, '') : text; };
+/** What the priced lines of an order add up to, as a stored amount. `complete` is false while some line still gets its price at the shop; null when no line carries a price. */
 export function orderTextTotal(items: OrderTextItem[]): { total: number; complete: boolean } | null {
-  const amount = (text: string) => Number(text.replace(/,/g, ''));
+  const amount = (text: string) => writtenPriceMinor(`${text} ل.س جديدة`) ?? NaN;
   let total = 0;
   let priced = 0;
   let open = 0;
   for (const item of items) {
-    const lineTotal = /\(الإجمالي ([\d,]+) ل\.س\)$/.exec(item.detail); // how fixed-price lines were written before
-    const each = /^(?:بمبلغ )?([\d,]+) ل\.س(?: للوحدة)?$/.exec(item.detail);
+    const lineTotal = /\(الإجمالي ([\d,.]+) ل\.س جديدة\)$/.exec(item.detail); // how fixed-price lines were written before
+    const each = /^(?:بمبلغ )?([\d,.]+) ل\.س جديدة(?: للوحدة)?$/.exec(item.detail);
     const value = lineTotal ? amount(lineTotal[1]) : each ? amount(each[1]) * Number(item.qty || 1) : NaN;
     if (Number.isSafeInteger(value) && value > 0) { total += value; priced += 1; }
     else if (item.qty || !/\(عرض: /.test(item.name)) open += 1; // a gift line is free, it is not waiting for a price
@@ -424,8 +431,3 @@ export function agoLabel(iso: string, now: Date = new Date()): string {
   const hours = Math.floor(minutes / 60);
   return hours === 1 ? 'قبل ساعة' : hours === 2 ? 'قبل ساعتين' : hours <= 10 ? `قبل ${hours} ساعات` : `قبل ${hours} ساعة`;
 }
-/** Digits only (also Arabic-Indic), capped; the owner types the purchase total with a number pad. */
-export const parseAmount = (text: string): number | null => {
-  const latin = text.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/\D/g, '');
-  if (!latin) return null; const n = Number(latin); return Number.isSafeInteger(n) && n <= 100000000 ? n : null;
-};

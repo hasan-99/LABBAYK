@@ -56,6 +56,8 @@ import { cacheKey, clearUserCache, createRefreshScheduler, isFresh, readMemory, 
 import { loadAppBoot, sharedAppBoot } from '@/lib/app-boot';
 import { failureKind, useRetryWhile, withRetry } from '@/lib/net-retry';
 import { editedOrderBlock, sendNewOrder, storeOrderUnavailable } from '@/lib/store-order-link';
+import { amountFieldText, minorFromField, moneyText, orderTextInPounds, poundsField, poundsText } from '@/lib/money';
+import { MoneyFieldHint } from '@/components/MoneyFieldHint';
 import { isNetworkError, isSchemaError } from '@/lib/postgrest-errors';
 import { OnScrollEnd, ScrollEndProvider, useOnScrollEnd, useScrollEndHub } from '@/lib/scroll-end';
 import { createStickySlot, StickySlotHost, StickySlotProvider } from '@/lib/sticky-slot';
@@ -1422,8 +1424,8 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     if (!supabase || !online || operationsAreStale) { setMessage('هالإجراء يحتاج اتصالاً بالخادم. تأكد من الإنترنت وحدّث الصفحة.'); return; }
     const storeName = storeFacts[orderId]?.storeName ?? 'المحل';
     const typed = (purchaseDrafts[orderId] ?? '').trim();
-    const amount = typed ? Number(typed) : null;
-    if (amount === null || !Number.isSafeInteger(amount)) { setMessage(`اكتب المبلغ اللي دفعته عند ${storeName} بالليرة السورية.`); return; }
+    const amount = typed ? minorFromField(typed) : null; // typed in pounds, kept in hundredths
+    if (amount === null || !Number.isSafeInteger(amount)) { setMessage(`اكتب المبلغ اللي دفعته عند ${storeName} بالليرة الجديدة.`); return; }
     if (amount <= 0) { setMessage(`المبلغ ما بيصير صفر. اكتب اللي دفعته عند ${storeName}.`); return; }
     if (amount > 100000000) { setMessage('المبلغ أكبر من المسموح. تأكد من الرقم.'); return; }
     setBusy(true); setMessage('');
@@ -1473,8 +1475,8 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     const typed = purchaseDrafts[orderId];
     const fact = storeFacts[orderId]?.storeId ? storeFacts[orderId] : undefined;
     // What the field shows is what gets saved: untouched means the amount already recorded, emptied means nothing.
-    const amount = typed === undefined ? existing : typed.trim() ? Number(typed) : null;
-    if (amount === null || !Number.isSafeInteger(amount) || amount < 0) { setMessage(fact ? `اكتب المبلغ اللي دفعته عند ${fact.storeName ?? 'المحل'} بالليرة السورية.` : 'أدخل قيمة المشتريات بالليرة السورية كرقم صحيح.'); return; }
+    const amount = typed === undefined ? existing : typed.trim() ? minorFromField(typed) : null;
+    if (amount === null || !Number.isSafeInteger(amount) || amount < 0) { setMessage(fact ? `اكتب المبلغ اللي دفعته عند ${fact.storeName ?? 'المحل'} بالليرة الجديدة.` : 'أدخل قيمة المشتريات بالليرة الجديدة.'); return; }
     if (fact && amount === 0) { setMessage(`المبلغ ما بيصير صفر. اكتب اللي دفعته عند ${fact.storeName ?? 'المحل'}.`); return; }
     if (amount > 100000000) { setMessage('المبلغ أكبر من المسموح. تأكد من الرقم.'); return; }
     setBusy(true); setMessage('');
@@ -1543,7 +1545,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
   const closeDeliveryDraft = () => { deliveryUploadRun.current += 1; deliveryUploadPromise.current = null; setDeliveryUpload(null); setDeliveryDraft(null); setDeliveryProblem(''); };
   const fillDeliveryDraft = (orderId: string) => {
     const target = activeOrders.find((order) => order.id === orderId);
-    setCollectDrafts((current) => ({ ...current, [orderId]: String((target?.purchase_amount_minor ?? 0) + (target?.delivery_fee_minor ?? 0) - (target?.loyalty_discount_minor ?? 0)) }));
+    setCollectDrafts((current) => ({ ...current, [orderId]: poundsField((target?.purchase_amount_minor ?? 0) + (target?.delivery_fee_minor ?? 0) - (target?.loyalty_discount_minor ?? 0)) }));
     setDeliveryNote('');
   };
   // «تسليم الطلب»: straight to the amount collected, no photo.
@@ -1572,9 +1574,9 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     if (!online || operationsAreStale) { failDelivery('هالإجراء يحتاج اتصالاً بالخادم. تأكد من الإنترنت وحدّث الصفحة.'); return; }
     const { orderId, uri, mimeType } = deliveryDraft;
     const typed = (collectDrafts[orderId] ?? '').trim();
-    const collected = Number(typed);
+    const collected = minorFromField(typed);
     // an empty field is not «zero»: the driver writes what he collected (0 for an order that cost the customer nothing)
-    if (!typed || !Number.isSafeInteger(collected) || collected < 0) { failDelivery('اكتب المبلغ اللي استلمته من الزبون بالليرة السورية.'); return; }
+    if (!typed || collected === null || collected < 0) { failDelivery('اكتب المبلغ اللي استلمته من الزبون بالليرة الجديدة.'); return; }
     setBusy(true); setMessage(''); setDeliveryProblem('');
     const finish = (path: string | null, note: string | null) => {
       const finished = activeOrders.find((order) => order.id === orderId);
@@ -1640,7 +1642,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       <View style={{ backgroundColor: c.surface, borderColor: '#3F6A2E', borderWidth: 1, borderRadius: 20, padding: 12, gap: 9 }}>
         <Text style={{ color: c.muted, fontSize: 13, fontWeight: '800', textAlign: 'right' }}>{historyPeriod === 'today' ? '📅 اليوم' : historyPeriod === 'week' ? '📅 آخر 7 أيام' : '📅 كل الطلبات'}</Text>
         <View style={{ flexDirection: 'row' }}>
-          {([['طلبات', String(totalCount), false], ['أجرة التوصيل', numberFormatter.format(fees), true], ...(cashCount ? [['المحصَّل', numberFormatter.format(cashTotal), false]] as const : [])] as const).map(([label, value, strong], index) => <View key={label} style={{ flex: 1, alignItems: 'center', borderLeftWidth: index ? 1 : 0, borderLeftColor: c.border }}><Text style={{ color: c.muted, fontSize: 11 }}>{label}</Text><Text style={{ color: strong ? c.primary : c.text, fontSize: 16.5, fontWeight: '900' }}>{value}</Text></View>)}
+          {([['طلبات', String(totalCount), false], ['أجرة التوصيل', poundsText(fees), true], ...(cashCount ? [['المحصَّل', poundsText(cashTotal), false]] as const : [])] as const).map(([label, value, strong], index) => <View key={label} style={{ flex: 1, alignItems: 'center', borderLeftWidth: index ? 1 : 0, borderLeftColor: c.border }}><Text style={{ color: c.muted, fontSize: 11 }}>{label}</Text><Text style={{ color: strong ? c.primary : c.text, fontSize: 16.5, fontWeight: '900' }}>{value}</Text></View>)}
         </View>
       </View>
       <View style={{ flexDirection: 'row', gap: 7 }}>
@@ -1656,9 +1658,9 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text numberOfLines={1} style={{ color: c.text, fontSize: 14.5, fontWeight: '900', textAlign: 'right' }}>{body}</Text>
               <Text numberOfLines={1} style={{ color: c.muted, fontSize: 12, textAlign: 'right', marginTop: 1 }}>{addr ? addr.neighborhood : ''} · {order.delivered_at ? notificationTimeFormatter.format(new Date(order.delivered_at)) : ''}</Text>
-              <Text numberOfLines={1} style={{ color: c.muted, fontSize: 11.5, textAlign: 'right', marginTop: 3 }}>مشتريات <Text style={{ color: c.text, fontWeight: '800' }}>{order.purchase_amount_minor !== null ? numberFormatter.format(order.purchase_amount_minor) : '—'}</Text>{extra?.cash != null ? '  ·  استلمت ' : ''}<Text style={{ color: c.text, fontWeight: '800' }}>{extra?.cash != null ? numberFormatter.format(extra.cash) : ''}</Text></Text>
+              <Text numberOfLines={1} style={{ color: c.muted, fontSize: 11.5, textAlign: 'right', marginTop: 3 }}>مشتريات <Text style={{ color: c.text, fontWeight: '800' }}>{order.purchase_amount_minor !== null ? poundsText(order.purchase_amount_minor) : '—'}</Text>{extra?.cash != null ? '  ·  استلمت ' : ''}<Text style={{ color: c.text, fontWeight: '800' }}>{extra?.cash != null ? poundsText(extra.cash) : ''}</Text></Text>
             </View>
-            <View style={{ alignItems: 'flex-start' }}><Text style={{ color: c.primary, fontSize: 15.5, fontWeight: '900' }}>{numberFormatter.format(order.delivery_fee_minor)}</Text><Text style={{ color: c.accent, fontSize: 11, fontWeight: '800', marginTop: 2 }}>{order.status === 'settled' ? '✅ تمت التسوية' : '✅ تم التوصيل'}</Text></View>
+            <View style={{ alignItems: 'flex-start' }}><Text style={{ color: c.primary, fontSize: 15.5, fontWeight: '900' }}>{poundsText(order.delivery_fee_minor)}</Text><Text style={{ color: c.accent, fontSize: 11, fontWeight: '800', marginTop: 2 }}>{order.status === 'settled' ? '✅ تمت التسوية' : '✅ تم التوصيل'}</Text></View>
           </Pressable>
           <Pressable onPress={() => setHistoryOpen(order.id)} accessibilityRole="button" accessibilityLabel={`شوف فاتورة الطلب ${order.id.slice(0, 6)}`} style={{ minHeight: 40, borderRadius: 13, borderWidth: 1.5, borderColor: '#3D5A45', backgroundColor: '#1F2E24', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#B7FF30', fontSize: 13, fontWeight: '900' }}>🧾 شوف الفاتورة</Text></Pressable>
           <ReceiptModal visible={open} onClose={() => setHistoryOpen(null)} data={{ storeName: historyStores[order.id], id: order.id, createdAt: order.created_at, deliveredAt: order.delivered_at, deliveryProofPath: order.delivery_proof_path, request: order.request_text, address: addr ?? null, purchase: order.purchase_amount_minor, fee: order.delivery_fee_minor, feeDiscount: order.loyalty_discount_minor, collected: extra?.cash ?? null, note: extra?.note ?? null }} />
@@ -1720,7 +1722,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
         {addr ? <><Text style={{ color: c.text, fontSize: 15, fontWeight: '900', textAlign: 'right' }}>{addr.label}</Text><Text style={{ color: c.muted, fontSize: 13, lineHeight: 21, textAlign: 'right' }}>{addr.neighborhood}، {addr.city} · {[addr.street, addr.building ? 'بناء ' + addr.building : '', addr.landmark].filter(Boolean).join(' · ')}</Text></> : <Text style={{ color: c.muted, fontSize: 13, textAlign: 'right' }}>—</Text>}
       </View>
       <View style={{ flexDirection: 'row-reverse', backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, paddingVertical: 7, paddingHorizontal: 6 }}>
-        <View style={{ flex: 1, alignItems: 'center' }}><Text style={{ color: c.muted, fontSize: 10.5, fontWeight: '700' }}>أجرة التوصيل</Text><Text style={{ color: c.primary, fontSize: 13.5, fontWeight: '900', marginTop: 1 }}>{numberFormatter.format(order.delivery_fee_minor)}</Text></View>
+        <View style={{ flex: 1, alignItems: 'center' }}><Text style={{ color: c.muted, fontSize: 10.5, fontWeight: '700' }}>أجرة التوصيل</Text><Text style={{ color: c.primary, fontSize: 13.5, fontWeight: '900', marginTop: 1 }}>{poundsText(order.delivery_fee_minor)}</Text></View>
       </View>
       <View style={{ minHeight: 54, borderRadius: 18, borderWidth: 1.5, borderStyle: 'dashed', borderColor: c.border, backgroundColor: c.raised, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: c.muted, fontSize: 15, fontWeight: '900' }}>⏳ بانتظار فريق لَبّيك</Text></View>
     </View>;
@@ -1755,23 +1757,25 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       </View>
       {purchasePaid !== null ? <View style={{ backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 18, paddingTop: 14, paddingBottom: 13, paddingHorizontal: 12, alignItems: 'center' }}>
         <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800' }}>حصّل من الزبون</Text>
-        <Text style={{ color: c.primary, fontSize: 34, fontWeight: '900', lineHeight: 48 }}>{numberFormatter.format(purchasePaid + order.delivery_fee_minor - (order.loyalty_discount_minor ?? 0))}<Text style={{ fontSize: 15 }}> ل.س</Text></Text>
-        <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 21, textAlign: 'center' }}><Text style={{ color: c.text, fontWeight: '800' }}>{numberFormatter.format(purchasePaid)}</Text> مشتريات{giftDelivery ? ' · التوصيل ببلاش 🎁' : <> + <Text style={{ color: c.text, fontWeight: '800' }}>{numberFormatter.format(order.delivery_fee_minor)}</Text> توصيل{order.loyalty_discount_minor ? <> − <Text style={{ color: c.text, fontWeight: '800' }}>{numberFormatter.format(order.loyalty_discount_minor)}</Text> خصم</> : null}</>}</Text>
-      </View> : <View style={{ backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, paddingVertical: 7, paddingHorizontal: 6, alignItems: 'center' }}><Text style={{ color: c.muted, fontSize: 10.5, fontWeight: '700' }}>{giftDelivery ? 'التوصيل' : 'أجرة التوصيل'}</Text><Text style={{ color: c.primary, fontSize: 13.5, fontWeight: '900', marginTop: 1 }}>{giftDelivery ? '🎁 ببلاش للزبون' : numberFormatter.format(order.delivery_fee_minor)}</Text></View>}
+        <Text style={{ color: c.primary, fontSize: 34, fontWeight: '900', lineHeight: 48 }}>{poundsText(purchasePaid + order.delivery_fee_minor - (order.loyalty_discount_minor ?? 0))}<Text style={{ fontSize: 15 }}> ل.س</Text></Text>
+        <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 21, textAlign: 'center' }}><Text style={{ color: c.text, fontWeight: '800' }}>{poundsText(purchasePaid)}</Text> مشتريات{giftDelivery ? ' · التوصيل ببلاش 🎁' : <> + <Text style={{ color: c.text, fontWeight: '800' }}>{poundsText(order.delivery_fee_minor)}</Text> توصيل{order.loyalty_discount_minor ? <> − <Text style={{ color: c.text, fontWeight: '800' }}>{poundsText(order.loyalty_discount_minor)}</Text> خصم</> : null}</>}</Text>
+      </View> : <View style={{ backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, paddingVertical: 7, paddingHorizontal: 6, alignItems: 'center' }}><Text style={{ color: c.muted, fontSize: 10.5, fontWeight: '700' }}>{giftDelivery ? 'التوصيل' : 'أجرة التوصيل'}</Text><Text style={{ color: c.primary, fontSize: 13.5, fontWeight: '900', marginTop: 1 }}>{giftDelivery ? '🎁 ببلاش للزبون' : poundsText(order.delivery_fee_minor)}</Text></View>}
       {order.loyalty_discount_minor ? <Text style={{ color: c.muted, fontSize: 11.5, textAlign: 'right' }}>{giftDelivery ? 'السبب: هدية من لَبّيك للزبون. لا تاخد منه أجرة توصيل، بس ثمن المشتريات.' : 'خصم من لَبّيك للزبون على أجرة التوصيل.'}</Text> : null}
       <DriverImagesRow orderId={order.id} />
       {shopFlow ? <View style={{ gap: 9 }}>
         <StorePayRow flow={shopFlow} />
         <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{shopFlow.status === 'ready' ? `الطلب جاهز عند ${shop?.storeName ?? 'المحل'}. استلمو وادفع، واكتب هون المبلغ اللي دفعته بالظبط.` : `${shop?.storeName ?? 'المحل'} عم يجهّز الطلب. روح لعندو، وبس تستلم وتدفع اكتب هون المبلغ اللي دفعته بالظبط.`}</Text>
-        <Text style={{ color: c.text, fontSize: 14.5, fontWeight: '900', lineHeight: 23, textAlign: 'right' }}>{`💵 المبلغ اللي دفعته عند ${shop?.storeName ?? 'المحل'} · ل.س`}</Text>
-        <TextInput value={purchaseDrafts[order.id] ?? ''} onChangeText={(value) => setPurchaseDrafts((current) => ({ ...current, [order.id]: normalizeDigits(value).replace(/\D/g, '').slice(0, 9) }))} maxLength={11} keyboardType="number-pad" inputMode="numeric" onFocus={() => revealFocusedField(84)} onBlur={() => { keyboardReveal.extra = 0; }} textAlign="right" placeholder="اكتب اللي دفعته بالظبط" placeholderTextColor="#839188" style={[s.field, { fontSize: 20, fontWeight: '900', color: c.primary, textAlign: 'right', writingDirection: 'rtl' }]} accessibilityLabel="المبلغ المدفوع للمحل" />
+        <Text style={{ color: c.text, fontSize: 14.5, fontWeight: '900', lineHeight: 23, textAlign: 'right' }}>{`💵 المبلغ اللي دفعته عند ${shop?.storeName ?? 'المحل'} · بالليرة الجديدة`}</Text>
+        <TextInput value={purchaseDrafts[order.id] ?? ''} onChangeText={(value) => setPurchaseDrafts((current) => ({ ...current, [order.id]: amountFieldText(value) }))} maxLength={10} keyboardType="number-pad" inputMode="numeric" onFocus={() => revealFocusedField(84)} onBlur={() => { keyboardReveal.extra = 0; }} textAlign="right" placeholder="اكتب اللي دفعته بالظبط" placeholderTextColor="#839188" style={[s.field, { fontSize: 20, fontWeight: '900', color: c.primary, textAlign: 'right', writingDirection: 'rtl' }]} accessibilityLabel="المبلغ المدفوع للمحل" />
+        <MoneyFieldHint text={purchaseDrafts[order.id] ?? ''} color={c.muted} />
         <Pressable disabled={locked} onPress={() => void collectFromStore(order.id)} accessibilityRole="button" style={bigButton}><Text style={bigText}>{busy ? 'لحظة…' : `دفعت واستلمت من ${shop?.storeName ?? 'المحل'} ←`}</Text></Pressable>
       </View> : null}
       {!shopFlow && ['accepted', 'assigned'].includes(order.status) && <Pressable disabled={locked || shopPending} onPress={() => void startShopping(order.id)} accessibilityRole="button" style={[bigButton, shopPending && { opacity: 0.55 }]}><Text style={bigText}>{storeFacts[order.id]?.storeId ? '🏪 عالطريق للمحل ←' : 'بدء التسوق ←'}</Text></Pressable>}
       {!shopFlow && order.status === 'shopping' && <View style={{ backgroundColor: c.background, borderColor: c.border, borderWidth: 1, borderRadius: 16, padding: 12, gap: 9 }}>
-        <Text style={{ color: c.text, fontSize: 14.5, fontWeight: '900', lineHeight: 23, textAlign: 'right' }}>{shop?.storeId ? `💵 المبلغ اللي دفعته عند ${shop.storeName ?? 'المحل'} · ل.س` : '💵 المبلغ اللي دفعته عند الصندوق · ل.س'}</Text>
+        <Text style={{ color: c.text, fontSize: 14.5, fontWeight: '900', lineHeight: 23, textAlign: 'right' }}>{shop?.storeId ? `💵 المبلغ اللي دفعته عند ${shop.storeName ?? 'المحل'} · بالليرة الجديدة` : '💵 المبلغ اللي دفعته عند الصندوق · بالليرة الجديدة'}</Text>
         {shop?.storeId ? <Text style={{ color: c.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'right' }}>{`اشترِ الطلب من ${shop.storeName ?? 'المحل'} وادفع ثمنه، واكتب هون المبلغ اللي دفعته بالظبط، بعدين أكّد الاستلام.`}</Text> : null}
-        <TextInput value={purchaseDrafts[order.id] ?? (order.purchase_amount_minor !== null ? String(order.purchase_amount_minor) : '')} onChangeText={(value) => setPurchaseDrafts((current) => ({ ...current, [order.id]: normalizeDigits(value).replace(/\D/g, '').slice(0, 9) }))} maxLength={11} keyboardType="number-pad" inputMode="numeric" onFocus={() => revealFocusedField(84)} onBlur={() => { keyboardReveal.extra = 0; }} textAlign="right" placeholder="مثال: 25000" placeholderTextColor="#839188" style={[s.field, { fontSize: 20, fontWeight: '900', color: c.primary, textAlign: 'right', writingDirection: 'rtl' }]} accessibilityLabel="قيمة المشتريات" />
+        <TextInput value={purchaseDrafts[order.id] ?? poundsField(order.purchase_amount_minor)} onChangeText={(value) => setPurchaseDrafts((current) => ({ ...current, [order.id]: amountFieldText(value) }))} maxLength={10} keyboardType="number-pad" inputMode="numeric" onFocus={() => revealFocusedField(84)} onBlur={() => { keyboardReveal.extra = 0; }} textAlign="right" placeholder="مثال: 250" placeholderTextColor="#839188" style={[s.field, { fontSize: 20, fontWeight: '900', color: c.primary, textAlign: 'right', writingDirection: 'rtl' }]} accessibilityLabel="قيمة المشتريات" />
+        <MoneyFieldHint text={purchaseDrafts[order.id] ?? poundsField(order.purchase_amount_minor)} color={c.muted} />
         <Pressable disabled={locked || shopPending} onPress={() => void confirmPurchase(order.id)} accessibilityRole="button" style={[bigButton, shopPending && { opacity: 0.55 }]}><Text style={bigText}>{busy ? 'لحظة…' : storeFacts[order.id]?.storeId ? `دفعت واستلمت من ${storeFacts[order.id].storeName ?? 'المحل'} ←` : 'تأكيد الشراء ←'}</Text></Pressable>
       </View>}
       {!operationsAreStale && order.status === 'shopping' && order.purchase_amount_minor === null && <Pressable disabled={locked} onPress={() => { setCancelBuyingError(''); setCancelBuying({ id: order.id, label: `طلب #${order.id.slice(0, 6)}` }); }} accessibilityRole="button" accessibilityLabel="إلغاء الطلب بطلب الزبون" style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center', opacity: locked ? 0.55 : 1 }}><Text style={{ color: c.muted, fontSize: 13.5, fontWeight: '800', textDecorationLine: 'underline' }}>الزبون طلب يلغي؟ إلغاء الطلب</Text></Pressable>}
@@ -1801,7 +1805,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
     </View>}
     {screen==='home'&&offers[0]&&profile.is_online&&<Pressable onPress={()=>{setOrderSection('offers');onOpenOrders()}} accessibilityRole="button" style={s.homeLive}>
       <View style={s.homeLiveHead}><Text style={s.homeLiveKicker}>⚡ عرض بانتظارك</Text></View>
-      <View style={s.homeLiveMain}><View style={{flex:1}}><Text numberOfLines={1} style={s.homeLiveTitle}>{offers[0].order.request_text}</Text><Text style={s.homeLiveSub}>{offers[0].order.address?`${offers[0].order.address.neighborhood}، ${offers[0].order.address.city}`:offers[0].order.request_text}</Text></View><Text style={s.homeLiveFee}>{numberFormatter.format(offers[0].order.delivery_fee_minor)} <Text style={s.homeLiveFeeUnit}>ل.س</Text></Text></View>
+      <View style={s.homeLiveMain}><View style={{flex:1}}><Text numberOfLines={1} style={s.homeLiveTitle}>{orderTextInPounds(offers[0].order.request_text)}</Text><Text style={s.homeLiveSub}>{offers[0].order.address?`${offers[0].order.address.neighborhood}، ${offers[0].order.address.city}`:orderTextInPounds(offers[0].order.request_text)}</Text></View><Text style={s.homeLiveFee}>{poundsText(offers[0].order.delivery_fee_minor)} <Text style={s.homeLiveFeeUnit}>ل.س</Text></Text></View>
       <OfferCountdown expiresAt={offers[0].expires_at}/>
       <View style={s.homeLiveCta}><Text style={s.homeLiveCtaText}>عرض التفاصيل ←</Text></View>
     </Pressable>}
@@ -1816,7 +1820,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
       </View>
       
       <View style={orderSection === 'offers' ? undefined : s.hidden}>{!profile.is_online && <View style={s.driverOrdersHint}><SymbolView name={{ios:'pause.circle.fill',android:'pause_circle',web:'pause_circle'}} tintColor={c.accent} size={19}/><Text style={s.driverOrdersHintText}>الاستقبال متوقف. فعّله من الرئيسية حتى تقدر تقبل عرضاً.</Text></View>}
-    {offers.length ? offers.map((offer) => <View key={offer.id} style={s.driverIncomingCard}><View style={s.driverIncomingTop}><View style={s.driverFeeHighlight}><Text style={s.driverFeeLabel}>أجرة التوصيل</Text><Text style={s.driverFeeValue}>{numberFormatter.format(offer.order.delivery_fee_minor)} ل.س</Text></View></View><BuyFromRow shop={offerShops[offer.order.id]} pending={!shopsKnown.has(offer.order.id)} /><StorePayRow flow={storeFlow[offer.order.id]} /><OrderItemRows body={offer.order.request_text} compact><Text style={s.driverOfferRequest}>{offer.order.request_text}</Text></OrderItemRows><OrderImageGallery orderId={offer.order.id} defaultOpen hideWhenEmpty/><View style={s.driverOfferDestination}><View style={s.driverOfferSectionTitle}><SymbolView name={{ios:'mappin.and.ellipse',android:'location_on',web:'location_on'}} tintColor={c.primary} size={17}/><Text style={s.dropoffTitle}>مكان التوصيل</Text></View>{offer.order.address?<>{offer.order.address.label ? <Text style={[s.dropoffText, { color: c.text, fontSize: 14.5, fontWeight: '900' }]}>{offer.order.address.label}</Text> : null}{offer.order.address.street || offer.order.address.building ? <Text style={s.dropoffText}>{[offer.order.address.street, offer.order.address.building ? 'بناء ' + offer.order.address.building : ''].filter(Boolean).join('، ')}</Text> : null}<Text style={s.dropoffText}>{offer.order.address.neighborhood}، {offer.order.address.city}{offer.order.address.landmark?' · '+offer.order.address.landmark:''}</Text></>:<Text style={s.dropoffText}>عم نحمل عنوان التوصيل…</Text>}</View><OfferCountdown expiresAt={offer.expires_at}/><View style={s.offerActions}><Pressable disabled={busy || !profile.is_online || !online || operationsAreStale || !offer.order.address} onPress={() => void accept(offer.id)} style={[s.acceptOffer,(busy || !online || operationsAreStale || !offer.order.address)&&s.disabled]} accessibilityRole="button"><Text style={s.acceptOfferText}>{pendingAction===`accept-${offer.id}`?'لحظة…':'قبول العرض'}</Text></Pressable><Pressable disabled={busy || !online || operationsAreStale} onPress={() => void decline(offer.id)} style={[s.declineOffer,(busy || !online || operationsAreStale)&&s.disabled]} accessibilityRole="button"><Text style={s.declineOfferText}>رفض</Text></Pressable></View></View>) : <View style={s.noOffers}><View style={s.emptyIconWrap}><SymbolView name={{ios:'sparkles',android:'new_releases',web:'new_releases'}} tintColor={c.primary} size={26}/></View><Text style={s.noOffersTitle}>ما في عروض حالياً</Text><Text style={s.noOffersCopy}>لما يوصلك عرض جديد بيظهر هون. فيك تحدّث القائمة بأي وقت.</Text></View>}
+    {offers.length ? offers.map((offer) => <View key={offer.id} style={s.driverIncomingCard}><View style={s.driverIncomingTop}><View style={s.driverFeeHighlight}><Text style={s.driverFeeLabel}>أجرة التوصيل</Text><Text style={s.driverFeeValue}>{poundsText(offer.order.delivery_fee_minor)} ل.س</Text></View></View><BuyFromRow shop={offerShops[offer.order.id]} pending={!shopsKnown.has(offer.order.id)} /><StorePayRow flow={storeFlow[offer.order.id]} /><OrderItemRows body={offer.order.request_text} compact><Text style={s.driverOfferRequest}>{orderTextInPounds(offer.order.request_text)}</Text></OrderItemRows><OrderImageGallery orderId={offer.order.id} defaultOpen hideWhenEmpty/><View style={s.driverOfferDestination}><View style={s.driverOfferSectionTitle}><SymbolView name={{ios:'mappin.and.ellipse',android:'location_on',web:'location_on'}} tintColor={c.primary} size={17}/><Text style={s.dropoffTitle}>مكان التوصيل</Text></View>{offer.order.address?<>{offer.order.address.label ? <Text style={[s.dropoffText, { color: c.text, fontSize: 14.5, fontWeight: '900' }]}>{offer.order.address.label}</Text> : null}{offer.order.address.street || offer.order.address.building ? <Text style={s.dropoffText}>{[offer.order.address.street, offer.order.address.building ? 'بناء ' + offer.order.address.building : ''].filter(Boolean).join('، ')}</Text> : null}<Text style={s.dropoffText}>{offer.order.address.neighborhood}، {offer.order.address.city}{offer.order.address.landmark?' · '+offer.order.address.landmark:''}</Text></>:<Text style={s.dropoffText}>عم نحمل عنوان التوصيل…</Text>}</View><OfferCountdown expiresAt={offer.expires_at}/><View style={s.offerActions}><Pressable disabled={busy || !profile.is_online || !online || operationsAreStale || !offer.order.address} onPress={() => void accept(offer.id)} style={[s.acceptOffer,(busy || !online || operationsAreStale || !offer.order.address)&&s.disabled]} accessibilityRole="button"><Text style={s.acceptOfferText}>{pendingAction===`accept-${offer.id}`?'لحظة…':'قبول العرض'}</Text></Pressable><Pressable disabled={busy || !online || operationsAreStale} onPress={() => void decline(offer.id)} style={[s.declineOffer,(busy || !online || operationsAreStale)&&s.disabled]} accessibilityRole="button"><Text style={s.declineOfferText}>رفض</Text></Pressable></View></View>) : <View style={s.noOffers}><View style={s.emptyIconWrap}><SymbolView name={{ios:'sparkles',android:'new_releases',web:'new_releases'}} tintColor={c.primary} size={26}/></View><Text style={s.noOffersTitle}>ما في عروض حالياً</Text><Text style={s.noOffersCopy}>لما يوصلك عرض جديد بيظهر هون. فيك تحدّث القائمة بأي وقت.</Text></View>}
     </View><View style={orderSection === 'active' ? undefined : s.hidden}>{!!activeOrders.length && <>{activeOrders.map(renderActiveOrder)}</>}
     {!activeOrders.length && <View style={s.noOffers}><View style={s.emptyIconWrap}><SymbolView name={{ios:'shippingbox.fill',android:'local_shipping',web:'local_shipping'}} tintColor={c.primary} size={26}/></View><Text style={s.noOffersTitle}>ما عندك طلبات نشطة</Text><Text style={s.noOffersCopy}>بعد قبول عرض، تفاصيله وخطوات التوصيل بتظهر هون.</Text></View>}</View><View style={orderSection === 'history' ? undefined : s.hidden}>{renderHistory()}</View></>}
     </></StaggeredSections>}
@@ -1843,7 +1847,7 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
           <OrderImageGallery orderId={live.order.id} defaultOpen hideWhenEmpty/>
           </ScrollView>
           <View style={s.liveDivider}/>
-          <View style={s.liveStats}><Text style={s.liveStat}>الأجرة: <Text style={s.liveStatValue}>{numberFormatter.format(live.order.delivery_fee_minor)} ل.س</Text></Text></View>
+          <View style={s.liveStats}><Text style={s.liveStat}>الأجرة: <Text style={s.liveStatValue}>{poundsText(live.order.delivery_fee_minor)} ل.س</Text></Text></View>
           <Pressable disabled={!can} onPress={() => void accept(live.id)} style={[s.liveAccept,!can&&s.disabled]} accessibilityRole="button"><Text style={s.liveAcceptText}>{pendingAction===`accept-${live.id}`?'لحظة… عم نثبّت القبول':'قبول العرض الآن'}</Text></Pressable>
         </View>
         <View style={s.offerActions}>
@@ -1879,8 +1883,9 @@ function DriverOperations({ userId, screen = 'orders', isActive = true, profileC
             <View style={{height:6,borderRadius:3,backgroundColor:c.raised,overflow:'hidden',flexDirection:'row-reverse'}}><View style={{width:`${Math.round((deliveryUpload.status==='done'?1:deliveryUpload.progress)*100)}%`,backgroundColor:deliveryUpload.status==='error'?c.danger:'#B7FF30',borderRadius:3}}/></View>
           </View>}
           {deliveryDraft?.uri?<Pressable disabled={busy} onPress={()=>{const id=deliveryDraft?.orderId;closeDeliveryDraft();if(id)setTimeout(()=>void startDeliveryPhoto(id),450)}} accessibilityRole="button" style={{minHeight:44,borderRadius:14,borderWidth:1,borderColor:c.border,alignItems:'center',justifyContent:'center'}}><Text style={{color:c.primary,fontSize:13.5,fontWeight:'800'}}>📷 إعادة التصوير</Text></Pressable>:null}
-          <View style={{gap:10}}><Text style={{color:c.text,fontSize:14.5,fontWeight:'800',textAlign:'right',paddingHorizontal:4}}>المبلغ اللي استلمته من الزبون · ل.س</Text>
-            <TextInput value={deliveryDraft?collectDrafts[deliveryDraft.orderId]??'':''} onChangeText={(value)=>{setDeliveryProblem('');if(deliveryDraft)setCollectDrafts((current)=>({...current,[deliveryDraft.orderId]:normalizeDigits(value).slice(0,9)}))}} keyboardType="number-pad" inputMode="numeric" textAlign="right" placeholder="مثال: 13000" placeholderTextColor="#839188" style={[s.field,{fontSize:23,fontWeight:'900',color:c.primary,textAlign:'right',writingDirection:'rtl',minHeight:66,borderRadius:16,paddingHorizontal:20,paddingVertical:14,marginBottom:0}]} accessibilityLabel="المبلغ المستلم من الزبون"/>
+          <View style={{gap:10}}><Text style={{color:c.text,fontSize:14.5,fontWeight:'800',textAlign:'right',paddingHorizontal:4}}>المبلغ اللي استلمته من الزبون · بالليرة الجديدة</Text>
+            <TextInput value={deliveryDraft?collectDrafts[deliveryDraft.orderId]??'':''} onChangeText={(value)=>{setDeliveryProblem('');if(deliveryDraft)setCollectDrafts((current)=>({...current,[deliveryDraft.orderId]:amountFieldText(value)}))}} keyboardType="number-pad" inputMode="numeric" textAlign="right" placeholder="مثال: 130" placeholderTextColor="#839188" style={[s.field,{fontSize:23,fontWeight:'900',color:c.primary,textAlign:'right',writingDirection:'rtl',minHeight:66,borderRadius:16,paddingHorizontal:20,paddingVertical:14,marginBottom:0}]} accessibilityLabel="المبلغ المستلم من الزبون"/>
+            <MoneyFieldHint text={deliveryDraft?collectDrafts[deliveryDraft.orderId]??'':''} color={c.muted} />
             <Text style={{color:c.muted,fontSize:12.5,textAlign:'right',lineHeight:21,paddingHorizontal:4}}>معبّأ بالمبلغ المطلوب: المشتريات + أجرة التوصيل بعد أي خصم أو هدية ترحيب. عدّله إذا أعطاك الزبون زيادة أو أقل.</Text></View>
           <View style={{gap:10}}><Text style={{color:c.text,fontSize:14.5,fontWeight:'800',textAlign:'right',paddingHorizontal:4}}>ملاحظة <Text style={{color:c.muted,fontWeight:'500'}}>(اختياري)</Text></Text>
             <TextInput value={deliveryNote} onChangeText={(value)=>setDeliveryNote(value.slice(0,300))} multiline maxLength={300} textAlign="right" textAlignVertical="top" placeholder="مثال: الزبون أعطاني إكرامية، أو سلّمته للجار" placeholderTextColor="#839188" style={[s.field,{minHeight:116,borderRadius:16,paddingHorizontal:18,paddingTop:16,paddingBottom:16,fontSize:15,lineHeight:23,marginBottom:0}]} accessibilityLabel="ملاحظة التسليم"/></View>
@@ -2290,7 +2295,7 @@ type AdminMobileOrder = Pick<Database['public']['Tables']['orders']['Row'], 'acc
 type AdminMobileDriver = Pick<Database['public']['Tables']['driver_profiles']['Row'], 'user_id'|'vehicle_description'>;
 
 // Strip the old optional shop preference from historical orders without showing it again.
-const splitPickup = (text: string) => { const match = text.match(/^الشراء من: .*\n([\s\S]*)$/); return { body: match ? match[1].trim() : text }; };
+const splitPickup = (text: string) => { const match = text.match(/^الشراء من: .*\n([\s\S]*)$/); return { body: orderTextInPounds(match ? match[1].trim() : text) }; };
 type AdminAddress = Pick<Database['public']['Tables']['addresses']['Row'], 'id' | 'label' | 'street' | 'city' | 'neighborhood' | 'building' | 'landmark' | 'contact_phone'>;
 type CachedImage = { path: string; url: string; key: string };
 /** Remote avatars get a stable cache key so the photo is downloaded once; local drafts don't. */
@@ -2392,7 +2397,7 @@ function OrderReceipt({ data, admin = false, customer = false }: { data: Receipt
   const diff = data.collected === null ? 0 : data.collected - expected;
   const minutes = data.createdAt && data.deliveredAt ? Math.max(1, Math.round((Date.parse(data.deliveredAt) - Date.parse(data.createdAt)) / 60000)) : null;
   const row = (label: string, value: string, opts: { big?: boolean; tint?: string } = {}) => <View key={label} style={{ ...(admin ? { direction: 'rtl' as const } : {}), flexDirection: rowDirection, justifyContent: 'space-between', gap: 10, paddingVertical: opts.big ? 4 : 2 }}><Text style={{ color: opts.big ? ink : muted, fontSize: opts.big ? 15.5 : 13.5, fontWeight: opts.big ? '900' : '500', textAlign: textSide, writingDirection: 'rtl' }}>{label}</Text><Text style={{ color: opts.tint ?? ink, fontSize: opts.big ? 15.5 : 13.5, fontWeight: '800', ...(admin ? { textAlign: 'left' as const, writingDirection: 'ltr' as const } : {}) }}>{value}</Text></View>;
-  const money = (value: number) => numberFormatter.format(value) + ' ل.س';
+  const money = moneyText;
   const section = { borderTopWidth: 1, borderTopColor: line, paddingTop: 10, marginTop: 10, gap: 2 } as const;
   const recipientLabel = data.address?.label.trim();
   const recipientPhone = data.address?.contact_phone.trim();
@@ -2418,10 +2423,10 @@ function OrderReceipt({ data, admin = false, customer = false }: { data: Receipt
       {admin && (data.driverName || data.customerName) ? <View style={{ direction: 'rtl', flexDirection: 'row', justifyContent: 'space-between', gap: 8, marginTop: 4 }}><Text style={{ color: muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>الزبون: <Text style={{ color: good, fontWeight: '900' }}>{data.customerName ?? '—'}</Text></Text><Text style={{ color: muted, fontSize: 12.5, textAlign: 'left', writingDirection: 'rtl' }}>السائق: {data.driverName ?? '—'}</Text></View> : null}
     </View>
     <View style={section}>
-      {row(customer ? 'قيمة المشتريات' : 'المشتريات (دفعها السائق)', data.purchase === null ? '—' : numberFormatter.format(data.purchase))}
-      {row('أجرة التوصيل قبل الخصم', numberFormatter.format(data.fee))}
-      {feeDiscount > 0 ? row(isFreeDelivery(data.fee, feeDiscount) ? 'هدية لَبّيك: توصيل ببلاش' : 'خصم على التوصيل', '− ' + numberFormatter.format(feeDiscount), { tint: good }) : null}
-      {feeDiscount > 0 ? row('أجرة التوصيل بعد الخصم', numberFormatter.format(data.fee - feeDiscount)) : null}
+      {row(customer ? 'قيمة المشتريات' : 'المشتريات (دفعها السائق)', data.purchase === null ? '—' : poundsText(data.purchase))}
+      {row('أجرة التوصيل قبل الخصم', poundsText(data.fee))}
+      {feeDiscount > 0 ? row(isFreeDelivery(data.fee, feeDiscount) ? 'هدية لَبّيك: توصيل ببلاش' : 'خصم على التوصيل', '− ' + poundsText(feeDiscount), { tint: good }) : null}
+      {feeDiscount > 0 ? row('أجرة التوصيل بعد الخصم', poundsText(data.fee - feeDiscount)) : null}
       {row(customer ? 'المجموع' : 'المطلوب من الزبون', money(expected), { big: true })}
       {!customer ? row('المستلم فعلياً', data.collected === null ? 'لم يُسجَّل' : money(data.collected)) : null}
       {!customer && data.collected !== null && diff > 0 ? row('إكرامية', '+ ' + money(diff), { tint: good }) : null}
@@ -2532,7 +2537,7 @@ function StorePayRow({ flow }: { flow?: DriverStoreFlow }) {
   if (!flow || flow.price === null) return null;
   const left = storePrepLeft(flow);
   return <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 12, minHeight: 46, borderRadius: 14, borderWidth: 1, borderColor: c.border, backgroundColor: c.raised }}>
-    <Text style={{ color: c.text, fontSize: 14, fontWeight: '900', textAlign: 'right' }}>💵 بتدفع للمحل {numberFormatter.format(flow.price)} ل.س</Text>
+    <Text style={{ color: c.text, fontSize: 14, fontWeight: '900', textAlign: 'right' }}>💵 بتدفع للمحل {poundsText(flow.price)} ل.س</Text>
     <Text style={{ color: flow.status === 'ready' ? c.accent : c.muted, fontSize: 12.5, fontWeight: '800' }}>{flow.status === 'ready' ? '✅ جاهز' : left !== null && left > 0 ? `⏳ جاهز خلال ${left} د` : '⏳ عم يتجهّز'}</Text>
   </View>;
 }
@@ -2607,7 +2612,7 @@ function OrderItemRows({ body, max, compact = false, scrollHeight, expandAfter, 
         <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right' }}>{sum.complete ? 'مجموع الأصناف' : 'مجموع الأصناف المسعّرة'}</Text>
         {sum.complete ? null : <Text style={{ color: c.muted, fontSize: 11, lineHeight: 17, textAlign: 'right' }}>الباقي سعره بيتحدد عند المحل</Text>}
       </View>
-      <Text style={{ color: c.text, fontSize: 14.5, fontWeight: '900' }}>{numberFormatter.format(sum.total)} ل.س</Text>
+      <Text style={{ color: c.text, fontSize: 14.5, fontWeight: '900' }}>{poundsText(sum.total)} ل.س</Text>
     </View> : null}
     {extra ? <View style={{ marginTop: 6, paddingTop: 9, borderTopWidth: 1, borderTopColor: c.border, gap: 2 }}><Text style={{ color: c.muted, fontSize: 11.5, fontWeight: '800', textAlign: 'right' }}>{extraLabel}</Text><Text selectable style={{ color: c.text, fontSize: 14, fontWeight: '800', lineHeight: 23, textAlign: 'right' }}>{extra}</Text></View> : null}
   </View>;
@@ -3383,9 +3388,9 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
   const payKey = useRef<{ print: string; key: string } | null>(null);
   const submitPayment = async () => {
     if (!supabase || !driverId) return;
-    const value = Number(amount);
-    if (!Number.isSafeInteger(value) || value < 1) { setMessage('اكتب المبلغ اللي استلمتو.'); return; }
-    if (!(await confirmPositive('تسجيل الدفعة؟', `استلمت ${numberFormatter.format(value)} ل.س من السائق؟ بتنخصم من الباقي عليه.`, 'سجّل'))) return;
+    const value = minorFromField(amount); // typed in pounds, kept in hundredths
+    if (value === null || value < 1) { setMessage('اكتب المبلغ اللي استلمتو.'); return; }
+    if (!(await confirmPositive('تسجيل الدفعة؟', `استلمت ${poundsText(value)} ل.س من السائق؟ بتنخصم من الباقي عليه.`, 'سجّل'))) return;
     const reason = 'دفعة أجور توصيل' + (note.trim() ? ' — ' + note.trim() : '');
     // The same payment tried again (weak connection) reuses its key, so it is never recorded twice.
     const print = `${driverId}|${value}|${reason}`;
@@ -3404,7 +3409,7 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
   const left = (driver: DriverFees | null) => (driver?.fee.all ?? 0) - (driver?.paid ?? 0);
   const leftTotal = (fees?.drivers ?? []).reduce((sum, driver) => sum + Math.max(0, left(driver)), 0);
   const pickedLeft = left(picked);
-  const cell = (label: string, value: number, tint?: string) => <View key={label} style={{ flex: 1, alignItems: 'center', gap: 3 }}><Text style={{ color: color.muted, fontSize: 12.5 }}>{label}</Text><Text numberOfLines={1} adjustsFontSizeToFit style={{ color: tint ?? color.text, fontSize: 19, fontWeight: '900', writingDirection: 'ltr' }}>{numberFormatter.format(value)}</Text></View>;
+  const cell = (label: string, value: number, tint?: string) => <View key={label} style={{ flex: 1, alignItems: 'center', gap: 3 }}><Text style={{ color: color.muted, fontSize: 12.5 }}>{label}</Text><Text numberOfLines={1} adjustsFontSizeToFit style={{ color: tint ?? color.text, fontSize: 19, fontWeight: '900', writingDirection: 'ltr' }}>{poundsText(value)}</Text></View>;
   const input = { minHeight: 50, paddingHorizontal: 14, borderRadius: 14, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, textAlign: 'right', fontSize: 15 } as const;
   const periodLabel = FEE_PERIODS.find((item) => item.key === period)!.label;
   const countLine = (count: number, gifts: number) => `${ordersCountLabel(count)}${gifts ? ` · منها ${numberFormatter.format(gifts)} هدية` : ''}`;
@@ -3412,7 +3417,7 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
   const summary = (label: string, value: number, note: string) => <View style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 22, padding: 16 }}>
     <View style={{ flex: 1, gap: 2 }}>
       <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>{label}</Text>
-      {loading ? sk('55%', 34) : <Text style={{ color: color.text, fontSize: 36, fontWeight: '900', textAlign: 'right', writingDirection: 'ltr' }}>{numberFormatter.format(value)}</Text>}
+      {loading ? sk('55%', 34) : <Text style={{ color: color.text, fontSize: 36, fontWeight: '900', textAlign: 'right', writingDirection: 'ltr' }}>{poundsText(value)}</Text>}
       <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{note}</Text>
     </View>
     <View style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: color.raised, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'banknote', android: 'payments', web: 'payments' }} tintColor={color.muted} size={26} /></View>
@@ -3433,11 +3438,11 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
           <Text style={{ color: color.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{row.reason || 'دفعة'}</Text>
           <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{shortDateTimeFormatter.format(new Date(row.created_at))}</Text>
         </View>
-        <Text style={{ color: adminTone.ok.fg, fontSize: 15, fontWeight: '900', writingDirection: 'ltr', textAlign: 'left' }}>{numberFormatter.format(row.amount_minor)}</Text>
+        <Text style={{ color: adminTone.ok.fg, fontSize: 15, fontWeight: '900', writingDirection: 'ltr', textAlign: 'left' }}>{poundsText(row.amount_minor)}</Text>
       </View>)}
     </View> : <AdminEmpty title="ما في دفعات مسجّلة" hint="كل مبلغ بتستلمو من السائق سجّلو بكبسة «دفعة»." />) : <>
     <AdminSegment items={FEE_PERIODS} value={period} onChange={setPeriod} />
-    <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl', paddingHorizontal: 4 }}>{periodLabel}: {numberFormatter.format(picked?.fee[period] ?? 0)} ل.س · {countLine(picked?.orders[period] ?? 0, picked?.gifts[period] ?? 0)}</Text>
+    <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl', paddingHorizontal: 4 }}>{periodLabel}: {poundsText(picked?.fee[period] ?? 0)} ل.س · {countLine(picked?.orders[period] ?? 0, picked?.gifts[period] ?? 0)}</Text>
     {orders === null ? skeleton : ordersFailed ? <AdminEmpty title="ما قدرنا نحمّل الطلبات" hint="تأكد من الاتصال واسحب للتحديث أو غيّر المدة." /> : orders.length ? <View style={card}>
       {orders.map((order, index) => { const gift = isFreeDelivery(order.delivery_fee_minor ?? 0, order.loyalty_discount_minor ?? 0); const fee = Math.max(0, (order.delivery_fee_minor ?? 0) - Math.max(0, order.loyalty_discount_minor ?? 0)); return <Pressable key={order.id} onPress={() => onOpenOrder(order.id)} accessibilityRole="button" accessibilityLabel={`فتح الطلب ${order.id.slice(0, 4)}`} style={({ pressed }) => ({ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 56, paddingHorizontal: 14, paddingVertical: 10, borderTopWidth: index ? 1 : 0, borderTopColor: color.border, opacity: pressed ? 0.7 : 1 })}>
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
@@ -3445,7 +3450,7 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
           <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{order.delivered_at ? shortDateTimeFormatter.format(new Date(order.delivered_at)) : ''}</Text>
         </View>
         {gift ? <View style={{ paddingHorizontal: 9, paddingVertical: 3, borderRadius: 9, backgroundColor: adminTone.ok.bg }}><Text style={{ color: adminTone.ok.fg, fontSize: 12, fontWeight: '800' }}>هدية</Text></View> : null}
-        <Text style={{ color: color.text, fontSize: 15, fontWeight: '900', writingDirection: 'ltr', textAlign: 'left' }}>{numberFormatter.format(fee)}</Text>
+        <Text style={{ color: color.text, fontSize: 15, fontWeight: '900', writingDirection: 'ltr', textAlign: 'left' }}>{poundsText(fee)}</Text>
         <Text style={{ color: color.muted, fontSize: 20, fontWeight: '700' }}>‹</Text>
       </Pressable>; })}
     </View> : <AdminEmpty title="ما في طلبات بهالمدة" hint="الطلبات اللي وصّلها السائق بتظهر هون مع أجرة توصيل كل طلب." />}
@@ -3454,15 +3459,15 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
   </>;
   return <AdminTabShell title={driverId ? picked?.name ?? 'سائق' : 'المال'} subtitle={driverId ? 'الطلبات اللي وصّلها' : 'أجور التوصيل عند السائقين'} onRefresh={() => void manualRefresh()} refreshing={refreshing} onBack={driverId ? () => setDriverId(null) : undefined}>
     {driverId ? renderDriver() : setupNeeded && !fees ? <AdminEmpty title="الصفحة بدها تحديث لقاعدة البيانات" hint="طبّق ملف «driver_delivery_fee_totals» بقاعدة البيانات، وبعدها اسحب للتحديث." /> : <>
-      {summary(`أجور التوصيل · ${periodLabel}`, totalFee, `الباقي عند السائقين ${numberFormatter.format(leftTotal)} · ${ordersCountLabel(totalOrders)} · ${listed.length === 1 ? 'سائق واحد' : listed.length === 2 ? 'سائقين' : listed.length <= 10 ? `${numberFormatter.format(listed.length)} سائقين` : `${numberFormatter.format(listed.length)} سائق`}`)}
+      {summary(`أجور التوصيل · ${periodLabel}`, totalFee, `الباقي عند السائقين ${poundsText(leftTotal)} · ${ordersCountLabel(totalOrders)} · ${listed.length === 1 ? 'سائق واحد' : listed.length === 2 ? 'سائقين' : listed.length <= 10 ? `${numberFormatter.format(listed.length)} سائقين` : `${numberFormatter.format(listed.length)} سائق`}`)}
       <AdminSegment items={FEE_PERIODS} value={period} onChange={setPeriod} />
       {loading ? skeleton : listed.length ? <View style={card}>
         {listed.map((driver, index) => <Pressable key={driver.id} onPress={() => openDriver(driver.id)} accessibilityRole="button" accessibilityLabel={`طلبات ${driver.name}`} style={({ pressed }) => ({ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 58, paddingHorizontal: 14, paddingVertical: 11, borderTopWidth: index ? 1 : 0, borderTopColor: color.border, opacity: pressed ? 0.7 : 1 })}>
           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
             <Text numberOfLines={1} style={{ color: color.text, fontSize: 15, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{driver.name}</Text>
-            <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{countLine(driver.orders[period], driver.gifts[period])} · {left(driver) < 0 ? 'مدفوع زيادة' : 'الباقي'} {numberFormatter.format(Math.abs(left(driver)))}</Text>
+            <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>{countLine(driver.orders[period], driver.gifts[period])} · {left(driver) < 0 ? 'مدفوع زيادة' : 'الباقي'} {poundsText(Math.abs(left(driver)))}</Text>
           </View>
-          <Text style={{ color: color.text, fontSize: 16, fontWeight: '900', writingDirection: 'ltr', textAlign: 'left' }}>{numberFormatter.format(driver.fee[period])}</Text>
+          <Text style={{ color: color.text, fontSize: 16, fontWeight: '900', writingDirection: 'ltr', textAlign: 'left' }}>{poundsText(driver.fee[period])}</Text>
           <Text style={{ color: color.muted, fontSize: 20, fontWeight: '700' }}>‹</Text>
         </Pressable>)}
       </View> : <AdminEmpty title="ما في طلبات موصّلة بهالمدة" hint="كل سائق وصّل طلب بيظهر هون مع مجموع أجور التوصيل." />}
@@ -3474,9 +3479,10 @@ function AdminMoneyTab({ userId, active, onOpenOrder, onDetail }: { userId: stri
         <View style={{ backgroundColor: color.surface, borderTopLeftRadius: 26, borderTopRightRadius: 26, borderTopWidth: 1, borderColor: color.border, padding: 16, paddingBottom: 24 + insets.bottom, gap: 10 }}>
           <View style={{ alignSelf: 'center', width: 42, height: 4, borderRadius: 2, backgroundColor: color.border }} />
           <Text style={{ color: color.text, fontSize: 19, fontWeight: '900', textAlign: 'right' }}>دفعة من {picked?.name ?? 'السائق'}</Text>
-          <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>الباقي عليه {numberFormatter.format(Math.max(0, pickedLeft))} ل.س</Text>
-          <TextInput value={amount} onChangeText={(value) => setAmount(normalizeDigits(value).replace(/[^0-9]/g, '').slice(0, 9))} keyboardType="number-pad" placeholder="المبلغ اللي استلمتو · ل.س" placeholderTextColor={color.muted} style={[input, { fontSize: 20, fontWeight: '900', color: color.primary }]} accessibilityLabel="مبلغ الدفعة" />
-          {pickedLeft > 0 ? <Pressable onPress={() => setAmount(String(pickedLeft))} accessibilityRole="button" style={{ alignSelf: 'flex-end', minHeight: 36, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 13, fontWeight: '800' }}>كامل الباقي · {numberFormatter.format(pickedLeft)}</Text></Pressable> : null}
+          <Text style={{ color: color.muted, fontSize: 13, textAlign: 'right', writingDirection: 'rtl' }}>الباقي عليه {poundsText(Math.max(0, pickedLeft))} ل.س</Text>
+          <TextInput value={amount} onChangeText={(value) => setAmount(amountFieldText(value))} keyboardType="number-pad" placeholder="المبلغ اللي استلمتو · بالليرة الجديدة" placeholderTextColor={color.muted} style={[input, { fontSize: 20, fontWeight: '900', color: color.primary }]} accessibilityLabel="مبلغ الدفعة" />
+          <MoneyFieldHint text={amount} color={color.muted} />
+          {pickedLeft > 0 ? <Pressable onPress={() => setAmount(poundsField(pickedLeft))} accessibilityRole="button" style={{ alignSelf: 'flex-end', minHeight: 36, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 13, fontWeight: '800' }}>كامل الباقي · {poundsText(pickedLeft)}</Text></Pressable> : null}
           <TextInput value={note} onChangeText={(value) => setNote(value.slice(0, 200))} placeholder="ملاحظة (اختياري)" placeholderTextColor={color.muted} style={input} accessibilityLabel="ملاحظة الدفعة" />
           <Pressable disabled={paying || !online || !amount} onPress={() => void submitPayment()} accessibilityRole="button" style={{ minHeight: 52, borderRadius: 16, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: paying || !online || !amount ? 0.5 : 1 }}>{paying ? <ActivityIndicator size="small" color={color.background} /> : null}<Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>{paying ? 'لحظة…' : 'تسجيل الدفعة'}</Text></Pressable>
         </View>
@@ -4465,7 +4471,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     return { bg: color.raised, fg: color.muted };
   };
   const openSheet = useCallback((order: AdminMobileOrder) => {
-    setFee(order.delivery_quote_set_at ? String(order.delivery_fee_minor) : ''); setReason(''); setMode('all'); setDriverId(''); setDest('plain'); setDestStoreId(''); setShopFace(false); setShopQuery(''); setDestText(order.request_text); setPricingOpen(false); setStoreAcceptOpen(false); setTimelineOpen(false); setSheet(order);
+    setFee(order.delivery_quote_set_at ? poundsField(order.delivery_fee_minor) : ''); setReason(''); setMode('all'); setDriverId(''); setDest('plain'); setDestStoreId(''); setShopFace(false); setShopQuery(''); setDestText(orderTextInPounds(order.request_text)); setPricingOpen(false); setStoreAcceptOpen(false); setTimelineOpen(false); setSheet(order);
     setOfferFee(null); offerAsked.current = order.id;
     // Not priced yet: fill the field with the offer price the order was sent with. A database without
     // the offer, or a failed read, leaves the field as it is.
@@ -4473,7 +4479,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
       void Promise.resolve(supabase.rpc('admin_order_timed_delivery_fee', { p_order_id: order.id })).then(({ data, error }) => {
         if (error || typeof data !== 'number' || offerAsked.current !== order.id) return;
         setOfferFee(data);
-        setFee((current) => current === '' ? String(data) : current);
+        setFee((current) => current === '' ? poundsField(data) : current);
       }, () => {});
     }
   }, []);
@@ -4561,7 +4567,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     if (!supabase || !sheet || !sheet.driver_id || !transferTo) return;
     const paid = sheet.purchase_amount_minor;
     const toName = nameOf(transferTo);
-    if (!(await confirmPositive(`تحويل الطلب لـ${toName}؟`, `الطلب بينتقل فوراً من ${nameOf(sheet.driver_id)} لـ${toName} بنفس المرحلة، وبينحسب للسائق يلي بيوصّلو.${paid !== null ? ` ${nameOf(sheet.driver_id)} دفع ${numberFormatter.format(paid)} ل.س حق الأغراض، و${toName} لازم يعطيه ياهن باليد.` : ''}`, 'إي، حوّلو'))) return;
+    if (!(await confirmPositive(`تحويل الطلب لـ${toName}؟`, `الطلب بينتقل فوراً من ${nameOf(sheet.driver_id)} لـ${toName} بنفس المرحلة، وبينحسب للسائق يلي بيوصّلو.${paid !== null ? ` ${nameOf(sheet.driver_id)} دفع ${poundsText(paid)} ل.س حق الأغراض، و${toName} لازم يعطيه ياهن باليد.` : ''}`, 'إي، حوّلو'))) return;
     setTransferring(true);
     const { error } = await supabase.rpc('admin_transfer_order_to_driver', { p_order_id: sheet.id, p_driver_id: transferTo });
     setTransferring(false);
@@ -4616,28 +4622,28 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     if (!sheet || !stepKind) return;
     if (stepKind === 'collect') {
       const shopPrice = sheetStore && sheetStore.orderId === sheet.id ? sheetStore.price : null;
-      setCompletePurchase(shopPrice != null ? String(shopPrice) : ''); setCompleteNote(''); setCompleteOpen(true); return;
+      setCompletePurchase(poundsField(shopPrice)); setCompleteNote(''); setCompleteOpen(true); return;
     }
     if (stepKind === 'purchase' || stepKind === 'deliver') {
-      const purchase = sheet.purchase_amount_minor != null ? String(sheet.purchase_amount_minor) : '';
-      setCompletePurchase(stepKind === 'purchase' ? purchase : purchase === '' ? '' : String(Number(purchase) + stepFee)); setCompleteNote(''); setCompleteOpen(true); return;
+      const purchase = sheet.purchase_amount_minor;
+      setCompletePurchase(purchase == null ? '' : poundsField(stepKind === 'purchase' ? purchase : purchase + stepFee)); setCompleteNote(''); setCompleteOpen(true); return;
     }
     if (!(await confirmPositive(`${stepLabel}؟`, `بتتسجّل هالخطوة عن السائق، والزبون بيوصلو نفس إشعار السائق.`, stepLabel))) return;
     await runStep(null);
   };
   const submitStepAmount = async () => {
-    const amount = Number(completePurchase);
-    if (completePurchase === '' || !Number.isSafeInteger(amount) || amount < 0 || amount > 100000000) { setMessage(stepKind === 'deliver' ? 'اكتب المبلغ اللي استلمو السائق من الزبون.' : stepKind === 'collect' ? 'اكتب المبلغ اللي دفعو السائق للمحل.' : 'اكتب ثمن المشتريات.'); return; }
+    const amount = minorFromField(completePurchase);
+    if (amount === null || amount < 0 || amount > 100000000) { setMessage(stepKind === 'deliver' ? 'اكتب المبلغ اللي استلمو السائق من الزبون.' : stepKind === 'collect' ? 'اكتب المبلغ اللي دفعو السائق للمحل.' : 'اكتب ثمن المشتريات.'); return; }
     if (stepKind === 'collect' && amount === 0) { setMessage('المبلغ ما بيصير صفر. اكتب اللي دفعو السائق للمحل.'); return; }
-    if (stepKind === 'deliver' && !(await confirmPositive('تم التسليم؟', `الطلب بينسكّر: المستلم من الزبون ${numberFormatter.format(amount)} ل.س. ما بينرجع عنها.`, 'تم التسليم'))) return;
+    if (stepKind === 'deliver' && !(await confirmPositive('تم التسليم؟', `الطلب بينسكّر: المستلم من الزبون ${poundsText(amount)} ل.س. ما بينرجع عنها.`, 'تم التسليم'))) return;
     await runStep(amount);
   };
   const confirmDisputedDelivery = async () => {
     if (!supabase || !dispute || !sheet) return;
-    const amount = Number(deliveryCashAmount.replace(/[,٬\s]/g, ''));
-    if (!Number.isSafeInteger(amount) || amount < 0 || amount > 100000000) { setMessage('أدخل المبلغ الذي استلمه السائق من العميل بشكل صحيح.'); return; }
+    const amount = minorFromField(deliveryCashAmount);
+    if (amount === null || amount < 0 || amount > 100000000) { setMessage('أدخل المبلغ الذي استلمه السائق من العميل بشكل صحيح.'); return; }
     if (deliveryVerificationNote.trim().length < 5) { setMessage('اكتب كيف تأكدت من استلام العميل للطلب.'); return; }
-    if (!(await confirmPositive('تأكيد تسليم الطلب؟', `سيُسجّل الطلب كمسدّد. تأكدت من العميل أن الطلب وصل، وأن المبلغ المستلم هو ${numberFormatter.format(amount)} ل.س؟`, 'تأكيد التسليم والتسوية'))) return;
+    if (!(await confirmPositive('تأكيد تسليم الطلب؟', `سيُسجّل الطلب كمسدّد. تأكدت من العميل أن الطلب وصل، وأن المبلغ المستلم هو ${poundsText(amount)} ل.س؟`, 'تأكيد التسليم والتسوية'))) return;
     setResolving(true);
     const { error } = await supabase.rpc('admin_confirm_disputed_order_delivery', {
       p_dispute_id: dispute.id,
@@ -4655,7 +4661,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     && (sheet.status === 'delivering' || (sheet.status === 'disputed' && dispute.previous_order_status === 'delivering'));
   const openDeliveryConfirmation = () => {
     if (!sheet) return;
-    setDeliveryCashAmount(String(sheet.cash_collected_minor ?? ((sheet.purchase_amount_minor ?? 0) + sheet.delivery_fee_minor - sheet.loyalty_discount_minor)));
+    setDeliveryCashAmount(poundsField(sheet.cash_collected_minor ?? ((sheet.purchase_amount_minor ?? 0) + sheet.delivery_fee_minor - sheet.loyalty_discount_minor)));
     setDeliveryVerificationNote('');
     setDeliveryConfirmOpen(true);
   };
@@ -4712,8 +4718,8 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
   const openShopFace = () => { setShopQuery(''); setShopFace(true); void loadShopChoices(); };
   const priceAndRoute = async () => {
     if (!supabase || !sheet) return;
-    const amount = Number(fee);
-    if (!fee || !Number.isSafeInteger(amount) || amount < 0 || amount > 100000000) { setMessage('أدخل أجرة توصيل صحيحة.'); return; }
+    const amount = minorFromField(fee); // typed in pounds, kept in hundredths
+    if (amount === null || amount < 0 || amount > 100000000) { setMessage('أدخل أجرة توصيل صحيحة.'); return; }
     if (viaShop && !pickedShop) { setMessage('اختار المحل يلي بدك تبعتلو الطلب.'); return; }
     const words = destText.trim();
     if (viaShop && !words) { setMessage('نص الطلب فاضي. اكتب شو لازم المحل يجهّز.'); return; }
@@ -4723,7 +4729,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     const target = viaShop ? pickedShop?.name ?? 'المحل' : 'المحل';
     setBusy(true);
     const { data, error } = viaShop && pickedShop
-      ? await supabase.rpc('admin_send_order_to_store', { p_order_id: sheet.id, p_store_id: pickedShop.id, p_fee_minor: amount, p_driver_id: oneDriver ? driverId : null, p_reason: reason.trim(), p_expected_quote_at: sheet.delivery_quote_set_at, ...(words !== sheet.request_text.trim() ? { p_request_text: words } : {}) })
+      ? await supabase.rpc('admin_send_order_to_store', { p_order_id: sheet.id, p_store_id: pickedShop.id, p_fee_minor: amount, p_driver_id: oneDriver ? driverId : null, p_reason: reason.trim(), p_expected_quote_at: sheet.delivery_quote_set_at, ...(words !== orderTextInPounds(sheet.request_text).trim() ? { p_request_text: words } : {}) })
       : await supabase.rpc('admin_price_and_dispatch_checked', { p_order_id: sheet.id, p_expected_quote_at: sheet.delivery_quote_set_at, p_fee_minor: amount, p_driver_id: oneDriver ? driverId : null, p_reason: reason.trim() });
     setBusy(false);
     if (viaShop && error) {
@@ -4798,7 +4804,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     const pricedBy = timeline?.find((event) => event.event_type === 'delivery_quote_set' && event.actor_id)?.actor_id ?? pricers[sheet.id] ?? null;
     const discount = sheet.loyalty_discount_minor ?? 0;
     const moneyRow = (label: string, value: string, strong = false, first = false) => <View style={{ direction: 'rtl', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 9, borderTopWidth: first ? 0 : 1, borderTopColor: color.border }}><Text style={{ color: strong ? color.text : color.muted, fontSize: strong ? 14.5 : 13.5, fontWeight: strong ? '900' : '600', ...rtlText }}>{label}</Text><Text style={{ color: color.text, fontSize: strong ? 16 : 14, fontWeight: '900', writingDirection: 'ltr' }}>{value}</Text></View>;
-    const syp = (amount: number) => `${numberFormatter.format(amount)} ل.س`;
+    const syp = moneyText;
     const eventLine = (event: NonNullable<typeof timeline>[number], first: boolean) => { const detail = event.details ?? {}; const from = typeof detail.previous_status === 'string' ? detail.previous_status : typeof detail.previous_order_status === 'string' ? detail.previous_order_status : ''; const why = ['admin_cancelled', 'customer_cancelled', 'driver_cancelled'].includes(event.event_type) && typeof detail.reason === 'string' ? detail.reason.trim() : ''; return <View key={event.id} style={{ direction: 'rtl', flexDirection: 'row', gap: 10, paddingVertical: 9, borderTopWidth: first ? 0 : 1, borderTopColor: color.border }}>
       <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: color.primary, marginTop: 7 }} />
       <View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 13.5, fontWeight: '800', ...rtlText }}>{event.event_type === 'no_driver_response' && detail.reason === 'no_driver_online' ? 'ما في ولا سائق متصل' : event.event_type === 'no_driver_response' && detail.reason === 'store_order_three_minutes' ? 'ما حدا قبل من 3 دقايق، رنّينا مرة تانية' : event.event_type === 'no_driver_response' && detail.reason === 'store_order_still_waiting' ? 'تذكير: الطلب لسا بلا سائق' : event.event_type === 'no_driver_response' && detail.reason === 'chosen_driver_unavailable' ? 'السائق المحدد مو متاح، راح الطلب للكل' : event.event_type === 'no_driver_response' && detail.reason === 'chosen_driver_no_answer' ? 'السائق المحدد ما قبل، رنّينا عليه مرة تانية' : event.event_type === 'store_rejected' && detail.reminder === 'rejected_waiting' ? 'تذكير: الطلب المرفوض ناطر قرارك' : event.event_type === 'store_unanswered' && detail.reminder === 'prep_overdue' ? 'تذكير للمحل: خلص وقت التحضير' : event.event_type === 'store_accepted' && detail.by_admin === true ? 'قبلت الإدارة الطلب عن المحل' : event.event_type === 'no_driver_response' && detail.reason === 'driver_online' ? 'صار في سائق متصل' : eventLabels[event.event_type] ?? event.event_type}{from ? ` (من: ${orderStatus[from] ?? from})` : ''}</Text>{why ? <Text style={{ color: color.muted, fontSize: 12, lineHeight: 18, ...rtlText }}>السبب: {why}</Text> : null}{event.event_type === 'dispute_resolved' && typeof detail.resolution === 'string' && detail.resolution.trim() ? <Text selectable style={{ color: color.muted, fontSize: 12, lineHeight: 18, ...rtlText }}>الملاحظة: {detail.resolution.trim()}</Text> : null}{event.event_type === 'order_driver_transferred' && typeof detail.from_driver === 'string' && typeof detail.to_driver === 'string' ? <Text style={{ color: color.muted, fontSize: 12, lineHeight: 18, ...rtlText }}>من {nameOf(detail.from_driver)} إلى {nameOf(detail.to_driver)}</Text> : null}</View>
@@ -4923,7 +4929,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
             </View>
           </> : null}
           {storeAcceptOpen && atStore ? <AcceptForStoreSheet theme={light ? 'light' : 'dark'} shopName={shopName} requestText={body} busy={storeBusy} onClose={() => setStoreAcceptOpen(false)} onAccept={(prep, price) => void acceptForStore(prep, price)} /> : null}
-          <CancelReasonSheet quickReasons={['الزبون طلب الإلغاء', 'ما في سائق', 'المحل سكّر']} target={cancelOpen ? { id: sheet.id, label: `#${sheet.id.slice(0, 6)} · ${sheet.request_text}` } : null} busy={cancelling} warning={sheet.purchase_amount_minor !== null || ['purchased', 'delivering', 'disputed'].includes(sheet.status) ? 'السائق اشترى. المبالغ بتضل للمراجعة اليدوية وما بتنسجل كتسليم.' : undefined} onClose={() => setCancelOpen(false)} onConfirm={(reason) => void cancelOrder(reason)} />
+          <CancelReasonSheet quickReasons={['الزبون طلب الإلغاء', 'ما في سائق', 'المحل سكّر']} target={cancelOpen ? { id: sheet.id, label: `#${sheet.id.slice(0, 6)} · ${orderTextInPounds(sheet.request_text)}` } : null} busy={cancelling} warning={sheet.purchase_amount_minor !== null || ['purchased', 'delivering', 'disputed'].includes(sheet.status) ? 'السائق اشترى. المبالغ بتضل للمراجعة اليدوية وما بتنسجل كتسليم.' : undefined} onClose={() => setCancelOpen(false)} onConfirm={(reason) => void cancelOrder(reason)} />
           <Modal visible={completeOpen && !!sheet} transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => { if (!completing) setCompleteOpen(false); }}>
             <KeyboardAvoidingView style={{ flex: 1, justifyContent: 'flex-end' }} behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
               <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' }} onPress={() => { if (!completing) setCompleteOpen(false); }} accessibilityRole="button" accessibilityLabel="إغلاق" />
@@ -4931,9 +4937,10 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
                 <View style={{ alignSelf: 'center', width: 42, height: 4, borderRadius: 2, backgroundColor: color.border, marginTop: 10 }} />
                 <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 10 }}>
                   <Text style={{ color: color.text, fontSize: 18, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>{stepKind === 'deliver' ? 'تم التسليم عن السائق' : stepKind === 'collect' ? 'استلام الطلب من المحل عن السائق' : 'تم الشراء عن السائق'}</Text>
-                  <Text style={{ color: color.text, fontSize: 13, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{stepKind === 'deliver' ? 'المبلغ اللي استلمو السائق من الزبون (ل.س)' : stepKind === 'collect' ? 'المبلغ اللي دفعو السائق للمحل (ل.س)' : 'ثمن المشتريات اللي دفعو السائق (ل.س)'}</Text>
-                  <TextInput value={completePurchase} onChangeText={(value) => setCompletePurchase(normalizeDigits(value).replace(/[^0-9]/g, '').slice(0, 9))} keyboardType="number-pad" placeholder={stepKind === 'deliver' ? 'المشتريات + أجرة التوصيل' : 'قديش دفع عند المحل'} placeholderTextColor={color.muted} style={{ minHeight: 50, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, paddingHorizontal: 12, fontSize: 16, textAlign: 'right', writingDirection: 'rtl' }} accessibilityLabel={stepKind === 'deliver' ? 'المبلغ المستلم من الزبون' : 'ثمن المشتريات'} />
-                  {stepKind === 'deliver' ? <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>المشتريات {sheet?.purchase_amount_minor != null ? numberFormatter.format(sheet.purchase_amount_minor) : '—'} + أجرة التوصيل {numberFormatter.format(stepFee)} ل.س</Text> : null}
+                  <Text style={{ color: color.text, fontSize: 13, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>{stepKind === 'deliver' ? 'المبلغ اللي استلمو السائق من الزبون (بالليرة الجديدة)' : stepKind === 'collect' ? 'المبلغ اللي دفعو السائق للمحل (بالليرة الجديدة)' : 'ثمن المشتريات اللي دفعو السائق (بالليرة الجديدة)'}</Text>
+                  <TextInput value={completePurchase} onChangeText={(value) => setCompletePurchase(amountFieldText(value))} keyboardType="number-pad" placeholder={stepKind === 'deliver' ? 'المشتريات + أجرة التوصيل' : 'قديش دفع عند المحل'} placeholderTextColor={color.muted} style={{ minHeight: 50, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, paddingHorizontal: 12, fontSize: 16, textAlign: 'right', writingDirection: 'rtl' }} accessibilityLabel={stepKind === 'deliver' ? 'المبلغ المستلم من الزبون' : 'ثمن المشتريات'} />
+                  <MoneyFieldHint text={completePurchase} color={color.muted} />
+                  {stepKind === 'deliver' ? <Text style={{ color: color.muted, fontSize: 12.5, textAlign: 'right', writingDirection: 'rtl' }}>المشتريات {sheet?.purchase_amount_minor != null ? poundsText(sheet.purchase_amount_minor) : '—'} + أجرة التوصيل {poundsText(stepFee)} ل.س</Text> : null}
                   {stepKind === 'deliver' ? <TextInput value={completeNote} onChangeText={(value) => setCompleteNote(value.slice(0, 300))} placeholder="ملاحظة (اختياري)" placeholderTextColor={color.muted} style={{ minHeight: 50, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, paddingHorizontal: 12, fontSize: 16, textAlign: 'right', writingDirection: 'rtl' }} accessibilityLabel="ملاحظة التسليم" /> : null}
                   <Pressable disabled={completing || !online || completePurchase === ''} onPress={() => void submitStepAmount()} accessibilityRole="button" style={{ minHeight: 52, borderRadius: 16, backgroundColor: color.primary, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: completing || !online || completePurchase === '' ? 0.5 : 1 }}>{completing ? <ActivityIndicator size="small" color={color.background} /> : null}<Text style={{ color: color.background, fontSize: 16, fontWeight: '900' }}>{completing ? 'لحظة…' : stepKind === 'deliver' ? 'سجّل التسليم' : stepKind === 'collect' ? 'سجّل الاستلام' : 'سجّل الشراء'}</Text></Pressable>
                 </ScrollView>
@@ -4948,8 +4955,9 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
                 <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 10 }}>
                   <Text style={{ color: color.text, fontSize: 18, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>تأكيد التسليم والتسوية</Text>
                   <Text style={{ color: color.muted, fontSize: 13, lineHeight: 21, textAlign: 'right', writingDirection: 'rtl' }}>استخدم هذا الإجراء فقط بعد أن يؤكد العميل استلام الطلب. سيُغلق البلاغ ويُسجل المبلغ.</Text>
-                  <Text style={{ color: color.text, fontSize: 13, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>المبلغ الذي استلمه السائق من العميل (ل.س)</Text>
-                  <TextInput value={deliveryCashAmount} onChangeText={(value) => setDeliveryCashAmount(normalizeDigits(value).slice(0, 9))} keyboardType="number-pad" placeholder="المبلغ المستلم" placeholderTextColor={color.muted} style={{ minHeight: 50, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, paddingHorizontal: 12, fontSize: 16, textAlign: 'right', writingDirection: 'rtl' }} accessibilityLabel="المبلغ المستلم من العميل" />
+                  <Text style={{ color: color.text, fontSize: 13, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>المبلغ الذي استلمه السائق من العميل (بالليرة الجديدة)</Text>
+                  <TextInput value={deliveryCashAmount} onChangeText={(value) => setDeliveryCashAmount(amountFieldText(value))} keyboardType="number-pad" placeholder="المبلغ المستلم" placeholderTextColor={color.muted} style={{ minHeight: 50, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, paddingHorizontal: 12, fontSize: 16, textAlign: 'right', writingDirection: 'rtl' }} accessibilityLabel="المبلغ المستلم من العميل" />
+                  <MoneyFieldHint text={deliveryCashAmount} color={color.muted} />
                   <Text style={{ color: color.text, fontSize: 13, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>كيف تأكدت من استلام العميل؟</Text>
                   <TextInput value={deliveryVerificationNote} onChangeText={setDeliveryVerificationNote} multiline maxLength={2000} textAlign="right" textAlignVertical="top" placeholder="مثال: اتصلت بالعميل وأكد استلام كامل الطلب" placeholderTextColor={color.muted} style={{ minHeight: 76, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, padding: 10, fontSize: 14, lineHeight: 22, writingDirection: 'rtl' }} accessibilityLabel="ملاحظة التحقق من التسليم" />
                   <Pressable disabled={resolving || !online} onPress={() => void confirmDisputedDelivery()} accessibilityRole="button" style={{ minHeight: 50, borderRadius: 12, backgroundColor: '#B7FF30', alignItems: 'center', justifyContent: 'center', opacity: resolving || !online ? 0.55 : 1 }}><Text style={{ color: '#0B1411', fontSize: 14, fontWeight: '900' }}>{resolving ? 'عم نسجل التسليم والتسوية…' : 'تأكيد التسليم وإقفال البلاغ'}</Text></Pressable>
@@ -4965,7 +4973,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
                 <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }}>
                   <Text style={{ color: color.text, fontSize: 18, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }}>تحويل الطلب لسائق تاني</Text>
                   <Text style={{ color: color.muted, fontSize: 13, lineHeight: 21, textAlign: 'right', writingDirection: 'rtl' }}>الطلب هلق مع {sheet.driver_id ? nameOf(sheet.driver_id) : ''} ({adminShortStatus[sheet.status] ?? statusLabel(sheet)}). بينتقل فوراً للسائق يلي بتختارو بنفس المرحلة، وبينحسب للي بيوصّلو.</Text>
-                  {sheet.purchase_amount_minor !== null ? <View style={{ borderRadius: 12, borderWidth: 1, borderColor: alertTone.warn.line, backgroundColor: alertTone.warn.bg, padding: 10 }}><Text style={{ color: alertTone.warn.fg, fontSize: 13, fontWeight: '800', lineHeight: 21, textAlign: 'right', writingDirection: 'rtl' }}>{sheet.driver_id ? nameOf(sheet.driver_id) : 'السائق'} دفع {numberFormatter.format(sheet.purchase_amount_minor)} ل.س حق الأغراض. السائق الجديد لازم يعطيه ياهن باليد وقت يستلم الأغراض منو. التطبيق ما بينقل مصاري بيناتهن.</Text></View> : null}
+                  {sheet.purchase_amount_minor !== null ? <View style={{ borderRadius: 12, borderWidth: 1, borderColor: alertTone.warn.line, backgroundColor: alertTone.warn.bg, padding: 10 }}><Text style={{ color: alertTone.warn.fg, fontSize: 13, fontWeight: '800', lineHeight: 21, textAlign: 'right', writingDirection: 'rtl' }}>{sheet.driver_id ? nameOf(sheet.driver_id) : 'السائق'} دفع {poundsText(sheet.purchase_amount_minor)} ل.س حق الأغراض. السائق الجديد لازم يعطيه ياهن باليد وقت يستلم الأغراض منو. التطبيق ما بينقل مصاري بيناتهن.</Text></View> : null}
                   <Text style={{ color: color.text, fontSize: 13, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl' }}>لمين نحوّلو؟</Text>
                   {drivers.some((driver) => driver.user_id !== sheet.driver_id) ? <View style={{ gap: 6 }}>{drivers.filter((driver) => driver.user_id !== sheet.driver_id).map((driver) => { const on = transferTo === driver.user_id; return <Pressable key={driver.user_id} onPress={() => setTransferTo(driver.user_id)} accessibilityRole="radio" accessibilityState={{ selected: on }} accessibilityLabel={nameOf(driver.user_id)} style={{ direction: 'rtl', flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 46, paddingHorizontal: 11, borderRadius: 12, borderWidth: 1, borderColor: on ? color.primary : color.border, backgroundColor: on ? color.raised : color.surface }}><View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: on ? color.primary : color.border, alignItems: 'center', justifyContent: 'center' }}>{on ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: color.primary }} /> : null}</View><View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 14, fontWeight: '900' }}>{nameOf(driver.user_id)}</Text><Text style={{ color: color.muted, fontSize: 12 }}>{driver.vehicle_description || 'بدون وصف'} · متصل</Text></View></Pressable>; })}</View> : <Text style={{ color: alertTone.warn.fg, fontSize: 13, lineHeight: 21, textAlign: 'right', writingDirection: 'rtl' }}>ما في سائق تاني متصل هلق. خلّي السائق يلي بدك ياه يشغّل «متصل» وارجع جرّب.</Text>}
                   <Pressable disabled={!transferTo || transferring || !online} onPress={() => void transferOrder()} accessibilityRole="button" accessibilityLabel="تأكيد تحويل الطلب" style={{ minHeight: 50, borderRadius: 12, backgroundColor: '#B7FF30', alignItems: 'center', justifyContent: 'center', opacity: !transferTo || transferring || !online ? 0.55 : 1 }}><Text style={{ color: '#0B1411', fontSize: 14, fontWeight: '900' }}>{transferring ? 'عم نحوّل الطلب…' : transferTo ? `حوّل لـ${nameOf(transferTo)}` : 'اختار سائق'}</Text></Pressable>
@@ -5028,21 +5036,22 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
               {viaShop && pickedShop ? <>
                 <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'left' }}>نص الطلب للمحل · فيك تعدّلو</Text>
                 <TextInput value={destText} onChangeText={(value) => setDestText(value.slice(0, 4000))} multiline maxLength={4000} placeholder="شو لازم المحل يجهّز" placeholderTextColor={color.muted} accessibilityLabel="نص الطلب للمحل" style={{ minHeight: 64, maxHeight: 150, borderRadius: 13, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, color: color.text, fontSize: 15, lineHeight: 23, paddingHorizontal: 13, paddingVertical: 10, textAlign: 'right', writingDirection: 'rtl', textAlignVertical: 'top' }} />
-                {destText.trim() !== sheet.request_text.trim() ? <Text style={{ color: color.muted, fontSize: 12, lineHeight: 19, textAlign: 'left' }}>عدّلت النص: المحل والسائق والزبون رح يشوفو النص الجديد.</Text> : null}
+                {destText.trim() !== orderTextInPounds(sheet.request_text).trim() ? <Text style={{ color: color.muted, fontSize: 12, lineHeight: 19, textAlign: 'left' }}>عدّلت النص: المحل والسائق والزبون رح يشوفو النص الجديد.</Text> : null}
               </> : null}
               <View style={{ height: 1, backgroundColor: color.border, marginVertical: 2 }} />
             </> : null}
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'left' }}>أجرة التوصيل</Text>
-              {offerFee !== null ? <Pressable onPress={() => setFee(String(offerFee))} accessibilityRole="button" accessibilityLabel={`عرض الوقت: التوصيل بـ ${numberFormatter.format(offerFee)} ليرة. اكبس لتحط السعر`} style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: color.raised, borderWidth: 1, borderColor: color.primary }}><Text style={{ color: color.primary, fontSize: 12, fontWeight: '900' }}>🛵 عرض الوقت · {numberFormatter.format(offerFee)} ل.س</Text></Pressable> : null}
+              {offerFee !== null ? <Pressable onPress={() => setFee(poundsField(offerFee))} accessibilityRole="button" accessibilityLabel={`عرض الوقت: التوصيل بـ ${poundsText(offerFee)} ليرة. اكبس لتحط السعر`} style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: color.raised, borderWidth: 1, borderColor: color.primary }}><Text style={{ color: color.primary, fontSize: 12, fontWeight: '900' }}>🛵 عرض الوقت · {poundsText(offerFee)} ل.س</Text></Pressable> : null}
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: color.border, backgroundColor: color.raised, borderRadius: 13, paddingHorizontal: 8 }}>
-              <Pressable onPress={() => setFee(String(Math.min(100000000, (Number(fee) || 0) + 1000)))} accessibilityRole="button" accessibilityLabel="زِد ألف" style={{ width: 44, height: 44, borderRadius: 12, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 22, fontWeight: '900' }}>+</Text></Pressable>
-              <TextInput value={fee} onChangeText={(value) => setFee(normalizeDigits(value).slice(0, 9))} keyboardType="number-pad" placeholder="مثال: 15000" placeholderTextColor={color.muted} style={{ flex: 1, minWidth: 0, width: '100%', minHeight: 50, color: color.primary, fontSize: 20, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }} accessibilityLabel="أجرة التوصيل" />
+              <Pressable onPress={() => setFee(poundsField(Math.min(100000000, (minorFromField(fee) ?? 0) + 1000)))} accessibilityRole="button" accessibilityLabel="زِد عشر ليرات" style={{ width: 44, height: 44, borderRadius: 12, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 22, fontWeight: '900' }}>+</Text></Pressable>
+              <TextInput value={fee} onChangeText={(value) => setFee(amountFieldText(value))} keyboardType="number-pad" placeholder="مثال: 150" placeholderTextColor={color.muted} style={{ flex: 1, minWidth: 0, width: '100%', minHeight: 50, color: color.primary, fontSize: 20, fontWeight: '900', textAlign: 'right', writingDirection: 'rtl' }} accessibilityLabel="أجرة التوصيل" />
               <Text style={{ color: color.muted, fontSize: 13, fontWeight: '700' }}>ل.س</Text>
-              <Pressable onPress={() => setFee(String(Math.max(0, (Number(fee) || 0) - 1000)))} accessibilityRole="button" accessibilityLabel="نقّص ألف" style={{ width: 44, height: 44, borderRadius: 12, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 22, fontWeight: '900' }}>−</Text></Pressable>
+              <Pressable onPress={() => setFee(poundsField(Math.max(0, (minorFromField(fee) ?? 0) - 1000)))} accessibilityRole="button" accessibilityLabel="نقّص عشر ليرات" style={{ width: 44, height: 44, borderRadius: 12, borderWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: color.text, fontSize: 22, fontWeight: '900' }}>−</Text></Pressable>
             </View>
-            <View style={{ flexDirection: 'row', gap: 6 }}>{[10000, 15000, 20000, 25000].map((amount) => <Pressable key={amount} onPress={() => setFee(String(amount))} accessibilityRole="button" style={{ flex: 1, minHeight: 38, borderRadius: 10, borderWidth: 1, borderColor: fee === String(amount) ? color.primary : color.border, backgroundColor: fee === String(amount) ? color.raised : color.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: fee === String(amount) ? color.primary : color.muted, fontSize: 12.5, fontWeight: '800' }}>{numberFormatter.format(amount)}</Text></Pressable>)}</View>
+            <MoneyFieldHint text={fee} color={color.muted} align="center" />
+            <View style={{ flexDirection: 'row', gap: 6 }}>{[10000, 15000, 20000, 25000].map((amount) => <Pressable key={amount} onPress={() => setFee(poundsField(amount))} accessibilityRole="button" style={{ flex: 1, minHeight: 38, borderRadius: 10, borderWidth: 1, borderColor: fee === poundsField(amount) ? color.primary : color.border, backgroundColor: fee === poundsField(amount) ? color.raised : color.surface, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: fee === poundsField(amount) ? color.primary : color.muted, fontSize: 12.5, fontWeight: '800' }}>{poundsText(amount)}</Text></Pressable>)}</View>
             <View style={{ height: 1, backgroundColor: color.border, marginVertical: 2 }} />
             {toStore ? alert('warn', `صاحب ${shopName} بيقبل الطلبات: بعد التسعير بيروح الطلب لصاحب المحل ليقبلو أو يرفضو، وبس يقبل بيروح للسائق يلي بتختارو هون.`) : null}
             {viaShop && pickedShop ? alert('warn', pickedShop.owner_answers ? `صاحب ${pickedShop.name} بيقبل الطلبات: الطلب بيروح لعندو أول وبيرن جوالو، وبس يقبل ويحط السعر بيروح للسائق يلي بتختارو هون.` : `صاحب ${pickedShop.name} ما بيستقبل طلبات: الطلب بيروح للسائقين دغري كطلب من هالمحل.`) : null}
@@ -5052,7 +5061,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
               <Pressable onPress={() => setMode('driver')} accessibilityRole="radio" accessibilityState={{ selected: mode === 'driver' }} style={segment(mode === 'driver')}><Text style={{ color: mode === 'driver' ? color.background : color.text, fontSize: 13.5, fontWeight: '800' }}>سائق محدد</Text></Pressable>
             </View>
             {mode === 'driver' && (drivers.length ? <View style={{ gap: 6 }}>{drivers.map((driver) => { const on = driverId === driver.user_id; return <Pressable key={driver.user_id} onPress={() => setDriverId(driver.user_id)} accessibilityRole="radio" accessibilityState={{ selected: on }} style={{ flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 46, paddingHorizontal: 11, borderRadius: 12, borderWidth: 1, borderColor: on ? color.primary : color.border, backgroundColor: on ? color.raised : color.surface }}><View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: on ? color.primary : color.border, alignItems: 'center', justifyContent: 'center' }}>{on ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: color.primary }} /> : null}</View><View style={{ flex: 1, alignItems: 'flex-start' }}><Text style={{ color: color.text, fontSize: 14, fontWeight: '900' }}>{nameOf(driver.user_id)}</Text><Text style={{ color: color.muted, fontSize: 12 }}>{driver.vehicle_description || 'بدون وصف'} · متصل</Text></View></Pressable>; })}</View> : <Text style={{ color: '#F0CC83', fontSize: 13, textAlign: 'left' }}>ما في سائق متاح حالياً. فيك ترسل للجميع لما يتوفر سائق.</Text>)}
-          <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'left' }}>{(() => { const f = Number(fee) || 0; const ownerFirst = viaShop ? !!pickedShop?.owner_answers : toStore; const lead = ownerFirst ? 'بس يقبل صاحب المحل، ' : ''; const who = mode === 'driver' ? (chosenDriver ? `${lead}بيوصل العرض لـ${nameOf(chosenDriver.user_id)} بس، وعنده 10 دقايق يرد.` : 'اختار السائق اللي بدك تبعتلو.') : `${lead}بيوصل العرض لكل السائقين المتاحين، وأول واحد بيقبل بياخدو.`; return (sheetWelcome ? `هدية لَبّيك: توصيل هالطلب ببلاش للزبون، بيدفع ثمن المشتريات بس، وإنت بتتفاهم مع السائق يدوياً.` : `الزبون بيدفع ثمن المشتريات + ${f > 0 ? `${numberFormatter.format(f)} ل.س ` : ''}أجرة توصيل.`) + '\n' + who; })()}</Text>
+          <Text style={{ color: color.muted, fontSize: 12.5, lineHeight: 20, textAlign: 'left' }}>{(() => { const f = minorFromField(fee) ?? 0; const ownerFirst = viaShop ? !!pickedShop?.owner_answers : toStore; const lead = ownerFirst ? 'بس يقبل صاحب المحل، ' : ''; const who = mode === 'driver' ? (chosenDriver ? `${lead}بيوصل العرض لـ${nameOf(chosenDriver.user_id)} بس، وعنده 10 دقايق يرد.` : 'اختار السائق اللي بدك تبعتلو.') : `${lead}بيوصل العرض لكل السائقين المتاحين، وأول واحد بيقبل بياخدو.`; return (sheetWelcome ? `هدية لَبّيك: توصيل هالطلب ببلاش للزبون، بيدفع ثمن المشتريات بس، وإنت بتتفاهم مع السائق يدوياً.` : `الزبون بيدفع ثمن المشتريات + ${f > 0 ? `${poundsText(f)} ل.س ` : ''}أجرة توصيل.`) + '\n' + who; })()}</Text>
             </>}
           </ScrollView>
           {shopFace ? null : <View style={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 18 + insets.bottom, borderTopWidth: 1, borderTopColor: color.border }}>
@@ -5140,7 +5149,7 @@ function AdminOrdersTab({ userId, active, onBadge, onDetail, focusOrderId, onFoc
     for (const order of shown) { const label = dayLabel(lane === 'archive' || order.status === 'cancelled' ? order.created_at : order.delivered_at ?? order.created_at); const last = groups[groups.length - 1]; if (last && last.label === label) last.items.push(order); else groups.push({ label, items: [order] }); }
     body = shown.length ? <>{groups.map((group) => <View key={group.label} style={{ gap: 6 }}>
       <Text style={{ color: color.muted, fontSize: 12.5, fontWeight: '800', textAlign: 'right', writingDirection: 'rtl', paddingHorizontal: 4 }}>{group.label}</Text>
-      <View style={box}>{group.items.map((order, index) => { const cancelled = order.status === 'cancelled'; const total = totalOf(order); return line(order, index, firstItem(order), `${shortStatus(order)} · ${timeAgo(cancelled ? order.created_at : order.delivered_at ?? order.created_at)}`, <Text style={{ color: color.text, fontSize: 14, fontWeight: '900', writingDirection: 'ltr' }}>{total === null ? '—' : numberFormatter.format(total)}</Text>, lane === 'archive' ? toneForOrder(order).fg : cancelled ? adminTone.bad.fg : adminTone.ok.fg); })}</View>
+      <View style={box}>{group.items.map((order, index) => { const cancelled = order.status === 'cancelled'; const total = totalOf(order); return line(order, index, firstItem(order), `${shortStatus(order)} · ${timeAgo(cancelled ? order.created_at : order.delivered_at ?? order.created_at)}`, <Text style={{ color: color.text, fontSize: 14, fontWeight: '900', writingDirection: 'ltr' }}>{total === null ? '—' : poundsText(total)}</Text>, lane === 'archive' ? toneForOrder(order).fg : cancelled ? adminTone.bad.fg : adminTone.ok.fg); })}</View>
     </View>)}</> : lane === 'archive' ? <AdminEmpty title="ما في طلبات بالأرشيف" hint={search || filtersOn ? 'جرّب تمسح البحث أو الفلاتر.' : 'الطلبات اللي بتأرشفها بتطلع هون.'} /> : <AdminEmpty title="ما في طلبات خلصت"  hint={search || filtersOn ? 'ما لقينا نتيجة. جرّب تمسح البحث أو الفلاتر.' : 'الطلبات المسلّمة والملغية بتطلع هون، مقسومة حسب اليوم.'} />;
   }
   const laneSize = lane === 'q' ? queue.length : lane === 'live' ? running.length : 0;
@@ -5456,14 +5465,14 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
     void Promise.all([loadCustomerOrderDraft(userId), readPersisted<SavedAddress | null>(cacheKey(userId, 'customer-address'), 60 * 24 * 60 * 60 * 1000), readPersisted<AddressBookCache | null>(cacheKey(userId, 'customer-addresses'), 60 * 24 * 60 * 60 * 1000)]).then(([draft, savedAddress, savedBook]) => {
       if (!active) return;
       if (draft && !draftDirty.current) {
-        setRequest(draft.request);
+        setRequest(orderTextInPounds(draft.request));
         addressIdRef.current = draft.addressId;
         setAddressId(draft.addressId);
         requestKey.current = draft.idempotencyKey;
         setPendingOrderId(draft.pendingOrderId ?? '');
         // Photos kept in the app's folder come back with the draft; others must be picked again.
         setOrderImages((draft.images ?? []).map((image) => ({ ...image, uri: findKeptOrderPhoto(userId, image.id, image.extension) ?? '' })));
-        setStoreOrder(draft.storeOrder ?? null);
+        setStoreOrder(draft.storeOrder ? { ...draft.storeOrder, block: orderTextInPounds(draft.storeOrder.block) } : null);
       }
       // The last delivery address shows at once; the server copy replaces it when it answers.
       const known = savedAddress?.value;
@@ -6186,7 +6195,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
             return <Pressable key={order.id} onPress={() => setOpenFinished(order.id)} accessibilityRole="button" accessibilityState={{ expanded: false }} accessibilityLabel={`${cancelled ? 'طلب ملغي' : 'طلب منتهي'}: ${title}. اضغط لعرض التفاصيل`} style={{ flexDirection: 'row', alignItems: 'center', gap: 11, minHeight: 60, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 18, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface, marginBottom: 9 }}>
               <View style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: cancelled ? 'rgba(255,138,138,0.16)' : 'rgba(82,213,160,0.16)' }}><Text style={{ color: cancelled ? '#FF8A8A' : c.accent, fontSize: 16, fontWeight: '900' }}>{cancelled ? '✕' : '✓'}</Text></View>
               <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: c.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>{title}</Text>{cancelled && <Text numberOfLines={1} style={{ color: c.muted, fontSize: 12, textAlign: 'right' }}>{shortDateTimeFormatter.format(new Date(order.created_at))}</Text>}</View>
-              {cancelled ? <View style={{ backgroundColor: '#451E21', borderRadius: 11, paddingHorizontal: 10, minHeight: 26, justifyContent: 'center' }}><Text style={{ color: '#FF8A8A', fontSize: 12, fontWeight: '900' }}>ملغي</Text></View> : <Text style={{ color: c.text, fontSize: 14, fontWeight: '900' }}>{numberFormatter.format(total)}</Text>}
+              {cancelled ? <View style={{ backgroundColor: '#451E21', borderRadius: 11, paddingHorizontal: 10, minHeight: 26, justifyContent: 'center' }}><Text style={{ color: '#FF8A8A', fontSize: 12, fontWeight: '900' }}>ملغي</Text></View> : <Text style={{ color: c.text, fontSize: 14, fontWeight: '900' }}>{poundsText(total)}</Text>}
               <View style={{ minHeight: 30, paddingHorizontal: 11, borderRadius: 15, borderWidth: 1, borderColor: '#3D5A45', backgroundColor: '#1F2E24', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#B7FF30', fontSize: 12, fontWeight: '800' }}>التفاصيل</Text></View>
             </Pressable>;
           }
@@ -6195,7 +6204,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           {finished && <Pressable disabled={openFinished !== order.id} onPress={() => setOpenFinished(null)} accessibilityRole="button" accessibilityLabel="طيّ التفاصيل" style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}>
             <View style={{ width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: cancelled ? 'rgba(255,138,138,0.16)' : 'rgba(82,213,160,0.16)' }}><Text style={{ color: cancelled ? '#FF8A8A' : c.accent, fontSize: 16, fontWeight: '900' }}>{cancelled ? '✕' : '✓'}</Text></View>
             <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={2} style={{ color: c.text, fontSize: 14.5, fontWeight: '800', textAlign: 'right' }}>{splitPickup(order.request_text).body}</Text>{cancelled && <Text numberOfLines={1} style={{ color: c.muted, fontSize: 12, textAlign: 'right' }}>{shortDateTimeFormatter.format(new Date(order.created_at))} · #{order.id.slice(0, 6)}</Text>}</View>
-            {cancelled ? <View style={{ backgroundColor: '#451E21', borderRadius: 11, paddingHorizontal: 10, minHeight: 26, justifyContent: 'center' }}><Text style={{ color: '#FF8A8A', fontSize: 12, fontWeight: '900' }}>ملغي</Text></View> : <Text style={{ color: c.text, fontSize: 14, fontWeight: '900' }}>{numberFormatter.format((order.purchase_amount_minor ?? 0) + order.delivery_fee_minor - order.loyalty_discount_minor)}</Text>}
+            {cancelled ? <View style={{ backgroundColor: '#451E21', borderRadius: 11, paddingHorizontal: 10, minHeight: 26, justifyContent: 'center' }}><Text style={{ color: '#FF8A8A', fontSize: 12, fontWeight: '900' }}>ملغي</Text></View> : <Text style={{ color: c.text, fontSize: 14, fontWeight: '900' }}>{poundsText((order.purchase_amount_minor ?? 0) + order.delivery_fee_minor - order.loyalty_discount_minor)}</Text>}
             {openFinished === order.id ? <View style={{ minHeight: 30, paddingHorizontal: 11, borderRadius: 15, borderWidth: 1, borderColor: '#3D5A45', backgroundColor: '#1F2E24', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#B7FF30', fontSize: 12, fontWeight: '800' }}>إخفاء</Text></View> : null}
           </Pressable>}
           {!finished && <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -6216,7 +6225,7 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
             const rejected = info.status === 'rejected' ? (cancelled ? `اعتذر عن طلبك وانلغى${info.reason ? `. السبب: ${info.reason}` : ''}.` : `اعتذر عن طلبك${info.reason ? `. السبب: ${info.reason}` : ''}. الإدارة عم تشوف حل وبتخبرك.`) : null;
             const waitingShop = info.status === 'new' && order.status === 'quoted' && !order.driver_id;
             const shopAccepted = (info.status === 'preparing' || info.status === 'ready') && info.price !== null && !['purchased', 'delivering'].includes(order.status);
-            const shopLine = waitingShop ? 'بعتنا طلبك للمحل، وبس يأكّد بيوصلك إشعار بالسعر والوقت.' : shopAccepted ? `سعر الطلب ${numberFormatter.format(info.price ?? 0)} ل.س · ${info.status === 'ready' ? 'الطلب جاهز' : info.prep ? `جاهز خلال ${info.prep} دقيقة` : 'عم يتجهّز'}` : null;
+            const shopLine = waitingShop ? 'بعتنا طلبك للمحل، وبس يأكّد بيوصلك إشعار بالسعر والوقت.' : shopAccepted ? `سعر الطلب ${poundsText(info.price ?? 0)} ل.س · ${info.status === 'ready' ? 'الطلب جاهز' : info.prep ? `جاهز خلال ${info.prep} دقيقة` : 'عم يتجهّز'}` : null;
             const lead = waitingShop ? 'بانتظار تأكيد المحل' : shopAccepted && !order.driver_id ? 'المحل قبل طلبك' : info.status === 'picked' || ['purchased', 'delivering'].includes(order.status) ? 'السائق استلم طلبك من' : ['accepted', 'assigned', 'shopping', 'awaiting_approval'].includes(order.status) ? 'السائق بيشتري طلبك من' : 'طلبك من';
             return <View style={{ backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, padding: 11, gap: 9 }}>
               <View accessible accessibilityLabel={rejected ? `${name} ${rejected}` : `${lead} ${name}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 11 }}>
@@ -6235,16 +6244,16 @@ function CustomerHome({ onSignOut, userId, email, inviteToken, openOrderId, show
           </View>}
           {hasDriver && <CustomerDriverRow orderId={order.id} status={order.status} userId={userId} />}
           {done && !ordersAreStale ? <View style={{ backgroundColor: c.raised, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 4 }}>
-            {([['رقم الطلب', `#${order.id.slice(0, 6)}`, false], ['وقت التوصيل', order.delivered_at ? `${notificationTimeFormatter.format(new Date(order.delivered_at))}${(order.delivered_at ? Math.max(1, Math.round((Date.parse(order.delivered_at) - Date.parse(order.created_at)) / 60000)) : null) ? ` · خلال ${(order.delivered_at ? Math.max(1, Math.round((Date.parse(order.delivered_at) - Date.parse(order.created_at)) / 60000)) : null)} دقيقة` : ''}` : '—', false], ['مبلغ المشتريات', numberFormatter.format(order.purchase_amount_minor ?? 0), false], ...(order.loyalty_discount_minor > 0 ? [['أجرة التوصيل قبل الخصم', numberFormatter.format(order.delivery_fee_minor), false] as const, [hasFreeDelivery(order) ? 'هدية لَبّيك: توصيل ببلاش' : 'خصم على التوصيل', '− ' + numberFormatter.format(order.loyalty_discount_minor), false] as const, ['أجرة التوصيل بعد الخصم', numberFormatter.format(order.delivery_fee_minor - order.loyalty_discount_minor), false] as const] : [['أجرة التوصيل', numberFormatter.format(order.delivery_fee_minor), false] as const]), ['المجموع', numberFormatter.format((order.purchase_amount_minor ?? 0) + order.delivery_fee_minor - order.loyalty_discount_minor) + ' ل.س', true], ] as const).map(([label, value, strong], index) => <View key={label} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderTopWidth: index ? 1 : 0, borderTopColor: c.border }}><Text style={{ color: strong ? c.text : c.muted, fontSize: 13, fontWeight: strong ? '900' : '500' }}>{label}</Text><Text style={{ color: c.text, fontSize: 13, fontWeight: strong ? '900' : '800' }}>{value}</Text></View>)}
+            {([['رقم الطلب', `#${order.id.slice(0, 6)}`, false], ['وقت التوصيل', order.delivered_at ? `${notificationTimeFormatter.format(new Date(order.delivered_at))}${(order.delivered_at ? Math.max(1, Math.round((Date.parse(order.delivered_at) - Date.parse(order.created_at)) / 60000)) : null) ? ` · خلال ${(order.delivered_at ? Math.max(1, Math.round((Date.parse(order.delivered_at) - Date.parse(order.created_at)) / 60000)) : null)} دقيقة` : ''}` : '—', false], ['مبلغ المشتريات', poundsText(order.purchase_amount_minor ?? 0), false], ...(order.loyalty_discount_minor > 0 ? [['أجرة التوصيل قبل الخصم', poundsText(order.delivery_fee_minor), false] as const, [hasFreeDelivery(order) ? 'هدية لَبّيك: توصيل ببلاش' : 'خصم على التوصيل', '− ' + poundsText(order.loyalty_discount_minor), false] as const, ['أجرة التوصيل بعد الخصم', poundsText(order.delivery_fee_minor - order.loyalty_discount_minor), false] as const] : [['أجرة التوصيل', poundsText(order.delivery_fee_minor), false] as const]), ['المجموع', poundsText((order.purchase_amount_minor ?? 0) + order.delivery_fee_minor - order.loyalty_discount_minor) + ' ل.س', true], ] as const).map(([label, value, strong], index) => <View key={label} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderTopWidth: index ? 1 : 0, borderTopColor: c.border }}><Text style={{ color: strong ? c.text : c.muted, fontSize: 13, fontWeight: strong ? '900' : '500' }}>{label}</Text><Text style={{ color: c.text, fontSize: 13, fontWeight: strong ? '900' : '800' }}>{value}</Text></View>)}
           </View> : cancelled && !order.driver_id ? <Text style={{ color: c.muted, fontSize: 12.5, textAlign: 'right' }}>ما انحسبت عليك أي أجرة توصيل.</Text> :
           <View style={{ flexDirection: 'row', gap: 8 }}>
-            <View style={{ flex: 1, backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, paddingVertical: 7, paddingHorizontal: 11 }}><Text style={{ color: c.muted, fontSize: 11.5, textAlign: 'right' }}>{hasFreeDelivery(order) ? 'أجرة التوصيل · هدية لَبّيك' : order.loyalty_discount_minor > 0 ? 'أجرة التوصيل بعد الخصم' : 'أجرة التوصيل'}</Text><Text style={{ color: hasFreeDelivery(order) && !ordersAreStale ? (theme === 'light' ? '#2F6A12' : c.primary) : c.text, fontSize: 14, fontWeight: '900', textAlign: 'right' }}>{ordersAreStale ? '—' : hasFreeDelivery(order) ? 'ببلاش 🎁' : order.delivery_quote_set_at ? numberFormatter.format(order.delivery_fee_minor - order.loyalty_discount_minor) + ' ل.س' : 'قيد التحديد'}</Text></View>
-            {order.purchase_amount_minor !== null ? <View style={{ flex: 1, backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, paddingVertical: 7, paddingHorizontal: 11 }}><Text style={{ color: c.muted, fontSize: 11.5, textAlign: 'right' }}>مبلغ المشتريات</Text><Text style={{ color: c.text, fontSize: 14, fontWeight: '900', textAlign: 'right' }}>{ordersAreStale ? '—' : numberFormatter.format(order.purchase_amount_minor ?? 0) + ' ل.س'}</Text></View> : null}
+            <View style={{ flex: 1, backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, paddingVertical: 7, paddingHorizontal: 11 }}><Text style={{ color: c.muted, fontSize: 11.5, textAlign: 'right' }}>{hasFreeDelivery(order) ? 'أجرة التوصيل · هدية لَبّيك' : order.loyalty_discount_minor > 0 ? 'أجرة التوصيل بعد الخصم' : 'أجرة التوصيل'}</Text><Text style={{ color: hasFreeDelivery(order) && !ordersAreStale ? (theme === 'light' ? '#2F6A12' : c.primary) : c.text, fontSize: 14, fontWeight: '900', textAlign: 'right' }}>{ordersAreStale ? '—' : hasFreeDelivery(order) ? 'ببلاش 🎁' : order.delivery_quote_set_at ? poundsText(order.delivery_fee_minor - order.loyalty_discount_minor) + ' ل.س' : 'قيد التحديد'}</Text></View>
+            {order.purchase_amount_minor !== null ? <View style={{ flex: 1, backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, paddingVertical: 7, paddingHorizontal: 11 }}><Text style={{ color: c.muted, fontSize: 11.5, textAlign: 'right' }}>مبلغ المشتريات</Text><Text style={{ color: c.text, fontSize: 14, fontWeight: '900', textAlign: 'right' }}>{ordersAreStale ? '—' : poundsText(order.purchase_amount_minor ?? 0) + ' ل.س'}</Text></View> : null}
           </View>}
           {/* What the customer hands the driver, once: purchases + delivery − any discount. */}
           {!done && !cancelled && !ordersAreStale && order.purchase_amount_minor !== null && order.delivery_quote_set_at ? <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, backgroundColor: c.raised, borderColor: c.border, borderWidth: 1, borderRadius: 14, paddingVertical: 9, paddingHorizontal: 11 }}>
             <Text style={{ color: c.muted, fontSize: 12.5, fontWeight: '800' }}>المجموع</Text>
-            <Text style={{ color: c.text, fontSize: 16, fontWeight: '900' }}>{numberFormatter.format(order.purchase_amount_minor + order.delivery_fee_minor - Math.min(order.delivery_fee_minor, order.loyalty_discount_minor))} ل.س</Text>
+            <Text style={{ color: c.text, fontSize: 16, fontWeight: '900' }}>{poundsText(order.purchase_amount_minor + order.delivery_fee_minor - Math.min(order.delivery_fee_minor, order.loyalty_discount_minor))} ل.س</Text>
           </View> : null}
           {cancelled && !storeInfo[order.id] && !parseOrderText(order.request_text).items.length && !ordersAreStale ? <Pressable onPress={() => { draftDirty.current = true; setRequest(splitPickup(order.request_text).body); setOpenFinished(null); navigate('home'); }} accessibilityRole="button" style={{ minHeight: 44, borderRadius: 14, backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#0B1411', fontSize: 14, fontWeight: '900' }}>🔁 اطلب مرة ثانية</Text></Pressable> : null}
           {done && !ordersAreStale ? <ReceiptButton customer data={{ id: order.id, createdAt: order.created_at, deliveredAt: order.delivered_at ?? null, deliveryProofPath: order.delivery_proof_path ?? null, request: order.request_text, address: null, purchase: order.purchase_amount_minor, fee: order.delivery_fee_minor, feeDiscount: order.loyalty_discount_minor, collected: null, note: null, driverName: driverContactCache.get(order.id)?.display_name, storeName: storeInfo[order.id] ? storesData.stores?.find((store) => store.id === storeInfo[order.id].storeId)?.name : undefined }} /> : null}

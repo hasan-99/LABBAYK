@@ -4,12 +4,13 @@ import { AppText as Text } from '@/components/AppText';
 import { Pressable } from '@/components/PressableFeedback';
 import { clockLabel, readTimeOffer, readTopOrdered, type TimeOffer, type TopOrdered } from '@/lib/delivery-hours';
 import { supabase } from '@/lib/supabase';
+import { poundsText } from '@/lib/money';
 
 type Palette = { text: string; muted: string; surface: string; raised: string; border: string; primary: string; background: string; accent: string };
 type Draft = { enabled: boolean; from: number; to: number; fee: number };
 
 const shift = (minute: number, by: number) => (minute + by + 1440) % 1440;
-const money = (value: number) => value.toLocaleString('en-US');
+const money = poundsText; // stored amounts are hundredths of a pound: money.ts
 const draftOf = (offer: TimeOffer): Draft => ({ enabled: offer.enabled, from: offer.fromMinute, to: offer.toMinute, fee: offer.feeMinor });
 const same = (a: Draft, b: Draft) => a.enabled === b.enabled && a.from === b.from && a.to === b.to && a.fee === b.fee;
 
