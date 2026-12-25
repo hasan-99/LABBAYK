@@ -36,25 +36,25 @@ export function OrderByVoice({ palette }: { palette: Palette }) {
       busy.current = false;
     }
   };
-  // The sign sits above its words: side by side they were cut short on narrow phones (320 to 360 wide).
-  const button = { flex: 1, minWidth: 0, borderRadius: 16, borderWidth: 1, backgroundColor: palette.surface, alignItems: 'center', gap: 6, paddingVertical: 11, paddingHorizontal: 6 } as const;
-  const badge = { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' } as const;
-  const title = { color: palette.text, fontSize: 14.5, fontWeight: '900', textAlign: 'center' } as const;
-  const detail = { color: palette.muted, fontSize: 11.5, textAlign: 'center', marginTop: 1 } as const;
-  return <View style={{ direction: 'rtl', marginTop: 16, marginBottom: 18, gap: 10 }}>
+  // One short word or two each, so the pair stays small under the send button and fits a narrow phone
+  // (320 wide) with room to spare: «تسجيل واتساب» was cut short there.
+  const button = { flex: 1, minWidth: 0, height: 44, borderRadius: 14, borderWidth: 1, backgroundColor: palette.surface, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 6 } as const;
+  const badge = { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center' } as const;
+  const title = { flexShrink: 1, color: palette.text, fontSize: 13.5, fontWeight: '900' } as const;
+  return <View style={{ direction: 'rtl', marginTop: 14, marginBottom: 18, gap: 8 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
       <View style={{ flex: 1, height: 1, backgroundColor: palette.border }} />
-      <Text style={{ color: palette.muted, fontSize: 12.5, fontWeight: '800' }}>ما بدك تكتب؟ اطلب بصوتك</Text>
+      <Text style={{ color: palette.muted, fontSize: 12.5, fontWeight: '800' }}>ما بدك تكتب؟ ابعت تسجيل أو اتصل</Text>
       <View style={{ flex: 1, height: 1, backgroundColor: palette.border }} />
     </View>
     <View style={{ flexDirection: 'row', gap: 9 }}>
       <Pressable onPress={() => void open('whatsapp')} accessibilityRole="button" accessibilityLabel="ابعت طلبك تسجيل صوتي عالواتساب" style={[button, { borderColor: 'rgba(37,211,102,0.55)' }]}>
-        <View style={[badge, { backgroundColor: '#25D366' }]}><Text style={{ fontSize: 19 }}>🎤</Text></View>
-        <View style={{ alignSelf: 'stretch' }}><Text numberOfLines={1} style={title}>تسجيل صوتي</Text><Text numberOfLines={1} style={detail}>ابعتو عالواتساب</Text></View>
+        <View style={[badge, { backgroundColor: '#25D366' }]}><Text style={{ fontSize: 13 }}>🎤</Text></View>
+        <Text numberOfLines={1} style={title}>واتساب</Text>
       </Pressable>
       <Pressable onPress={() => void open('phone')} accessibilityRole="button" accessibilityLabel="اتصل فينا واحكيلنا طلبك" style={[button, { borderColor: palette.border }]}>
-        <View style={[badge, { backgroundColor: '#B7FF30' }]}><Text style={{ fontSize: 19 }}>📞</Text></View>
-        <View style={{ alignSelf: 'stretch' }}><Text numberOfLines={1} style={title}>اتصل فينا</Text><Text numberOfLines={1} style={detail}>واحكيلنا طلبك</Text></View>
+        <View style={[badge, { backgroundColor: '#B7FF30' }]}><Text style={{ fontSize: 13 }}>📞</Text></View>
+        <Text numberOfLines={1} style={title}>اتصل فينا</Text>
       </Pressable>
     </View>
     {failedNumber ? <Text accessibilityLiveRegion="polite" style={{ color: palette.muted, fontSize: 12.5, textAlign: 'center' }}>ما انفتح من هون. رقمنا: {ltrPhone(failedNumber)}</Text> : null}
