@@ -48,7 +48,7 @@
     <nav class="options" aria-label="خيارات التنزيل">
       <a class="btn primary" id="direct" href="https://github.com/hasan-99/LABBAYK/releases/latest/download/LABBAYK.apk">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
-        <span><span class="title" id="direct-title">تحميل مباشر</span><span class="sub" id="direct-sub">نزّل التطبيق من خارج المتجر.</span></span>
+        <span><span class="title" id="direct-title">تحميل مباشر</span><span class="sub" id="direct-sub">النسخة 1.0.3 — التنزيل يكمل إذا ضعف النت.</span></span>
       </a>
       <div id="panel" hidden>
         <progress max="100" value="0" aria-label="تقدّم التنزيل"></progress>
@@ -90,7 +90,7 @@
   // repeats one piece, and a reload continues where it stopped), then unpacked on the phone into the original
   // LABBAYK.apk. Browsers that cannot do this keep the plain link above.
   (async function () {
-    var REL = { dir: 'apk-18/', parts: 82, part: 524288, packed: 42900983, size: 110175505, keep: 'labbayk-apk-18' };
+    var REL = { dir: 'apk-21-', parts: 50, part: 524288, packed: 25692263, size: 57762397, keep: 'labbayk-apk-21' };
     var $ = function (id) { return document.getElementById(id); };
     var direct = $('direct'), panel = $('panel'), bar = panel.querySelector('progress'), save = $('save'), note = $('status'), old = $('old');
     if (!(window.fetch && window.DecompressionStream && window.ReadableStream && window.AbortController && window.Blob && Blob.prototype.stream)) return;
