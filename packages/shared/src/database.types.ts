@@ -1613,6 +1613,7 @@ export type Database = {
       owner_feature_votes: { Args: { p_feature: string }; Returns: Json }
       owner_feature_vote_list: { Args: { p_feature: string }; Returns: Json }
       owner_delivery_analytics: { Args: { p_from: string; p_to: string; p_detail?: string }; Returns: Json }
+      owner_delivery_totals: { Args: { p_from?: string | null; p_to?: string | null }; Returns: Json }
       owner_admin_activity: { Args: { p_admin?: string; p_kind?: string; p_before?: number; p_limit?: number }; Returns: Json }
       owner_set_admin_permission: { Args: { p_user_id: string; p_permission: string; p_allowed: boolean }; Returns: Json }
       owner_set_admin_duty: { Args: { p_user_id: string; p_available: boolean }; Returns: Json }

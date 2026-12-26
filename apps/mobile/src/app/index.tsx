@@ -3932,7 +3932,7 @@ function AdminAccountPage({ userId, email, owner, canAnnounce, canOffers, theme,
     </AdminGroup>
     {owner ? <AdminGroup title="صاحب التطبيق">
       <AdminListRow title="الأدمنية" hint="مين أدمن، مين متاح، والصلاحيات، وإضافة أو شيل أدمن" symbol={{ ios: 'person.2', android: 'group', web: 'group' }} onPress={() => onOpen('team')} />
-      <AdminListRow title="الإحصائيات" hint="حركة الزباين والعروض وصافي العمولة" symbol={{ ios: 'chart.bar.fill', android: 'bar_chart', web: 'bar_chart' }} onPress={() => onOpen('analytics')} />
+      <AdminListRow title="الإحصائيات" hint="الطلبات ببلاش وبأجرة، الزباين، وباقي التفاصيل" symbol={{ ios: 'chart.bar.fill', android: 'bar_chart', web: 'bar_chart' }} onPress={() => onOpen('analytics')} />
       <AdminListRow title="سجل الأدمنية" hint="مين عمل شو وإيمتى" symbol={{ ios: 'list.bullet.rectangle', android: 'receipt_long', web: 'receipt_long' }} onPress={() => onOpen('activity')} />
     </AdminGroup> : null}
     <AdminGroup title="إعدادات العمل">

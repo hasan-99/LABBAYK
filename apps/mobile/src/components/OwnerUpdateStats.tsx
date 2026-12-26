@@ -177,7 +177,6 @@ export function OwnerUpdateStats({ palette: c, round }: { palette: Palette; /** 
   const settings = stats && stats !== null ? stats.settings ?? null : null;
 
   return <>
-    {text('إحصائيات تحديثات التطبيق', 20)}
     {settings ? <View style={[card, { gap: 10 }]}>
       {text('طريقة التحديث', 16)}
       <View style={{ gap: 8 }}>
