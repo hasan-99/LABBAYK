@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, StyleSheet, TextInput, View } from 'react-native';
+import { SymbolView } from 'expo-symbols';
 import { AppText as Text } from '@/components/AppText';
 import { confirmDialog } from '@/components/ConfirmDialog';
 import { Pressable } from '@/components/PressableFeedback';
@@ -9,7 +10,7 @@ import { supabase } from '@/lib/supabase';
 // The app owner's view of how far an app update has spread: how many phones run the newest update, how
 // many have it downloaded and are waiting, where it failed and why, and one person's phones on request.
 // The numbers come from what each phone reports about itself (ota-report.ts); the database lets only the
-// owner read them. Shown at the end of the owner's statistics page.
+// owner read them. Its own page, opened from the owner's statistics page: three numbers first, the rest folded.
 
 type Palette = Record<'text' | 'muted' | 'primary' | 'surface' | 'border' | 'accent' | 'danger' | 'raised', string>;
 type Standing = 'latest' | 'pending' | 'downloading' | 'failed' | 'old' | 'unknown';
@@ -92,6 +93,8 @@ export function OwnerUpdateStats({ palette: c, round }: { palette: Palette; /** 
   const [again, setAgain] = useState(0);
   const [switching, setSwitching] = useState<Mode | null>(null);
   const [switchError, setSwitchError] = useState('');
+  const [modeOpen, setModeOpen] = useState(false);
+  const [fold, setFold] = useState<string | null>(null);
   const key = `${days}/${round}/${again}`;
 
   const choose = async (next: typeof modes[number]) => {
@@ -175,130 +178,161 @@ export function OwnerUpdateStats({ palette: c, round }: { palette: Palette; /** 
   };
 
   const settings = stats && stats !== null ? stats.settings ?? null : null;
+  const got = count('latest');
+  const failed = count('failed');
+  const devices = stats && stats !== null ? stats.devices : 0;
+  // Everything that is neither on the newest update nor failed: still on an older one, including phones on their way.
+  const behind = Math.max(0, devices - got - failed);
+  const onTheWay = count('pending') + count('downloading');
+  const newest = stats && stats !== null ? stats.latest.reduce<string | null>((latest, release) => !latest || release.created_at > latest ? release.created_at : latest, null) : null;
+  const chevron = (shown: boolean) => <SymbolView name={shown ? { ios: 'chevron.down', android: 'expand_more', web: 'expand_more' } : { ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' }} tintColor={c.muted} size={20} />;
+
+  // The technical detail, folded: one row each, opened in place.
+  const folds: [string, string, ReactNode][] = [];
+  if (stats && stats !== null) {
+    folds.push(['all', 'كل الأرقام', <>
+      <View style={s.row}>
+        <View style={s.big}>{text(stats.devices, 26)}{note('جهاز نشط')}</View>
+        <View style={s.big}>{text(stats.users, 26)}{note('مستخدم نشط')}</View>
+      </View>
+      {line}
+      {pair('على آخر تحديث', `${got}  ·  ${percent(got, stats.devices)}`, c.primary)}
+      {pair('نزّلوه وناطرين التفعيل', String(count('pending')), c.accent)}
+      {count('downloading') ? pair('عم ينزّلوه هلق', String(count('downloading'))) : null}
+      {pair('على تحديث أقدم (مؤكَّد)', `${count('old')}  ·  ${percent(count('old'), stats.devices)}`)}
+      {pair('فشل عندهم التحديث', String(failed), failed ? c.danger : c.text)}
+      {count('unknown') ? pair('ما في تحديث منشور لنسختهم', String(count('unknown'))) : null}
+      {line}
+      {pair('ما بلّغوا بعد', stats.silent ? `${stats.silent.users} مستخدم` : 'غير معروف')}
+      {stats.silent && stats.silent.users > 0 ? note(`أندرويد ${stats.silent.android} · آيفون ${stats.silent.ios}`) : null}
+      {note('«ما بلّغوا»: فتحوا التطبيق بهالفترة بس تطبيقهم ما بعت حالته بعد (غالباً لسّا على نسخة قبل هالنظام). ما منحسبهم لا مع المحدَّثين ولا مع القدام.')}
+      {line}
+      {pair('مستخدمين كل أجهزتهم محدّثة', `${stats.users_all_latest} من ${stats.users}`)}
+      {pair('مستخدمين عندهم أكتر من جهاز', String(stats.users_several_phones))}
+    </>]);
+    folds.push(['times', 'الأوقات ونسبة النجاح', <>
+      {pair('نسبة نجاح التفعيل', percent(stats.installs.activated, stats.installs.activated + stats.installs.failed), c.primary)}
+      {pair('تفعّل عند', `${stats.installs.activated} جهاز`)}
+      {pair('فشل عند', `${stats.installs.failed} جهاز`, stats.installs.failed ? c.danger : c.text)}
+      {line}
+      {pair('متوسط الوقت من النشر للتفعيل', span(stats.publish_to_active.average_minutes))}
+      {pair('الوسيط (نص الأجهزة أسرع منه)', span(stats.publish_to_active.median_minutes))}
+      {pair('متوسط مدة التنزيل', stats.installs.download_seconds === null ? '—' : `${stats.installs.download_seconds} ث`)}
+      {pair('متوسط الانتظار بعد التنزيل', span(stats.installs.wait_minutes))}
+      {note('محسوبة من الأجهزة يلي بلّغت عن آخر تحديث فقط.')}
+    </>]);
+    folds.push(['spread', 'التوزيع: أندرويد وآيفون', <>
+      {stats.latest.length === 0 ? note('لسّا ما وصل خبر من أي جهاز عن تحديث منشور.') : stats.latest.map((release) =>
+        <View key={`${release.platform}/${release.runtime}/${release.channel}`} style={{ gap: 6 }}>
+          <View style={s.row}>{text(`${platformName(release.platform)} · نسخة ${release.runtime}${release.channel && release.channel !== 'production' ? ` · ${release.channel}` : ''}`)}{text(when(release.created_at), 13, c.muted)}</View>
+          {bar(release.on_latest, release.phones)}
+          <View style={s.row}>{text(`${release.on_latest} من ${release.phones} جهاز`, 13, c.text, false)}{text(percent(release.on_latest, release.phones), 16, c.primary)}</View>
+          {note(`رقم التحديث: ${shortId(release.update_id)}`)}
+        </View>)}
+      {stats.by_platform.length ? <>{line}{text('حسب نوع الجوال', 14)}
+        {stats.by_platform.map((row) => pair(platformName(row.platform), `${row.latest} محدّث من ${row.phones}`, c.text, `p-${row.platform}`))}</> : null}
+      {stats.by_version.length ? <>{line}{text('حسب نسخة التطبيق', 14)}
+        {stats.by_version.map((row) => pair(`نسخة ${row.app_version || '—'}${row.runtime && row.runtime !== row.app_version ? ` (تشغيل ${row.runtime})` : ''}`, `${row.latest} محدّث من ${row.phones}`, c.text, `v-${row.app_version}-${row.runtime}`))}</> : null}
+    </>]);
+    folds.push(['fail', 'أسباب الفشل', <>
+      {stats.failure_reasons.length + stats.waiting_for.length === 0 ? note('ما في فشل ولا انتظار مسجّل بهالفترة.') : null}
+      {stats.failure_reasons.map((row, i) => <View key={`f${i}`} style={{ gap: 2 }}>
+        <View style={s.row}>{text(`بمرحلة ال${stageName(row.stage)}`, 13)}{text(`${row.phones} جهاز`, 13, c.danger)}</View>
+        <Text selectable style={{ color: c.muted, fontSize: 12, textAlign: 'left', writingDirection: 'ltr' }}>{row.reason}</Text>
+      </View>)}
+      {stats.failure_reasons.length && stats.waiting_for.length ? line : null}
+      {stats.waiting_for.length ? text('ليش ناطرين التفعيل', 14) : null}
+      {stats.waiting_for.map((row) => pair(waitingName(row.reason), `${row.phones} جهاز`, c.text, `w-${row.reason}`))}
+    </>]);
+  }
+  folds.push(['search', 'بحث عن مستخدم', <>
+    <TextInput value={query} onChangeText={(value) => { setQuery(value); setOpen(null); }} placeholder="الاسم أو رقم الموبايل أو الإيميل" placeholderTextColor={c.muted}
+      accessibilityLabel="ابحث عن مستخدم" autoCorrect={false} autoCapitalize="none" returnKeyType="search" maxLength={80}
+      style={[s.field, { color: c.text, borderColor: c.border, backgroundColor: c.raised }]} />
+    {wanted.length < 2 ? note('اكتب حرفين أو أكتر لتشوف أجهزة المستخدم وحالة التحديث عنده.')
+      : found?.query !== wanted ? <ActivityIndicator color={c.primary} />
+      : found.people === null ? text('تعذّر البحث. جرّب مرة تانية.', 13, c.danger)
+      : found.people.length === 0 ? note('ما في مستخدم بهالاسم أو الرقم.')
+      : found.people.map((person) => {
+        const best = person.phones[0];
+        const shown = open === person.user_id;
+        return <View key={person.user_id} style={{ gap: 8 }}>
+          {line}
+          <Pressable onPress={() => setOpen(shown ? null : person.user_id)} accessibilityRole="button" accessibilityState={{ expanded: shown }} style={{ gap: 3, minHeight: 44, justifyContent: 'center' }}>
+            <View style={s.row}>{text(person.name || 'بدون اسم', 15)}{text(best ? standingName[best.standing] : 'ما بلّغ بعد', 12, !best ? c.muted : best.standing === 'latest' ? c.primary : best.standing === 'failed' ? c.danger : c.accent)}</View>
+            <View style={s.row}>
+              <Text style={{ color: c.muted, fontSize: 12, writingDirection: 'ltr' }}>{person.phone ? `+${person.phone}` : person.email ?? ''}</Text>
+              {text(person.phones.length > 1 ? `${person.phones.length} أجهزة ${shown ? '▲' : '▼'}` : shown ? '▲' : '▼', 12, c.muted)}
+            </View>
+          </Pressable>
+          {shown ? person.phones.length
+            ? person.phones.map(phoneCard)
+            : note(`ما في جهاز مسجَّل لهالمستخدم: تطبيقه ما بعت حالته بعد، فما منعرف إذا محدّث أو لأ. آخر تسجيل دخول: ${when(person.last_sign_in_at)}.`) : null}
+        </View>;
+      })}
+  </>]);
 
   return <>
-    {settings ? <View style={[card, { gap: 10 }]}>
-      {text('طريقة التحديث', 16)}
-      <View style={{ gap: 8 }}>
-        {modes.map((item) => {
-          const on = settings.mode === item.mode;
-          return <Pressable key={item.mode} disabled={on || switching !== null} onPress={() => { void choose(item); }} accessibilityRole="radio" accessibilityState={{ selected: on, disabled: on || switching !== null }} accessibilityLabel={item.label}
-            style={{ minHeight: 48, borderRadius: 14, borderWidth: 1.5, borderColor: on ? c.primary : c.border, backgroundColor: on ? c.raised : 'transparent', paddingHorizontal: 14, paddingVertical: 10, gap: 2, opacity: switching !== null && !on ? 0.6 : 1 }}>
-            <View style={s.row}>{text(item.label, 15, on ? c.primary : c.text)}{switching === item.mode ? <ActivityIndicator color={c.primary} /> : on ? text('شغالة هلق', 12, c.primary) : null}</View>
-            {on ? note(item.about) : null}
-          </Pressable>;
-        })}
-      </View>
-      {switchError ? text(switchError, 13, c.danger, false) : null}
-      {note('التغيير بيوصل للجوالات لحالو خلال دقايق من فتح التطبيق، بدون نشر تحديث.')}
-    </View> : null}
     <View style={[s.row, { backgroundColor: c.surface, padding: 4, borderRadius: 16 }]}>
       {periods.map(([value, label]) => <Pressable key={value} onPress={() => setDays(value)} accessibilityRole="button" accessibilityState={{ selected: days === value }}
         style={[s.tab, { backgroundColor: days === value ? c.primary : 'transparent' }]}>{text(label, 13, days === value ? c.surface : c.text)}</Pressable>)}
     </View>
     {stats === undefined ? <ActivityIndicator color={c.primary} /> : stats === null
       ? <View style={card}>{text('تعذّر تحميل إحصائيات التحديثات. اسحب الصفحة لتحت للمحاولة مجدداً.')}</View>
-      : <View style={{ gap: 12, opacity: fresh ? 1 : 0.55 }}>
-        <View style={card}>
-          {text('آخر تحديث منشور', 16)}
-          {stats.latest.length === 0 ? note('لسّا ما وصل خبر من أي جهاز عن تحديث منشور. أول جهاز بيفحص بعد النشر بيعرّفنا عليه لحاله.') : stats.latest.map((release) =>
-            <View key={`${release.platform}/${release.runtime}/${release.channel}`} style={{ gap: 6 }}>
-              <View style={s.row}>{text(`${platformName(release.platform)} · نسخة ${release.runtime}${release.channel && release.channel !== 'production' ? ` · ${release.channel}` : ''}`)}{text(when(release.created_at), 13, c.muted)}</View>
-              {bar(release.on_latest, release.phones)}
-              <View style={s.row}>{text(`${release.on_latest} من ${release.phones} جهاز`, 13, c.text, false)}{text(percent(release.on_latest, release.phones), 16, c.primary)}</View>
-              {note(`رقم التحديث: ${shortId(release.update_id)}`)}
-            </View>)}
+      : <View style={[card, { opacity: fresh ? 1 : 0.55 }]}>
+        <View style={s.row}>{text('آخر تحديث انتشر', 14, c.muted)}{text(newest ? when(newest) : '—', 14)}</View>
+        <View style={s.row}>
+          <View style={s.big}>{text(got, 30)}{note('وصلهن')}</View>
+          <View style={s.big}>{text(behind, 30)}{note('لسّا عالقديم')}</View>
+          <View style={s.big}>{text(failed, 30, failed ? c.danger : c.text)}{note('فشل')}</View>
         </View>
-
-        <View style={card}>
-          <View style={s.row}>
-            <View style={s.big}>{text(stats.users, 26)}{note('مستخدم نشط')}</View>
-            <View style={s.big}>{text(stats.devices, 26)}{note('جهاز نشط')}</View>
-          </View>
-          {line}
-          {pair('على آخر تحديث', `${count('latest')}  ·  ${percent(count('latest'), stats.devices)}`, c.primary)}
-          {pair('نزّلوه وناطرين التفعيل', String(count('pending')), c.accent)}
-          {count('downloading') ? pair('عم ينزّلوه هلق', String(count('downloading'))) : null}
-          {pair('على تحديث أقدم (مؤكَّد)', `${count('old')}  ·  ${percent(count('old'), stats.devices)}`)}
-          {pair('فشل عندهم التحديث', String(count('failed')), count('failed') ? c.danger : c.text)}
-          {count('unknown') ? pair('ما في تحديث منشور لنسختهم', String(count('unknown'))) : null}
-          {line}
-          {pair('ما بلّغوا بعد', stats.silent ? `${stats.silent.users} مستخدم` : 'غير معروف')}
-          {stats.silent && stats.silent.users > 0 ? note(`أندرويد ${stats.silent.android} · آيفون ${stats.silent.ios}`) : null}
-          {note('«ما بلّغوا»: فتحوا التطبيق بهالفترة بس تطبيقهم ما بعت حالته بعد (غالباً لسّا على نسخة قبل هالنظام). ما منحسبهم لا مع المحدَّثين ولا مع القدام.')}
-          {line}
-          {pair('مستخدمين كل أجهزتهم محدّثة', `${stats.users_all_latest} من ${stats.users}`)}
-          {pair('مستخدمين عندهم أكتر من جهاز', String(stats.users_several_phones))}
-        </View>
-
-        <View style={card}>
-          {text('نجاح آخر تحديث', 16)}
-          {pair('نسبة نجاح التفعيل', percent(stats.installs.activated, stats.installs.activated + stats.installs.failed), c.primary)}
-          {pair('تفعّل عند', `${stats.installs.activated} جهاز`)}
-          {pair('فشل عند', `${stats.installs.failed} جهاز`, stats.installs.failed ? c.danger : c.text)}
-          {line}
-          {pair('متوسط الوقت من النشر للتفعيل', span(stats.publish_to_active.average_minutes))}
-          {pair('الوسيط (نص الأجهزة أسرع منه)', span(stats.publish_to_active.median_minutes))}
-          {pair('متوسط مدة التنزيل', stats.installs.download_seconds === null ? '—' : `${stats.installs.download_seconds} ث`)}
-          {pair('متوسط الانتظار بعد التنزيل', span(stats.installs.wait_minutes))}
-          {note('محسوبة من الأجهزة يلي بلّغت عن آخر تحديث فقط.')}
-        </View>
-
-        {stats.by_platform.length + stats.by_version.length > 0 ? <View style={card}>
-          {text('التوزيع', 16)}
-          {stats.by_platform.map((row) => pair(platformName(row.platform), `${row.latest} محدّث من ${row.phones}`, c.text, `p-${row.platform}`))}
-          {line}
-          {stats.by_version.map((row) => pair(`نسخة ${row.app_version || '—'}`, `${row.latest} محدّث من ${row.phones}`, c.text, `v-${row.app_version}-${row.runtime}`))}
-        </View> : null}
-
-        {stats.failure_reasons.length + stats.waiting_for.length > 0 ? <View style={card}>
-          {stats.failure_reasons.length ? text('أسباب الفشل', 16) : null}
-          {stats.failure_reasons.map((row, i) => <View key={`f${i}`} style={{ gap: 2 }}>
-            <View style={s.row}>{text(`بمرحلة ال${stageName(row.stage)}`, 13)}{text(`${row.phones} جهاز`, 13, c.danger)}</View>
-            <Text selectable style={{ color: c.muted, fontSize: 12, textAlign: 'left', writingDirection: 'ltr' }}>{row.reason}</Text>
-          </View>)}
-          {stats.failure_reasons.length && stats.waiting_for.length ? line : null}
-          {stats.waiting_for.length ? text('ليش ناطرين التفعيل', 16) : null}
-          {stats.waiting_for.map((row) => pair(waitingName(row.reason), `${row.phones} جهاز`, c.text, `w-${row.reason}`))}
-        </View> : null}
+        {bar(got, devices)}
+        {stats.latest.length === 0
+          ? note('لسّا ما وصل خبر من أي جهاز عن تحديث منشور. أول جهاز بيفحص بعد النشر بيعرّفنا عليه لحاله.')
+          : note(`من ${devices} جهاز فتحوا التطبيق ${days === 1 ? 'اليوم' : days === 7 ? 'بآخر ٧ أيام' : 'بآخر ٣٠ يوم'}. الجهاز بياخد التحديث لما صاحبه يفتح التطبيق.`)}
+        {onTheWay > 0 ? note(`من اللي عالقديم، ${onTheWay} بالطريق: نزّلوا التحديث أو عم ينزّلوه.`) : null}
+        {stats.silent && stats.silent.users > 0 ? note(`${stats.silent.users} مستخدم ما بلّغوا بعد: فتحوا التطبيق وتطبيقهم لسّا أقدم من نظام العدّ.`) : null}
       </View>}
 
-    <View style={card}>
-      {text('ابحث عن مستخدم', 16)}
-      <TextInput value={query} onChangeText={(value) => { setQuery(value); setOpen(null); }} placeholder="الاسم أو رقم الموبايل أو الإيميل" placeholderTextColor={c.muted}
-        accessibilityLabel="ابحث عن مستخدم" autoCorrect={false} autoCapitalize="none" returnKeyType="search" maxLength={80}
-        style={[s.field, { color: c.text, borderColor: c.border, backgroundColor: c.raised }]} />
-      {wanted.length < 2 ? note('اكتب حرفين أو أكتر لتشوف أجهزة المستخدم وحالة التحديث عنده.')
-        : found?.query !== wanted ? <ActivityIndicator color={c.primary} />
-        : found.people === null ? text('تعذّر البحث. جرّب مرة تانية.', 13, c.danger)
-        : found.people.length === 0 ? note('ما في مستخدم بهالاسم أو الرقم.')
-        : found.people.map((person) => {
-          const best = person.phones[0];
-          const shown = open === person.user_id;
-          return <View key={person.user_id} style={{ gap: 8 }}>
-            {line}
-            <Pressable onPress={() => setOpen(shown ? null : person.user_id)} accessibilityRole="button" accessibilityState={{ expanded: shown }} style={{ gap: 3, minHeight: 44, justifyContent: 'center' }}>
-              <View style={s.row}>{text(person.name || 'بدون اسم', 15)}{text(best ? standingName[best.standing] : 'ما بلّغ بعد', 12, !best ? c.muted : best.standing === 'latest' ? c.primary : best.standing === 'failed' ? c.danger : c.accent)}</View>
-              <View style={s.row}>
-                <Text style={{ color: c.muted, fontSize: 12, writingDirection: 'ltr' }}>{person.phone ? `+${person.phone}` : person.email ?? ''}</Text>
-                {text(person.phones.length > 1 ? `${person.phones.length} أجهزة ${shown ? '▲' : '▼'}` : shown ? '▲' : '▼', 12, c.muted)}
-              </View>
-            </Pressable>
-            {shown ? person.phones.length
-              ? person.phones.map(phoneCard)
-              : note(`ما في جهاز مسجَّل لهالمستخدم: تطبيقه ما بعت حالته بعد، فما منعرف إذا محدّث أو لأ. آخر تسجيل دخول: ${when(person.last_sign_in_at)}.`) : null}
-          </View>;
-        })}
+    {settings ? <View style={card}>
+      <Pressable onPress={() => setModeOpen((shown) => !shown)} accessibilityRole="button" accessibilityState={{ expanded: modeOpen }} accessibilityLabel="طريقة التحديث" style={[s.row, { minHeight: 40 }]}>
+        {text('طريقة التحديث', 14, c.muted)}
+        <View style={[s.row, { gap: 4 }]}>{text(modes.find((item) => item.mode === settings.mode)?.label ?? '—', 15)}{chevron(modeOpen)}</View>
+      </Pressable>
+      {modeOpen ? <>
+        <View style={{ gap: 8 }}>
+          {modes.map((item) => {
+            const on = settings.mode === item.mode;
+            return <Pressable key={item.mode} disabled={on || switching !== null} onPress={() => { void choose(item); }} accessibilityRole="radio" accessibilityState={{ selected: on, disabled: on || switching !== null }} accessibilityLabel={item.label}
+              style={{ minHeight: 48, borderRadius: 14, borderWidth: 1.5, borderColor: on ? c.primary : c.border, backgroundColor: on ? c.raised : 'transparent', paddingHorizontal: 14, paddingVertical: 10, gap: 2, opacity: switching !== null && !on ? 0.6 : 1 }}>
+              <View style={s.row}>{text(item.label, 15, on ? c.primary : c.text)}{switching === item.mode ? <ActivityIndicator color={c.primary} /> : on ? text('شغالة هلق', 12, c.primary) : null}</View>
+              {on ? note(item.about) : null}
+            </Pressable>;
+          })}
+        </View>
+        {note('التغيير بيوصل للجوالات لحالو خلال دقايق من فتح التطبيق، بدون نشر تحديث.')}
+      </> : null}
+      {switchError ? text(switchError, 13, c.danger, false) : null}
+    </View> : null}
+
+    <View style={[card, { gap: 0, paddingVertical: 2 }]}>
+      {folds.map(([id, title, body], i) => <View key={id} style={{ borderTopWidth: i ? 1 : 0, borderTopColor: c.border }}>
+        <Pressable onPress={() => setFold(fold === id ? null : id)} accessibilityRole="button" accessibilityState={{ expanded: fold === id }} accessibilityLabel={title} style={[s.row, { minHeight: 52 }]}>
+          {text(title, 15)}{chevron(fold === id)}
+        </Pressable>
+        {fold === id ? <View style={{ gap: 10, paddingBottom: 14 }}>{body}</View> : null}
+      </View>)}
     </View>
     {note('الأرقام من يلي بيبعته كل جهاز عن حاله (عند تغيّر الحالة ومرة باليوم). بتوقيت دمشق.')}
   </>;
 }
 
 const s = StyleSheet.create({
-  row: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  // The page reads right to left: the first item of a line sits on the right.
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   card: { padding: 14, borderRadius: 20, borderWidth: 1, gap: 10 },
   tab: { flex: 1, borderRadius: 12, alignItems: 'center', justifyContent: 'center', minHeight: 42 },
-  track: { height: 8, borderRadius: 8, overflow: 'hidden', flexDirection: 'row-reverse' },
+  track: { height: 8, borderRadius: 8, overflow: 'hidden', flexDirection: 'row' },
   big: { flex: 1, alignItems: 'center', gap: 2 },
   field: { textAlign: 'right', paddingHorizontal: 12, paddingVertical: 11, borderWidth: 1, borderRadius: 12, fontSize: 15 },
   phone: { borderWidth: 1, borderRadius: 14, padding: 12, gap: 8 },
